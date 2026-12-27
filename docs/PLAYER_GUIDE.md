@@ -136,7 +136,11 @@ uncompressed disc image (`.iso` / `.gcm`) or from a Dolphin extraction
 (*Properties > Filesystem > Extract Entire Disc*). Other discs are refused
 ("This disc is ..., not Digimon World 4 USA (GDJEB2, revision 0)").
 
-- **First start:** a dialog asks for a *Disc image...* or an *Extracted
+- **In the game's folder:** put your image (`.iso`, `.gcm` or `.rvz`, any
+  name) next to `DW4_PC.exe` and the game finds it by itself, without asking.
+  It does so while `settings.ini` names no game data or the file it names is
+  gone; subfolders are not searched.
+- **First start:** without an image there, a dialog asks for a *Disc image...* or an *Extracted
   folder...*, checks the choice and keeps it in `settings.ini`. A wrong choice
   shows the reason and asks again; *Cancel* quits.
 - **RVZ:** Dolphin's RVZ images (Zstandard or uncompressed, GameCube only) are

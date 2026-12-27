@@ -10,6 +10,7 @@
 #include "extra_form_view.hpp"
 #include "form_asset.hpp"
 #include "interpolation.hpp"
+#include "local_disc.hpp"
 #include "mods.hpp"
 #include "netplay.hpp"
 #include "movie_decoder.hpp"
@@ -7874,6 +7875,19 @@ int main(int argc, char** argv) {
         }
         auto settings = dw4::game::Settings::load();
         if (!options.save_info.empty() || !options.import_save.empty()) return save_command(options, settings);
+#ifndef SDL_PLATFORM_ANDROID
+        // No choice yet, or its file is gone: the image in the game's folder.
+        // It is not written to settings.ini, so the folder can move.
+        if (std::error_code error; interactive && options.data.empty() && (settings.data.empty() || !std::filesystem::exists(settings.data, error))) {
+            for (const auto& disc : dw4::game::local_discs(program_dir().empty() ? std::filesystem::path(".") : program_dir())) {
+                // (An RVZ is checked below, once it is converted.)
+                if (!dw4::game::is_rvz(disc) && !check_game_data(disc).empty()) continue;
+                options.data = disc;
+                std::cout << "data: found in the game's folder: " << reinterpret_cast<const char*>(disc.filename().u8string().c_str()) << '\n';
+                break;
+            }
+        }
+#endif
         if (options.data.empty()) options.data = settings.data;
         // First start: pick and check the disc image or extraction, then
         // remember it.

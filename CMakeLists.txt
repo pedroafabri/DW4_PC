@@ -914,6 +914,9 @@ if(DW4_BUILD_APP)
     add_executable(dw4_save_store_tests tests/save_store_tests.cpp src/game/save_store.cpp src/game/settings.cpp src/game/graphics_options.cpp src/game/controls.cpp)
     target_link_libraries(dw4_save_store_tests PRIVATE dw4_core SDL3::SDL3)
     add_test(NAME save_store COMMAND dw4_save_store_tests)
+    add_executable(dw4_local_disc_tests tests/local_disc_tests.cpp)
+    target_compile_features(dw4_local_disc_tests PRIVATE cxx_std_20)
+    add_test(NAME local_disc COMMAND dw4_local_disc_tests)
     # The GC save import read through SDL (a stream, a file, a GCI folder, the
     # page's box choice; src/game/save_import_page.hpp). --write-sample FILE
     # writes its synthetic save for the menu check.
