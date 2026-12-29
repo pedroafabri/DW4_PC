@@ -166,7 +166,7 @@ const std::vector<std::string_view>& online_forbidden_env() {
         "DW4_CAMERAS", "DW4_CAM_LOCAL", "DW4_LEASH_OFF", "DW4_ONLINE", "DW4_TEST_RULES", "DW4_TEST_GATEDISC",
         "DW4_TEST_GIVEUP", "DW4_TEST_TITLE_DRIVE",
         // state tests, the randomizer's save bond of test runs and the direct netplay menus (the client lane's list)
-        "DW4_STATE_FILE", "DW4_STATE_TEST", "DW4_RANDOMIZER_BIND", "DW4_MENU_HOST", "DW4_MENU_IMPORT", "DW4_MENU_JOIN",
+        "DW4_STATE_FILE", "DW4_STATE_TEST", "DW4_RANDOMIZER_BIND", "DW4_MENU_HOST", "DW4_MENU_IMPORT", "DW4_MENU_JOIN", "DW4_LAN_WRITE_BACK",
         // the cloud backup panel's test login and action (F1 Saves, outside rooms only)
         "DW4_MENU_CLOUD",
         // the pad replay of the test tools replaces the sealed pads before the step (game_main.cpp)
@@ -320,6 +320,7 @@ Cheats online_cheats(const Cheats& room) {
     cheats.god = cheats.infinite_mp = cheats.one_hit = false;
     cheats.exp_rate = cheats.damage_dealt = cheats.damage_taken = 100;
     cheats.fast_loading = true;
+    cheats.party_forms = false;
     return cheats;
 }
 

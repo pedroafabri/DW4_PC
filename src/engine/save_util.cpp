@@ -24,7 +24,7 @@ constexpr std::string_view kRequests[] = {"REQUEST_FILEMAKE", "REQUEST_FILEFIND"
 std::int64_t card_ticks(std::int64_t ns) { return ns / 1000 * 486 + ns % 1000 * 486 / 1000; }
 
 bool inserted(const Engine& engine, int slot) {
-    if (slot < 0 || slot > 1) return false;
+    if (slot < 0 || slot >= engine.card_store().cards()) return false;
     switch (engine.card_setting(slot).mode) {
     case CardSetting::Mode::none: return false;
     case CardSetting::Mode::inserted:
@@ -59,7 +59,7 @@ bool write_gci(Engine& engine, int slot, std::span<const std::uint8_t> file) {
     gci.insert(gci.end(), file.begin(), file.end());
     std::string problem;
     if (engine.card_store().write(slot, gci, &problem)) return true;
-    engine.log("memory card " + std::string(slot == 0 ? "A" : "B") + ": " + problem);
+    engine.log("memory card " + std::string(1, char('A' + slot)) + ": " + problem);
     return false;
 }
 
@@ -142,7 +142,7 @@ CardSlot SaveUtilManager::card_slot(Engine& engine, int slot, int version) const
     CardSlot card;
     card.present = inserted(engine, slot);
     if (!card.present) return card;
-    const auto& setting = engine.card_setting(slot);
+    const auto setting = engine.card_setting(slot);
     card.formatted = setting.mode != CardSetting::Mode::unformatted || formatted_[std::size_t(slot)];
     const auto usage = engine.card_store().usage(slot);
     card.free_blocks = setting.blocks > usage.blocks ? setting.blocks - usage.blocks : 0;
@@ -179,7 +179,7 @@ bool SaveUtilManager::command(Engine& engine, Ram& base, std::string_view comman
                                         request == CardRequest::kWriteMedia))
             d.data = static_cast<std::vector<std::uint8_t>*>(packet.objects[0]);
         request_ = std::make_unique<CardRequest>(CardRequest::Kind(request), d.slot);
-        for (int slot = 0; slot < 2; ++slot) cards_[std::size_t(slot)] = card_slot(engine, slot, ram.version);
+        for (int slot = 0; slot < int(cards_.size()); ++slot) cards_[std::size_t(slot)] = card_slot(engine, slot, ram.version);
         d.operation = request;
         d.done = false;
         ram.state = ram.sub = ram.step = 1;
@@ -251,7 +251,7 @@ void SaveUtilManager::finish(Engine& engine, UtilRam& ram) {
     }
     case CardRequest::kFormat:
         // The emulated card is formatted from now on; the folder's files stay.
-        if (result == CardRequest::kDone && slot >= 0 && slot < 2) formatted_[std::size_t(slot)] = true;
+        if (result == CardRequest::kDone && slot >= 0 && slot < int(formatted_.size())) formatted_[std::size_t(slot)] = true;
         break;
     default:
         break;
@@ -302,7 +302,7 @@ void SaveUtilManager::update(Engine& engine) {
             ram.step = 0;
             continue;
         }
-        const int slot = std::clamp(request_->slot(), 0, 1);
+        const int slot = std::clamp(request_->slot(), 0, int(cards_.size()) - 1);
         auto card = cards_[std::size_t(slot)];
         if (request_->slot() != slot) card.present = false; // no such channel: the CARD calls fail
         const bool done = request_->update(channels_[std::size_t(slot)], card, now);

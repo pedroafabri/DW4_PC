@@ -4,6 +4,7 @@
 #include "dw4/engine/level_sync.hpp"
 #include "dw4/engine/managers.hpp"
 #include "playable_forms.hpp"
+#include "dw4/engine/party_forms.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -152,6 +153,13 @@ bool Engine::run_script(std::string_view name) {
             if (open) port_script_finished(engine);
         }
     } port_scope{*this, port_script_started(*this, name)};
+    // The party forms option: which quest reward runs (party_forms.hpp).
+    struct RewardScope {
+        Engine& engine;
+        std::string outer;
+        ~RewardScope() { engine.reward_script_ = std::move(outer); }
+    } reward_scope{*this, reward_script_};
+    reward_script_ = cheats_.party_forms && !online_.enabled && name.starts_with("treasure") ? std::string(name) : std::string();
     bool ran = false;
     // The first entry of that name in every script info; the randomizer's
     // donor scripts only when the stage has none.
@@ -859,6 +867,7 @@ std::vector<Lua4Value> Engine::lua_call(const Lua4HostCall& call) {
         if (op == "GETEXP") return number(reached ? player.base_exp[std::size_t(species)] : -1);
         if (op == "GETLEVEL") return number(reached ? player.base_level[std::size_t(species)] : -1);
         if (op == "SETSHINKA") {
+            if (!reward_script_.empty() && to_int(arg(1)) == 0) grant_party_forms(*this, reward_script_, species);
             if (reached) return number(0);
             player.base_isuse[species] = 1;
             if (port_events_enabled())
@@ -867,6 +876,11 @@ std::vector<Lua4Value> Engine::lua_call(const Lua4HostCall& call) {
         }
         return number(0);
     }
+    // (A reward script asks this about its own form only; where player 1 has it
+    // already no SETSHINKA follows. The answer itself is GameSystem's.)
+    if (method == "SYSisGetShinkaDigimon" && !reward_script_.empty() && to_int(arg(0)) == 0)
+        if (const auto* sys = get<GameSystem>(); sys && playable_forms::reached(*this, 0, sys->players[0], to_int(arg(1))))
+            grant_party_forms(*this, reward_script_, to_int(arg(1)));
     if (method == "PLAYERgetPosStr") {
         // 802EE36C: the player's position moved by a local offset; nil
         // without the player.

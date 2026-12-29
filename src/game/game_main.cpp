@@ -1314,6 +1314,22 @@ std::string card_names(const std::vector<dw4::game::CardFile>& files) {
     return names.empty() ? "-" : names;
 }
 
+// The session's copies of every player's save, `folder`/Card A to Card D, as
+// the engine's cards (save::CardStore::session). Returns this machine's own.
+std::string open_session_cards(dw4::engine::Engine& engine, const std::filesystem::path& folder, const dw4::game::SessionStart& started, int own_slot) {
+    std::string own, log;
+    for (int slot = 0; slot < std::clamp(started.players, 1, int(started.cards.size())); ++slot) {
+        const auto& files = started.cards[std::size_t(slot)];
+        const std::string card = std::string("Card ") + char('A' + slot);
+        write_session_card(folder / card, files);
+        log += (slot ? ", " : "") + card + " " + card_names(files);
+        if (slot == own_slot) own = card;
+    }
+    std::cout << "online: shared cards: " << log << '\n';
+    engine.set_card_store(dw4::save::CardStore::session(folder));
+    return own;
+}
+
 // The program's folder ("" when unknown); on Android the app's external
 // files folder (app_paths.hpp).
 std::filesystem::path program_dir() { return dw4::game::app_root(); }
@@ -1574,20 +1590,23 @@ int run(const Options& options, dw4::game::Settings& settings) {
         return config;
     };
     // Rebalancing (settings.ini [gameplay]; test runs:
-    // DW4_GAMEPLAY=exp,dealt,taken,seed), the randomizer and the load timing.
+    // DW4_GAMEPLAY=exp,dealt,taken,seed,party), the randomizer and the load timing.
     auto apply_gameplay = [&](dw4::engine::Cheats& cheats) {
         cheats.fast_loading = fast_loading_choice();
         dw4::game::apply_randomizer(randomizer_bound.value_or(randomizer_settings()), cheats);
         if (options.smoke_frames) {
             if (const char* text = std::getenv("DW4_GAMEPLAY")) {
                 unsigned seed = 0;
-                std::sscanf(text, "%d,%d,%d,%u", &cheats.exp_rate, &cheats.damage_dealt, &cheats.damage_taken, &seed);
+                int party = 0;
+                std::sscanf(text, "%d,%d,%d,%u,%d", &cheats.exp_rate, &cheats.damage_dealt, &cheats.damage_taken, &seed, &party);
+                cheats.party_forms = party != 0;
             }
             return;
         }
         cheats.exp_rate = settings.exp_rate;
         cheats.damage_dealt = settings.damage_dealt;
         cheats.damage_taken = settings.damage_taken;
+        cheats.party_forms = true; // (always on in this build; a test run asks for it)
     };
     apply_gameplay(engine.cheats());
     // DW4_PLAYERS=n: test runs start with n joined players.
@@ -1646,7 +1665,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
     // with the shared cards.
     dw4::game::NetSession net;
     std::filesystem::path session_cards;
-    std::string own_card_name; // "Card A" (host) or "Card B" (first guest) in the session copy
+    std::string own_card_name; // this machine's card in the session copy: "Card A" (host) to "Card D" (third guest)
     if (options.net_host || !options.net_join.empty()) {
         std::string error;
         const auto my_card = session_card(player_store);
@@ -1659,7 +1678,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
         dw4::game::SessionStart start;
         start.stage = first_stage;
         start.cheats = std::uint8_t((engine.cheats().god ? 1 : 0) | (engine.cheats().infinite_mp ? 2 : 0) | (engine.cheats().one_hit ? 4 : 0));
-        start.card_a = my_card;
+        start.cards[0] = my_card;
         start.exp_rate = engine.cheats().exp_rate;
         start.damage_dealt = engine.cheats().damage_dealt;
         start.damage_taken = engine.cheats().damage_taken;
@@ -1668,6 +1687,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
         start.rand_seed = engine.cheats().rand_seed;
         start.rand_enemies = engine.cheats().rand_enemies;
         start.rand_zones = engine.cheats().rand_zones;
+        start.party_forms = engine.cheats().party_forms;
         std::string status, shown;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(options.smoke_frames ? 1 : 30);
         SDL_Init(SDL_INIT_VIDEO);
@@ -1722,15 +1742,11 @@ int run(const Options& options, dw4::game::Settings& settings) {
         engine.cheats().rand_seed = started.rand_seed;      // the host's randomizer too
         engine.cheats().rand_enemies = started.rand_enemies;
         engine.cheats().rand_zones = started.rand_zones;
+        engine.cheats().party_forms = started.party_forms;
         // Every machine plays from the same card copies.
         session_cards = std::filesystem::temp_directory_path() /
                         ("dw4_session_" + std::to_string(net.local_slot()) + "_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-        write_session_card(session_cards / "Card A", started.card_a);
-        write_session_card(session_cards / "Card B", started.card_b);
-        std::cout << "online: shared cards: Card A " << card_names(started.card_a) << ", Card B " << card_names(started.card_b) << '\n';
-        if (net.local_slot() == 0) own_card_name = "Card A";
-        else if (net.local_slot() == 1) own_card_name = "Card B";
-        engine.set_card_root(session_cards);
+        own_card_name = open_session_cards(engine, session_cards, started, net.local_slot());
         // The shared copies in the usual slots on every machine.
         for (int slot = 0; slot < 2; ++slot) engine.set_card_setting(slot, {});
         std::cout << "online: started as player " << net.local_slot() + 1 << " of " << started.players << ", delay " << started.delay << '\n';
@@ -2836,6 +2852,17 @@ int run(const Options& options, dw4::game::Settings& settings) {
                         toasts.push_back({notice->title, notice->text, std::chrono::steady_clock::now() + std::chrono::seconds(6)});
                     }
                 }
+            // The party forms option: the game's own message names player 1's
+            // form only, so every machine says who else got which.
+            if (!engine.replay())
+                for (const auto& e : events) {
+                    if (e.kind != dw4::engine::PortEvent::Kind::form_reached || e.extra != 1) continue;
+                    const auto* form = dw4::game::form_by_species(e.value);
+                    const std::string title = "Player " + std::to_string(e.slot + 1) + ": new form";
+                    const std::string text = form ? form->name : "Form " + std::to_string(e.value);
+                    if (options.smoke_frames) std::printf("[%d] toast %s: %s\n", frame, title.c_str(), text.c_str());
+                    toasts.push_back({title, text, std::chrono::steady_clock::now() + std::chrono::seconds(12)});
+                }
             // The way to the Dread Note (story_notice.hpp): the talk that opens
             // it; and what the floor switches before a gate wait for
             // (switch_notice.hpp).
@@ -3092,14 +3119,11 @@ int run(const Options& options, dw4::game::Settings& settings) {
             engine.cheats().rand_seed = started.rand_seed;      // the host's randomizer too
             engine.cheats().rand_enemies = started.rand_enemies;
             engine.cheats().rand_zones = started.rand_zones;
+            engine.cheats().party_forms = started.party_forms;
             session_cards = std::filesystem::temp_directory_path() /
                             ("dw4_session_" + std::to_string(net.local_slot()) + "_" +
                              std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-            write_session_card(session_cards / "Card A", started.card_a);
-            write_session_card(session_cards / "Card B", started.card_b);
-            std::cout << "online: shared cards: Card A " << card_names(started.card_a) << ", Card B " << card_names(started.card_b) << '\n';
-            own_card_name = net.local_slot() == 0 ? "Card A" : net.local_slot() == 1 ? "Card B" : "";
-            engine.set_card_root(session_cards);
+            own_card_name = open_session_cards(engine, session_cards, started, net.local_slot());
             engine.request_stage(started.stage);
             frame_base = 0;
             net_submitted = std::uint64_t(started.delay);
@@ -3355,7 +3379,8 @@ int run(const Options& options, dw4::game::Settings& settings) {
             const bool modern_graphics = dw4::game::is_modernized_graphics(settings.graphics);
             const bool original = !settings.widescreen && !settings.smooth_motion && settings.msaa == 0 && !settings.skip_intro &&
                                   !settings.fast_loading && settings.exp_rate == 100 && settings.damage_dealt == 100 &&
-                                  settings.damage_taken == 100 && settings.rand_seed == 0 && !randomized && original_graphics;
+                                  settings.damage_taken == 100 && settings.rand_seed == 0 && !randomized &&
+                                  original_graphics;
             const bool modernized = settings.widescreen && settings.smooth_motion && settings.msaa >= 4 && settings.skip_intro &&
                                     settings.fast_loading && modern_graphics;
             return original ? 0 : modernized ? 1 : 2;
@@ -4123,7 +4148,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
                 start.stage = "stagis10"; // everyone meets at the title
                 start.cheats = std::uint8_t((engine.cheats().god ? 1 : 0) | (engine.cheats().infinite_mp ? 2 : 0) |
                                             (engine.cheats().one_hit ? 4 : 0));
-                if (net.role() == dw4::game::NetSession::Role::host) start.card_a = lan_host_card; // (a guest's start is the host's)
+                if (net.role() == dw4::game::NetSession::Role::host) start.cards[0] = lan_host_card; // (a guest's start is the host's)
                 start.exp_rate = engine.cheats().exp_rate;
                 start.damage_dealt = engine.cheats().damage_dealt;
                 start.damage_taken = engine.cheats().damage_taken;
@@ -4132,6 +4157,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
                 start.rand_seed = engine.cheats().rand_seed;
                 start.rand_enemies = engine.cheats().rand_enemies;
                 start.rand_zones = engine.cheats().rand_zones;
+                start.party_forms = engine.cheats().party_forms;
                 std::string error;
                 if (net.lobby(start, lobby_status, error)) {
                     begin_session();
@@ -6451,6 +6477,13 @@ int run(const Options& options, dw4::game::Settings& settings) {
                         gameplay_changed |= ImGui::SliderInt("EXP from enemies", &settings.exp_rate, 10, 1000, "%d%%");
                         gameplay_changed |= ImGui::SliderInt("Damage of your hits", &settings.damage_dealt, 10, 1000, "%d%%");
                         gameplay_changed |= ImGui::SliderInt("Damage enemies do", &settings.damage_taken, 10, 1000, "%d%%");
+                        // (Always on: shown ticked, nothing to switch.)
+                        bool party_forms = online == nullptr;
+                        ImGui::BeginDisabled();
+                        ImGui::Checkbox("Quest forms for every player (always on)", &party_forms);
+                        ImGui::EndDisabled();
+                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                            ImGui::SetTooltip("A quest that gives player 1 a new form gives each other player one too,\nby that player's own Rookie with the most EXP. Always on, in local co-op and in LAN games.");
                         ImGui::SeparatorText("Randomizer");
                         // What the running game plays (the bond of player 1's save,
                         // the host's online), then the settings new games bind.
@@ -7408,7 +7441,8 @@ int run(const Options& options, dw4::game::Settings& settings) {
             std::cout << "online: final fingerprint " << std::hex << engine.fingerprint() << std::dec
                       << (net.desync() ? " (desync at step " + std::to_string(*net.desync()) + ")" : "") << '\n';
             // The owner keeps what the session saved on its card.
-            if (options.smoke_frames) own_card_name.clear();
+            // (A test run only with DW4_LAN_WRITE_BACK=1, into its --card-dir.)
+            if (options.smoke_frames && (options.card_dir.empty() || !std::getenv("DW4_LAN_WRITE_BACK"))) own_card_name.clear();
             end_session();
         }
         if (online) {

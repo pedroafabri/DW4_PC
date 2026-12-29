@@ -2,6 +2,7 @@
 // normal-exit installer on a synthetic package in a private temporary folder.
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
+#define DW4_UPDATE_REPOSITORY "example/fork"
 #include "../src/game/windows_update.cpp"
 
 #include <fstream>
@@ -34,7 +35,7 @@ void feed() {
     const std::string json = R"({"draft":false,"prerelease":false,"tag_name":"v0.2.10","assets":[{"name":"DW4_PC-0.2.10-android-arm64.apk"},)"
                              R"({"name":"DW4_PC-0.2.10-windows-x64.zip","state":"uploaded","size":3,)"
                              R"("digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",)"
-                             R"("browser_download_url":"https://github.com/Dekirai/DW4_PC/releases/download/v0.2.10/DW4_PC-0.2.10-windows-x64.zip"}]})";
+                             R"("browser_download_url":"https://github.com/example/fork/releases/download/v0.2.10/DW4_PC-0.2.10-windows-x64.zip"}]})";
     auto asset = select_asset(json, "0.2.9");
     check(asset && asset->tag == "v0.2.10" && asset->digest == sha256("abc") && asset->bytes == 3, "official stable asset");
     check(!select_asset(json, "0.2.10") && !select_asset(json, "0.2.11"), "never reinstall or downgrade");

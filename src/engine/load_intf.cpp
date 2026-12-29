@@ -677,7 +677,7 @@ void LoadIntf2Manager::update_ctrl(Engine& engine, PanelRam& ram, SaveCommon& co
         if (ram.sub == 0) {
             if (ram.detail == 0) {
                 common.detach(idx);
-                ram.slots.reset();
+                ram.slots.reset(engine.card_store().first_line(idx));
                 ram.slots.set_phase(0);
                 message.show(id | 0x2009);
                 next_detail();

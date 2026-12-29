@@ -1011,6 +1011,14 @@ per player) last for the session and are never saved. **Rebalancing**
 (`[gameplay]` `exp_rate`, `damage_dealt`, `damage_taken`: percent, 10-1000,
 100 = original) is saved. Both pause the achievements.
 
+**Quest forms for every player** (always on in this build; the Cheats page
+shows it): in the original a quest that rewards a new Digimon gives it to
+player 1 alone. Here every other player of the game gets a form too: the one that
+quest has for the player's own Rookie with the most EXP. The members' Bits stay
+as they were, a player who has the form already gets none, and it also works
+when player 1 has his already. A notice names who got what. In local co-op and
+in a LAN game; never in the online world. It does not pause the achievements.
+
 **The randomizer** (`settings.ini [randomizer]`; with it off the game is the
 original frame for frame): one seed drives three parts, each switched on its
 own.
@@ -2045,8 +2053,7 @@ top of the Online page).
   for players pauses your game; *Cancel* lets it go on.
 - *Leave the LAN game* (it asks first) ends it for your machine: your game
   goes back to the title with your own save, which holds what you saved in
-  the LAN game (players 1 and 2; players 3 and 4 play without a save of
-  their own). The others play on without you.
+  the LAN game. The others play on without you.
 - What the page says when it does not work: "Nobody is hosting at
   192.168.1.20:52040" (nothing listens there: check the address, the port
   and that the host waits for players), "Nobody answered at ..." (no machine
@@ -2081,11 +2088,13 @@ DW4_PC.exe --join 192.168.1.20           rem or --join host:port
   host needs an update to play together.".
 - Each machine's keyboard and first controller play its own player (host 1,
   guests 2-4).
-- The host's save (slot A) and the first guest's save (as slot B) are copied
-  to every machine, so both can call their Digimon at the character select;
+- Every player's save is copied to every machine, so everyone can call their
+  own Digimon at the character select: slot A is the host's save for everyone,
+  slot B is a guest's own (for the host, player 2's), where a guest's cursor starts. A
+  character a guest saves in slot A lies in the host's file. A guest without a
+  save file gets one with the first save;
   only the Digimon World 4 save travels, never other files of a card folder.
   When the session ends each owner gets its save back with what was saved.
-  Players 3 and 4 play without a save of their own.
 - Save states are off; a guest that leaves plays on released (floor switches
   that count the players no longer wait for them), a host that leaves ends the
   session for the others (they play on alone).
@@ -2093,6 +2102,8 @@ DW4_PC.exe --join 192.168.1.20           rem or --join host:port
   as the PC does since LAN version 44, so a PC and an Android
   device share a LAN game in either direction: its F1 menu's Online > LAN
   game page hosts and joins as the PC's does.
+- This modified build plays LAN version 1052 (the quest forms and all four
+  players' saves are part of the session's start), so every machine needs this build.
 - Releases 0.3.2 and 0.3.3 play LAN version 51: 0.3.2 repaired things every
   machine of a LAN game has to compute alike (the last boss's mechas, status
   effects, drops behind barriers), so every machine needs one of the two. A game

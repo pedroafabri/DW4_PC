@@ -450,11 +450,15 @@ struct Cheats {
     std::uint32_t rand_seed = 0;
     std::uint8_t rand_enemies = 0;
     std::uint8_t rand_zones = 0;
+    // Quest rewards give a new form to every joined player, not only to
+    // player 1 (dw4/engine/party_forms.hpp; the game has it always on, a test
+    // run only when asked). Never online.
+    bool party_forms{};
     bool enemy_shuffle() const { return rand_seed != 0 && rand_enemies != 0; }
     bool zone_shuffle() const { return rand_seed != 0 && rand_zones != 0; }
     bool original() const {
         return !god && !infinite_mp && !one_hit && exp_rate == 100 && damage_dealt == 100 && damage_taken == 100 && !drop_seed &&
-               !fast_loading && !enemy_shuffle() && !zone_shuffle();
+               !fast_loading && !enemy_shuffle() && !zone_shuffle() && !party_forms;
     }
 };
 
@@ -1218,9 +1222,10 @@ public:
     // GCI folders at `root` (the folder store).
     void set_card_root(std::filesystem::path root) { card_store_ = save::CardStore::folder(std::move(root)); }
     const std::filesystem::path& card_root() const { return card_store_.root(); }
-    // What the slots hold (0 = A, 1 = B).
+    // What the slots hold (0 = A, 1 = B; a LAN session's cards C and D are
+    // always the default card).
     void set_card_setting(int slot, const CardSetting& setting) { card_settings_[std::size_t(slot & 1)] = setting; }
-    const CardSetting& card_setting(int slot) const { return card_settings_[std::size_t(slot & 1)]; }
+    CardSetting card_setting(int slot) const { return slot < 2 ? card_settings_[std::size_t(slot & 1)] : CardSetting{}; }
     // The pads as the game's readers get them (bePadManager's getter
     // 80312138): while STAGECTL PADINPUT DISABLE has set the manager's
     // redirect byte (+0x1D, 0x80348108..0x803481A8) every reader gets the
@@ -1499,6 +1504,9 @@ private:
     // branch runs (its two lines and the talk's close, never NEXTSTAGE
     // stagIS13). Never set offline.
     bool callshop_closed_ = false;
+    // The running treasure*.lua while Cheats::party_forms is on (run_script),
+    // empty otherwise.
+    std::string reward_script_;
     int loader_state_ = -1;
     // The file on its way (802F9E98's pending directory): requested, its
     // reads issued on the simulated drive chunk by chunk as the loading

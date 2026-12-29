@@ -1932,7 +1932,7 @@ public:
             std::uint32_t free_bytes{}, need_bytes{};
             bool enough{};
         };
-        std::array<Slot, 2> slots{};
+        std::array<Slot, save::CardStore::kSessionCards> slots{}; // (the original's two, a LAN session's four)
         bool ready = true; // +40
     };
 
@@ -1949,9 +1949,9 @@ private:
     std::vector<std::uint8_t> header_; // 8 KB file header from beSvPlatDataGC
     std::vector<std::unique_ptr<UtilRam>> rams_;
     std::unique_ptr<CardRequest> request_;  // +32: the request in flight
-    std::array<CardSlot, 2> cards_{};       // the slots it works on
-    std::array<CardChannel, 2> channels_{}; // the CARD library's control blocks
-    std::array<bool, 2> formatted_{};       // an unformatted card a FORMAT fixed
+    std::array<CardSlot, save::CardStore::kSessionCards> cards_{};       // the slots it works on
+    std::array<CardChannel, save::CardStore::kSessionCards> channels_{}; // the CARD library's control blocks
+    std::array<bool, save::CardStore::kSessionCards> formatted_{};       // an unformatted card a FORMAT fixed
     std::uint64_t request_frame_{};         // DW4_TRACE_SAVE
 };
 

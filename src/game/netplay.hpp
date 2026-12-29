@@ -5,9 +5,9 @@
 // waits until the controller input of all players for that step has
 // arrived. Local input is sent `delay` steps ahead, the host relays every
 // player's input to the others, guests report state fingerprints so a
-// desync shows. The memory cards are shared: the host's Card A and the first
-// guest's Card A (as Card B) are copied to every machine at the start and
-// written back to their owners when the session ends.
+// desync shows. The memory cards are shared: every player's own save (the
+// host's as Card A, the guests' as Card B, C and D) is copied to every
+// machine at the start and written back to its owner when the session ends.
 #include "dw4/pad.hpp"
 
 #include <array>
@@ -38,7 +38,9 @@ struct SessionStart {
     bool fast_loading{};                                        // PC fast loading (Cheats::fast_loading)
     std::uint32_t rand_seed{};                                  // randomizer master seed (Cheats::rand_seed)
     std::uint8_t rand_enemies{}, rand_zones{};                  // enemy / loading zone shuffle modes
-    std::vector<CardFile> card_a, card_b;
+    bool party_forms{};                                         // quest forms for every player (Cheats::party_forms)
+    // Each player's save: the host's is Card A, guest n's Card B, C, D.
+    std::array<std::vector<CardFile>, 4> cards;
 };
 
 class NetSession {

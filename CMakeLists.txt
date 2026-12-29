@@ -3,9 +3,15 @@ project(DW4_PC VERSION 0.56.2 LANGUAGES C CXX)
 # The release number (docs/RELEASE.md): the tag v<release>, the packages and the notes docs/changelog/<release>.txt.
 # The game's own version above is what the online server and LAN compare; the updater compares this one with the newest
 # tag on GitHub. scripts/release.ps1 reads both lines.
-set(DW4_PC_RELEASE "0.3.3")
+set(DW4_PC_RELEASE "0.4.0")
 if(NOT DW4_PC_RELEASE MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
   message(FATAL_ERROR "DW4_PC_RELEASE must be x.y.z: ${DW4_PC_RELEASE}")
+endif()
+# Whose GitHub releases the Windows game updates itself from ("owner/name"). Empty (every build but a published one): it never
+# looks for updates. scripts/publish.ps1 passes the repository it publishes to.
+set(DW4_PC_REPOSITORY "" CACHE STRING "GitHub repository of this game's releases, owner/name")
+if(DW4_PC_REPOSITORY AND NOT DW4_PC_REPOSITORY MATCHES "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
+  message(FATAL_ERROR "DW4_PC_REPOSITORY must be owner/name: ${DW4_PC_REPOSITORY}")
 endif()
 
 set(CMAKE_CXX_STANDARD 20)
@@ -56,7 +62,7 @@ add_library(dw4_engine src/engine/math.cpp src/engine/gekko_math.cpp src/engine/
   src/engine/subwnd.cpp src/engine/subwnd_folder.cpp src/engine/subwnd_skill.cpp
   src/engine/subwnd_shop.cpp src/engine/save_state.cpp src/engine/port_events.cpp src/engine/online.cpp
   src/engine/online_cameras.cpp src/engine/online_exits.cpp src/engine/online_scenes.cpp src/engine/online_story.cpp src/engine/sound_origins.cpp
-  src/engine/online_departure.cpp src/engine/online_travel.cpp src/engine/online_staff.cpp src/engine/online_spawn.cpp src/engine/floor_switches.cpp
+  src/engine/online_departure.cpp src/engine/online_travel.cpp src/engine/online_staff.cpp src/engine/online_spawn.cpp src/engine/floor_switches.cpp src/engine/party_forms.cpp
   src/engine/tick_state.cpp src/engine/tick_state_managers.cpp)
 # The start-up self-test of the simulation's math (dw4::sim, docs/ANDROID.md
 # "Determinism across platforms"): its own line, so branches that add engine
@@ -251,6 +257,16 @@ if(BUILD_TESTING)
   target_include_directories(dw4_story_notice_tests PRIVATE src/game)
   target_link_libraries(dw4_story_notice_tests PRIVATE dw4_engine)
   add_test(NAME story_notice COMMAND dw4_story_notice_tests "${DW4_TEST_DATA}")
+  # Quest forms for every player (party_forms.hpp): the table against the
+  # disc's own reward scripts, with the game data.
+  add_executable(dw4_party_forms_tests tests/party_forms_tests.cpp)
+  target_link_libraries(dw4_party_forms_tests PRIVATE dw4_engine)
+  add_test(NAME party_forms COMMAND dw4_party_forms_tests "${DW4_TEST_DATA}")
+  # A LAN session's card per player (CardStore::session): the slot lines, and
+  # with the game data four players calling and saving their own.
+  add_executable(dw4_session_cards_tests tests/session_cards_tests.cpp)
+  target_link_libraries(dw4_session_cards_tests PRIVATE dw4_engine)
+  add_test(NAME session_cards COMMAND dw4_session_cards_tests "${DW4_TEST_DATA}")
   # The four floor switches before a gate (floor_switches.hpp): their notices,
   # and with the game data the Dread Note's gate alone, with other players and
   # after one of them has left.
@@ -651,6 +667,7 @@ if(DW4_BUILD_APP)
   target_compile_definitions(dw4_game PRIVATE DW4_RELEASE_VERSION="${DW4_PC_RELEASE}")
   if(WIN32)
     target_sources(dw4_game PRIVATE src/game/windows_update.cpp)
+    set_source_files_properties(src/game/windows_update.cpp PROPERTIES COMPILE_DEFINITIONS "DW4_UPDATE_REPOSITORY=\"${DW4_PC_REPOSITORY}\"")
     if(BUILD_TESTING)
       add_executable(dw4_windows_update_tests tests/windows_update_tests.cpp)
       target_include_directories(dw4_windows_update_tests PRIVATE ${stb_src_SOURCE_DIR})

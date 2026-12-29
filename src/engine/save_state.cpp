@@ -334,15 +334,20 @@ constexpr std::uint32_t kOldestLoadableSnapshot = 43;
 // Distinguish the extended layout at the start, including when a stage began
 // before any player selected the new form. Old clients reject this layout.
 constexpr std::uint32_t kExtraFormsFlag = 0x80000000u;
+// Cheats::party_forms the same way: a state without the option keeps its
+// layout byte for byte, a program that does not know the option refuses one with it.
+constexpr std::uint32_t kPartyFormsFlag = 0x40000000u;
 
 void serialize_snapshot(StateArchive& a, StageSnapshot& s, SnapshotForm form = SnapshotForm::raw) {
     // (Writing: an archive set to an older version writes that layout,
     // encode_snapshot_as.)
     std::uint32_t version = !a.reading() && a.version() ? a.version() : kSnapshotVersion;
     if (!a.reading() && (s.extra_forms_enabled || s.online.kuzuhamon)) version |= kExtraFormsFlag;
+    if (!a.reading() && s.cheats.party_forms) version |= kPartyFormsFlag;
     a.io(version);
     s.extra_forms_enabled = (version & kExtraFormsFlag) != 0;
-    version &= ~kExtraFormsFlag;
+    const bool party_forms = (version & kPartyFormsFlag) != 0;
+    version &= ~(kExtraFormsFlag | kPartyFormsFlag);
     if (s.extra_forms_enabled && version < 48) throw std::runtime_error("unsupported extra Digimon save state");
     if (version > kSnapshotVersion || version < kOldestLoadableSnapshot) throw std::runtime_error("save state from another version");
     const std::uint32_t outer = a.version();
@@ -355,6 +360,7 @@ void serialize_snapshot(StateArchive& a, StageSnapshot& s, SnapshotForm form = S
     a.io(s.counters);
     a.io(s.pad_input_enabled);
     a.io(s.cheats);
+    s.cheats.party_forms = party_forms;
     OriginalPads::States pads = s.pads.states();
     a.io(pads);
     if (a.reading()) s.pads.restore(pads);

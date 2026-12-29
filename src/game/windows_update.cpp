@@ -34,6 +34,11 @@ using Files = std::vector<std::pair<std::string, std::string>>;
 constexpr std::size_t kMaxZip = 32u << 20;
 constexpr std::size_t kMaxContents = 96u << 20;
 constexpr char kGame[] = "DW4_PC.exe";
+// The repository whose releases this build takes, "owner/name" (CMake DW4_PC_REPOSITORY); empty: no updates.
+#ifndef DW4_UPDATE_REPOSITORY
+#define DW4_UPDATE_REPOSITORY ""
+#endif
+constexpr std::string_view kRepository = DW4_UPDATE_REPOSITORY;
 constexpr char kInvalidRelease[] = "No compatible Windows package. Check GitHub Releases.";
 constexpr char kInvalidZip[] = "Invalid update package. Please update manually.";
 constexpr char kInstallError[] = "Could not install the update. Check your game folder.";
@@ -75,7 +80,7 @@ std::optional<Asset> select_asset(std::string_view json, std::string_view releas
     const auto number = tag.substr(1);
     if (version(number) <= version(release)) return {};
     const auto filename = "DW4_PC-" + number + "-windows-x64.zip";
-    const auto path = "/Dekirai/DW4_PC/releases/download/" + tag + "/" + filename;
+    const auto path = "/" + std::string(kRepository) + "/releases/download/" + tag + "/" + filename;
     std::optional<Asset> result;
     for (const auto& entry : (*doc)["assets"].items) {
         if (entry["name"].str() != filename) continue;
@@ -126,7 +131,7 @@ std::string fetch(std::stop_token stop, const Asset* asset = nullptr) {
     auto until = std::chrono::steady_clock::now() + std::chrono::minutes(2);
     Internet session(WinHttpOpen(L"DW4_PC/Updater", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0), WinHttpCloseHandle);
     require(session && WinHttpSetTimeouts(session.get(), 3000, 4000, 4000, 5000), error);
-    std::wstring host = L"api.github.com", path = L"/repos/Dekirai/DW4_PC/releases/latest";
+    std::wstring host = L"api.github.com", path = L"/repos/" + std::wstring(kRepository.begin(), kRepository.end()) + L"/releases/latest";
     if (asset) {
         host = L"github.com";
         path.assign(asset->path.begin(), asset->path.end());
@@ -390,6 +395,7 @@ bool WindowsUpdater::ready() const {
 
 void WindowsUpdater::start(std::string release) {
     if (checking_.load() || !files_.empty()) return;
+    if (kRepository.empty()) return report("This build does not look for updates.");
     try {
         root_ = game_folder();
         if (root_.empty()) return report("Updates are available in the installed DW4_PC.exe.");

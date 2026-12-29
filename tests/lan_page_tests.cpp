@@ -174,13 +174,15 @@ void phases() {
     page.clear_error();
     check(page.trace(f) == "lan: idle", "back to idle");
 
-    // Player 3 or 4: no save of their own goes back.
+    // Every guest, players 3 and 4 too: their own save is in slot B; the host's is slot A.
     f.phase = Phase::playing;
     f.slot = 2;
     f.players = 3;
-    check(has_line(page.lines(f), kNoSaveNote, InfoTone::dim), "player 3: no own save");
+    check(has_line(page.lines(f), kOwnSaveNote, InfoTone::dim), "player 3: the own save in slot B");
     f.slot = 1;
-    check(!has_line(page.lines(f), kNoSaveNote, InfoTone::dim), "player 2: its save goes back");
+    check(has_line(page.lines(f), kOwnSaveNote, InfoTone::dim), "player 2: the own save in slot B");
+    f.slot = 0;
+    check(!has_line(page.lines(f), kOwnSaveNote, InfoTone::dim), "the host: slot A");
 }
 
 // Nothing typed is logged: the trace lines name a joined address "<address>"

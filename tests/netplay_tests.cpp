@@ -63,8 +63,8 @@ int port() {
 }
 
 constexpr std::uint64_t kHash = 0x1234abcdull;
-// This build's LAN protocol (netplay.cpp kProtocol; 51 since release 0.3.2).
-constexpr std::uint32_t kLanProtocol = 51;
+// This build's LAN protocol (netplay.cpp kProtocol; the releases' 51 with the party forms option).
+constexpr std::uint32_t kLanProtocol = 1052;
 constexpr std::uint8_t kHello = 1, kReject = 8;
 
 // A message as netplay.cpp frames it: type u8, payload size u32 LE, payload.
@@ -185,9 +185,9 @@ void old_guest(std::uint32_t protocol, const std::string& tag, const std::string
     const std::string expected = *online::lan_hello_problem(protocol, kLanProtocol, tag, kHash, kHash);
     check(text_of(payload) == expected, who + ": the guest reads \"" + text_of(payload) + "\"");
     const std::string versions = " (LAN version " + std::to_string(protocol) + ", ";
-    check(expected == "Your game is older than the host's: update it to play together" + versions + "the host's 51).",
+    check(expected == "Your game is older than the host's: update it to play together" + versions + "the host's 1052).",
           who + ": an update text for the older guest");
-    check(status == "Waiting for players: 1 of 2. A player with an older game could not join: it needs an update" + versions + "yours 51).",
+    check(status == "Waiting for players: 1 of 2. A player with an older game could not join: it needs an update" + versions + "yours 1052).",
           who + ": the host's status names it (\"" + status + "\")");
     check(!host.active() && error.empty(), who + ": nothing started, the host waits on");
     close_raw(guest);
@@ -219,7 +219,7 @@ void old_host() {
     std::vector<std::uint8_t> payload;
     check(receive_message(peer, type, payload) && type == kHello, "the guest says hello");
     check(payload.size() >= 4 && std::uint32_t(payload[0] | payload[1] << 8 | payload[2] << 16 | payload[3] << 24) == kLanProtocol,
-          "LAN protocol 51");
+          "LAN protocol 1052");
     const std::string tag = text_of(std::vector<std::uint8_t>(payload.begin() + 4, payload.end()));
     check(tag == online::kLanGame && tag == "GDJEB2", "one tag on every platform: \"" + tag + "\"");
     Bytes reject;
@@ -275,7 +275,7 @@ void earlier_host(std::uint32_t host_protocol) {
         refused = !error.empty();
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    check(error == "Rejected: The host's game is older than yours: the host needs an update to play together (LAN version 51, the host's " + who + ").",
+    check(error == "Rejected: The host's game is older than yours: the host needs an update to play together (LAN version 1052, the host's " + who + ").",
           "the guest's text for the " + who + " host: \"" + error + "\"");
     check(!guest.active(), "nothing started with the " + who + " host");
     close_raw(peer);
@@ -291,17 +291,57 @@ void same_build() {
     check(guest.join("127.0.0.1", port(), kHash, {}, error), "the guest connects (" + error + ")");
     bool host_started = false, guest_started = false;
     std::string status;
+    auto hosted = host_start();
+    hosted.party_forms = true;
     for (int i = 0; i < 500 && !(host_started && guest_started); ++i) {
         std::string e1, e2;
-        if (!host_started) host_started = host.lobby(host_start(), status, e1);
+        if (!host_started) host_started = host.lobby(hosted, status, e1);
         if (!guest_started) guest_started = guest.lobby(host_start(), status, e2);
         check(e1.empty() && e2.empty(), "no rejection: " + e1 + e2);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     check(host_started && guest_started, "the session starts on both");
     check(host.local_slot() == 0 && guest.local_slot() == 1 && guest.start().stage == "stagis10", "the guest plays slot 2 from the host's start");
+    check(guest.start().party_forms && host.start().party_forms, "the host's party forms option counts on both");
     host.close();
     guest.close();
+}
+
+// Four games: every player's own save reaches every machine, in its player's place.
+void every_save() {
+    std::array<NetSession, 4> games;
+    std::string error;
+    check(games[0].host(port(), 4, 3, kHash, error, true), "the host listens (" + error + ")");
+    std::array<bool, 4> started{};
+    auto hosted = host_start();
+    hosted.cards[0] = {{"save", {10}}};
+    std::string status;
+    for (std::size_t g = 1; g < 4; ++g) {
+        std::vector<CardFile> own;
+        if (g != 2) own = {{"save", std::vector<std::uint8_t>(90176, std::uint8_t(10 + g))}}; // (player 3 has none yet)
+        check(games[g].join("127.0.0.1", port(), kHash, own, error), "a guest connects (" + error + ")");
+        const auto joined = "Joined as player " + std::to_string(g + 1);
+        for (int i = 0; i < 500 && !started[g] && status.rfind(joined, 0) != 0; ++i) {
+            std::string host_status;
+            if (!started[0]) started[0] = games[0].lobby(hosted, host_status, error);
+            started[g] = games[g].lobby(host_start(), status, error);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }
+    for (int i = 0; i < 500 && !(started[0] && started[1] && started[2] && started[3]); ++i) {
+        for (std::size_t g = 0; g < 4; ++g)
+            if (!started[g]) started[g] = games[g].lobby(hosted, status, error);
+            else games[g].poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    for (std::size_t g = 0; g < 4; ++g) {
+        check(started[g] && error.empty(), "machine " + std::to_string(g + 1) + " started " + error);
+        const auto& cards = games[g].start().cards;
+        for (std::size_t slot = 0; slot < 4; ++slot)
+            check(slot == 2 ? cards[slot].empty() : cards[slot].size() == 1 && cards[slot][0].bytes.back() == 10 + slot,
+                  "machine " + std::to_string(g + 1) + " has player " + std::to_string(slot + 1) + "'s save");
+    }
+    for (auto& game : games) game.close();
 }
 
 // The host's Cancel while a guest waits (the LAN page): the guest's text
@@ -484,6 +524,7 @@ int main() {
         old_guest(50, "GDJEB2", "a 0.3.1 guest (LAN 50, before the simulation's repairs)");
         earlier_host(50);
         same_build();
+    every_save();
         nobody_hosting();
         host_cancels();
         guest_rejoins();

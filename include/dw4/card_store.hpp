@@ -65,18 +65,31 @@ struct MemoryCard {
 
 class CardStore {
 public:
+    static constexpr int kSessionCards = 4;
     enum class Kind : std::uint8_t { folder, single_file, memory };
     CardStore() = default;
     static CardStore folder(std::filesystem::path root);
+    // The shared cards of a LAN session: a folder store with a card per player,
+    // <root>/Card A (the host's save) to Card D (player 4's). The game's menus
+    // keep their two slots: player_card() says which card a slot line is.
+    static CardStore session(std::filesystem::path root);
     static CardStore single_file(std::filesystem::path slot_a, std::filesystem::path slot_b);
     // Memory: save_path() is the slot's mirror file (for the menus, logs and
     // backups); slot_exists, read, write and usage use the memory only.
     static CardStore memory(std::shared_ptr<MemoryCard> card);
 
     Kind kind() const { return kind_; }
+    // How many cards the store has: 2, a session's 4 (kSessionCards).
+    int cards() const { return session_ ? kSessionCards : 2; }
+    // The card behind slot line A (0) or B (1) of a player's menus. Usually
+    // the slot itself; in a session slot B of players 3 and 4 is their own
+    // save (Card C / Card D), as Card B is player 2's.
+    int player_card(int player, int line) const { return session_ && line == 1 && player >= 2 && player < kSessionCards ? player : line; }
+    // The slot line a player's cursor starts on: A, for a session's guests B (their own save).
+    int first_line(int player) const { return session_ && player >= 1 ? 1 : 0; }
     // Folder: the GCI root holding Card A / Card B.
     const std::filesystem::path& root() const { return root_; }
-    // Folder: <root>/Card A|B; single file: the folder of the slot's file.
+    // Folder: <root>/Card A|B (a session's C and D too); single file: the folder of the slot's file.
     std::filesystem::path slot_folder(int slot) const;
     // The slot's DW4 save file.
     std::filesystem::path save_path(int slot) const;
@@ -105,6 +118,7 @@ public:
 
 private:
     Kind kind_ = Kind::folder;
+    bool session_{};
     std::filesystem::path root_ = "saves/GC/USA";
     std::array<std::filesystem::path, 2> files_{};
     std::shared_ptr<MemoryCard> memory_;

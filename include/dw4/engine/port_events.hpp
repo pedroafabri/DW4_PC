@@ -34,7 +34,8 @@ struct PortEvent {
         // slot became the species in value (the Digi-Lab's change; extra: the
         // species before).
         digivolution,
-        // slot reached the species in value for the first time (SETSHINKA).
+        // slot reached the species in value for the first time (SETSHINKA;
+        // extra 1: a party member's share, party_forms.hpp).
         form_reached,
         // slot can now use the pcTech row in value (a new technique or a
         // higher rank of one; extra: the rank 0..4).

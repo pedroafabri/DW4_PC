@@ -504,9 +504,9 @@ void SlotSelect::clear_flags() {
     phase_ = step_ = 0;
 }
 
-void SlotSelect::reset() {
+void SlotSelect::reset(int line) {
     clear_flags();
-    cursor_ = 0;
+    cursor_ = line;
 }
 
 void SlotSelect::reselect(Engine& engine, CommonModelControl& models, int player) {
@@ -520,7 +520,7 @@ void SlotSelect::slot_marks(Engine& engine, CommonModelControl& models, int play
                             const CardIo& io) {
     for (int i = 0; i < 2; ++i) {
         const int index = 2 * player + i;
-        if (io.slots[std::size_t(i)].state != 0) {
+        if (io.slots[std::size_t(engine.card_store().player_card(player, i))].state != 0) {
             if (models.is_live(engine, index, "j_slotmark02")) models.set(engine, index, "j_slotmark02", kSlotMarkOpen[i], false);
             else models.open_at(engine, index, "j_slotmark02", kSlotMarkOpen[i], position, false);
         } else if (models.is_live(engine, index, "j_slotmark02")) {
@@ -540,7 +540,7 @@ void SlotSelect::refresh(Engine& engine, int player, const CardIo& io) {
             text_order_show(engine, id | (0x2100 + cursor_));
         }
     };
-    const int state = io.slots[std::size_t(cursor_)].state;
+    const int state = io.slots[std::size_t(engine.card_store().player_card(player, cursor_))].state;
     if (state == 1) {
         if (status_line_ != 1) {
             label(0);
@@ -624,9 +624,10 @@ bool SlotSelect::select(Engine& engine, CommonModelControl& models, int player, 
         }
     } else {
         if (in.trigger & dw4::pad_button::a) {
-            if (common.io.slots[std::size_t(cursor_)].inserted) {
+            const int card = engine.card_store().player_card(player, cursor_);
+            if (common.io.slots[std::size_t(card)].inserted) {
                 common.pause_others(player);
-                chosen_ = cursor_;
+                chosen_ = card;
                 models.set(engine, player, "j_slotcursor", "SQ_ON", true);
                 step_ = 2;
             }
@@ -666,7 +667,8 @@ void SlotSelect::mark(Engine& engine, CommonModelControl& models, int player, co
                       const CardIo& io) {
     for (int i = 0; i < 2; ++i) {
         const int index = 2 * player + i;
-        const bool inserted = i != failed && io.slots[std::size_t(i)].inserted;
+        const int card = engine.card_store().player_card(player, i);
+        const bool inserted = card != failed && io.slots[std::size_t(card)].inserted;
         if (inserted) {
             if (models.is_live(engine, index, "j_slotmark02")) models.set(engine, index, "j_slotmark02", kSlotMarkOpen[i], false);
             else models.open_at(engine, index, "j_slotmark02", kSlotMarkOpen[i], position, false);
@@ -1696,7 +1698,7 @@ void SaveIntfManager::update_ctrl(Engine& engine, PanelRam& ram, SaveCommon& com
                 }
             } else if (ram.step == 0) {
                 common.detach(idx);
-                ram.slots.reset();
+                ram.slots.reset(engine.card_store().first_line(idx));
                 ram.slots.set_phase(0);
                 next_step();
             }
@@ -1961,7 +1963,7 @@ void card_open_flow(Engine& engine, SaveCommon& common, int idx, MessageWindow& 
     auto& io = common.io;
     if (loading && !io.available) return;
     const int slot = slots.chosen();
-    const bool inserted = io.slots[std::size_t(std::clamp(slot, 0, 1))].inserted;
+    const bool inserted = io.slots[std::size_t(std::clamp(slot, 0, int(io.slots.size()) - 1))].inserted;
     auto finish = [&](int result) {
         set_state(entry, 7);
         entry.result = result;
@@ -2121,7 +2123,7 @@ void card_error_flow(Engine& engine, SaveCommon& common, int idx, MessageWindow&
     auto& entry = common.players[std::size_t(idx)];
     auto& io = common.io;
     const int slot = slots.chosen();
-    const bool inserted = io.slots[std::size_t(std::clamp(slot, 0, 1))].inserted;
+    const bool inserted = io.slots[std::size_t(std::clamp(slot, 0, int(io.slots.size()) - 1))].inserted;
     if (entry.sub != 0) return;
     if (entry.detail == 1) {
         if (!message.busy()) {
@@ -2156,6 +2158,27 @@ void card_error_flow(Engine& engine, SaveCommon& common, int idx, MessageWindow&
     next_detail(entry);
 }
 
+std::optional<SaveIntfManager::PanelView> SaveIntfManager::panel(int index) const {
+    for (const auto& ram : rams_) {
+        if (ram->index != index || !ram->created) continue;
+        PanelView v;
+        v.state = ram->state;
+        v.sub = ram->sub;
+        v.detail = ram->detail;
+        v.message_prompt = ram->message.busy();
+        v.message_mode = ram->message.prompt_mode();
+        v.message_step = ram->message.prompt_step();
+        v.slot_phase = ram->slots.phase();
+        v.slot_step = ram->slots.step();
+        v.slot_cursor = ram->slots.cursor();
+        v.slot_selected = ram->slots.selected();
+        v.box_step = ram->boxes.step();
+        v.box_cursor = ram->boxes.cursor();
+        return v;
+    }
+    return std::nullopt;
+}
+
 // Player state 3 (80379790 case 3): write the character into the chosen box;
 // the flow ends in state 7 with the outcome in `result`.
 void SaveIntfManager::card_flow(Engine& engine, PanelRam& ram, SaveCommon& common) {
@@ -2165,7 +2188,7 @@ void SaveIntfManager::card_flow(Engine& engine, PanelRam& ram, SaveCommon& commo
     auto& message = ram.message;
     auto& io = common.io;
     const int slot = ram.slots.chosen();
-    const bool inserted = io.slots[std::size_t(std::clamp(slot, 0, 1))].inserted;
+    const bool inserted = io.slots[std::size_t(std::clamp(slot, 0, int(io.slots.size()) - 1))].inserted;
     DataSelect::Context ctx{engine, ram.models, message, ram.windows, common, ram.position, idx};
     auto finish = [&](int result) {
         set_state(entry, 7);

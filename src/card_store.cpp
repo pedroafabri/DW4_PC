@@ -39,6 +39,12 @@ CardStore CardStore::folder(std::filesystem::path root) {
     return store;
 }
 
+CardStore CardStore::session(std::filesystem::path root) {
+    CardStore store = folder(std::move(root));
+    store.session_ = true;
+    return store;
+}
+
 CardStore CardStore::single_file(std::filesystem::path slot_a, std::filesystem::path slot_b) {
     CardStore store;
     store.kind_ = Kind::single_file;
@@ -58,7 +64,7 @@ CardStore CardStore::memory(std::shared_ptr<MemoryCard> card) {
 }
 
 std::filesystem::path CardStore::slot_folder(int slot) const {
-    if (kind_ == Kind::folder) return root_ / (slot_index(slot) == 0 ? "Card A" : "Card B");
+    if (kind_ == Kind::folder) return root_ / (std::string("Card ") + char('A' + (session_ ? slot & 3 : slot & 1)));
     return files_[slot_index(slot)].parent_path();
 }
 

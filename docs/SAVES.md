@@ -131,6 +131,12 @@ SAVEUTILITY's reads, writes and space checks go through it
 campaign tools, `det.sh` and the Dolphin comparisons are unchanged),
 `[data] cards`, else the single files of `[data] save` / `save_b`.
 
+- The LAN session copy (`CardStore::session`) has a card per player, `Card A`
+  (the host's save) to `Card D` (player 4's). The menus keep the original's two
+  slot lines; `CardStore::player_card` says which card a line is: line A is
+  Card A for everyone, line B is Card B, for players 3 and 4 their own Card C
+  and Card D (a guest's cursor starts on line B). `SlotSelect::chosen`, the card requests and `CardData::slot`
+  hold the card, not the line. `end_session` writes each machine's own card back.
 - A single save file holds the GCI bytes unchanged (the same bytes the
   folder store writes as `B2-GDJE-NDMWSaveData.gci`; a headless save room
   run writes byte-identical files in both stores). Its slot holds a card in

@@ -113,9 +113,9 @@ inline constexpr const char* kAbout =
     "Play together on your network without an account: one machine hosts, the others join with its address. Up to four players; everyone "
     "starts at the title together.";
 inline constexpr const char* kSavesNote =
-    "The host's save (slot A) and the first guest's save (as slot B) are copied into the game; what you save there goes back to your own save "
-    "when you leave the LAN game. Players 3 and 4 play without a save of their own.";
-inline constexpr const char* kNoSaveNote = "Players 3 and 4 play without a save of their own: nothing of this game goes back to yours.";
+    "Every player's save is copied into the game: slot A is the host's; a guest finds their own in slot B. What is saved in it goes back to its "
+    "owner when they leave the LAN game.";
+inline constexpr const char* kOwnSaveNote = "Your own save is in slot B; it goes back to your save file when you leave.";
 inline constexpr const char* kRouterNote = "Players outside your network need this port forwarded to this machine on your router.";
 inline constexpr const char* kJoinHint = "The host's address, e.g. 192.168.1.20 or 192.168.1.20:52040";
 inline constexpr const char* kRunningNote = "Your game is running: save in the game first. It ends when the LAN game starts.";

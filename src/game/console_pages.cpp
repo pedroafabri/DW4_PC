@@ -925,6 +925,10 @@ void cheats_root(Builder& b) {
     rate("cheats.damage_dealt", "Damage of your hits", settings.damage_dealt);
     rate("cheats.damage_taken", "Damage enemies do", settings.damage_taken);
     {
+        Row& r = b.toggle("cheats.party_forms", "Quest forms for every player", true, [](bool) {});
+        r.locked = "Always on, in local co-op and in LAN games.";
+    }
+    {
         std::string status;
         if (a.randomizer_status)
             for (const auto& line : a.randomizer_status()) status += (status.empty() ? "" : " ") + line.text;

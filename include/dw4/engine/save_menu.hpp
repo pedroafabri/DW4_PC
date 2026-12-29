@@ -37,7 +37,7 @@ struct CardIo {
     bool done{};         // +36
     int step{};          // +48
     std::vector<std::uint8_t> buffer = std::vector<std::uint8_t>(save::kCopySize - 8); // +40
-    std::array<Slot, 2> slots{};
+    std::array<Slot, save::CardStore::kSessionCards> slots{}; // (by card: CardStore::player_card)
 
     void generate(Engine& engine);   // 80367900
     bool is_ready(Engine& engine);   // 80367980
@@ -121,7 +121,7 @@ private:
 // SELSLOT on the GameCube (80358AF8..8035B448): memory card slot A or B.
 class SlotSelect {
 public:
-    void reset();                                          // 80358B24
+    void reset(int line = 0);                              // 80358B24 (line: CardStore::first_line)
     void clear_flags();                                    // 80358AF8
     void set_phase(int phase) { phase_ = phase; step_ = 0; } // 80361060
     void reselect(Engine& engine, CommonModelControl& models, int player); // 8035ADB0
@@ -132,7 +132,7 @@ public:
     bool close(Engine& engine, CommonModelControl& models, int player); // 8035AE68
     void mark(Engine& engine, CommonModelControl& models, int player, const Vec3f& position, int failed,
               const CardIo& io);                            // 8035B448
-    int chosen() const { return chosen_; }       // +64
+    int chosen() const { return chosen_; }       // +64 (the card, CardStore::player_card)
     bool cancelled() const { return cancelled_; } // +54
     bool skipped() const { return skipped_; }     // +55
     void unselect() { selected_ = false; }        // +53

@@ -178,7 +178,7 @@ std::vector<InfoLine> LanPage::lines(const Facts& facts) const {
                                              " (input delay " + std::to_string(facts.delay) + " steps)."});
         if (facts.desync) out.push_back({InfoTone::error, "Desync at step " + std::to_string(static_cast<unsigned long long>(*facts.desync)) + "."});
         out.push_back({InfoTone::dim, facts.host ? "You host: when you leave, the others play on alone." : "When the host leaves, you play on alone."});
-        if (facts.slot >= 2) out.push_back({InfoTone::dim, kNoSaveNote});
+        if (facts.slot >= 1) out.push_back({InfoTone::dim, kOwnSaveNote});
         break;
     }
     return out;
