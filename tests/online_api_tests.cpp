@@ -69,7 +69,7 @@ void settings() {
     {
         auto block = to_wire(s);
         block.fast = 0;
-        check(from_wire(block) == s, "a block that says otherwise is the same settings");
+        check(from_wire(block) == online_settings(s), "a block that says otherwise is the same settings");
     }
     // (The hash's golden text and values, one on both sides: data/online/wire.json's "settingsHash", online_wire.)
     RoomSettings off = s;
@@ -90,26 +90,38 @@ void settings() {
     cheats.fast_loading = true;
     apply_room_cheats(s, cheats);
     check(!cheats.god && !cheats.one_hit && !cheats.infinite_mp && cheats.exp_rate == 100 && cheats.damage_taken == 100, "no cheats online");
-    check(cheats.rand_seed == 4242 && cheats.rand_enemies == 1 && cheats.rand_zones == 2, "the room's randomizer");
+    check(!cheats.randomizer.active(), "no online randomizer from a legacy preference");
     check(cheats.fast_loading, "the room's settings leave the engine's fast loading alone (engine::online_cheats)");
     cheats.fast_loading = false;
-    check(cheats.drop_seed == 0, "no shuffled item drops online");
-    check(!online_settings(s).rand_drops && online_settings(s).randomizer(), "the other options stay on");
+    auto full = online_settings(s);
+    full.run = {4242, 2, 281};
+    check(from_wire(to_wire(full)).run == full.run.world() && !to_wire(full).run.starts(), "the start weapon stays personal");
+    check(settings_json(full) == settings_json(online_settings(s)), "the character seed never enters preferences");
+    apply_room_cheats(full, cheats);
+    check(cheats.randomizer == full.run.world() && cheats.randomizer.places(), "a Full room uses the host's loot, enemies and entrances");
+    // The own preferences bring no randomizer since 0.4.0, whatever the account still has; the modes stay.
+    const auto own = online_settings(s);
+    check(!own.randomizer() && own.rand_seed == 0 && own.rand_enemies == 0 && own.rand_zones == 0 && !own.rand_drops && own.camera_mode == s.camera_mode &&
+              own.light_mode == s.light_mode && own.difficulty == s.difficulty,
+          "no randomizer from the own preferences");
+    dw4::engine::Cheats hosts;
+    apply_room_cheats(own, hosts);
+    check(hosts.randomizer == dw4::engine::randomizer::Run{}, "a host's engine plays the original's");
     // A seed with nothing but the item drops: the original game.
     RoomSettings loot = off;
     loot.rand_drops = true;
-    cheats.drop_seed = 77; // (left over from an offline game)
+    cheats.randomizer = dw4::engine::randomizer::legacy_run(77, true, 0, 0); // (left over from an offline game)
     apply_room_cheats(loot, cheats);
-    check(loot.randomizer() && !online_settings(loot).randomizer() && cheats.rand_seed == 0 && cheats.drop_seed == 0, "item drops alone are no randomizer online");
+    check(loot.randomizer() && cheats.randomizer.seed == 0 && !cheats.randomizer.drops(), "item drops alone are no randomizer online");
     apply_room_cheats(RoomSettings{}, cheats);
     check(cheats.original(), "default room settings: the original game");
 }
 
 void api_calls() {
-    const auto login = api::login_request("kim", "p\"w", "0.53.0", 59);
+    const auto login = api::login_request("kim", "p\"w", "0.53.0", 60);
     check(login.method == "POST" && login.path == "/auth/login" && !login.authorized, "login request");
     const auto body = json::parse(login.body);
-    check(body && (*body)["username"].str() == "kim" && (*body)["password"].str() == "p\"w" && (*body)["protocol"].i64() == 59, "login body");
+    check(body && (*body)["username"].str() == "kim" && (*body)["password"].str() == "p\"w" && (*body)["protocol"].i64() == 60, "login body");
     // Round I1a (19.19 and the round's contract): Play, the reconnect's ticket, leave, the counts, the prefs.
     const auto enter = api::world_enter_request(1, 59, 18446744073709551615ull, "0.53.0");
     const auto ebody = json::parse(enter.body);

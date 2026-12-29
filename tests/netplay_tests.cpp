@@ -15,8 +15,12 @@
 // Appraisal Keeper's menu of three lines, weapon fusion and the loot boxes):
 // a guest and a host of 46 (0.2.5) alike. LAN protocol 50 (release 0.3.0:
 // the X-Data shop's prices and its purchases of several points): a guest and
-// a host of 49 (0.2.9, 0.2.10) alike. Raw sockets play the earlier builds'
-// side, byte for byte as their netplay.cpp writes it. Ports:
+// a host of 49 (0.2.9, 0.2.10) alike. LAN protocol 52 (release 0.4.0: a
+// player's gesture for the others): a guest and a host of 50 (0.3.1) or 51 (0.3.2) alike,
+// and the message itself among three machines. LAN protocol 53 (release 0.4.0:
+// the host's play rules in the start message): a guest and a host of 52 (0.4.0) alike.
+// Raw sockets play the earlier builds' side, byte for byte as their
+// netplay.cpp writes it. Ports:
 // DW4_TEST_LAN_PORT (default 61147), loopback only.
 #include "netplay.hpp"
 #include "online/cpu_gate.hpp"
@@ -39,6 +43,7 @@ constexpr raw_socket kNoSocket = -1;
 void close_raw(raw_socket s) { close(s); }
 #endif
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -63,9 +68,9 @@ int port() {
 }
 
 constexpr std::uint64_t kHash = 0x1234abcdull;
-// This build's LAN protocol (netplay.cpp kProtocol; the releases' 51 with the party forms option).
-constexpr std::uint32_t kLanProtocol = 1052;
-constexpr std::uint8_t kHello = 1, kReject = 8;
+// This build's LAN protocol (netplay.cpp kProtocol: the original's 54 with this fork's additions).
+constexpr std::uint32_t kLanProtocol = 1054;
+constexpr std::uint8_t kHello = 1, kReject = 8, kGesture = 9;
 
 // A message as netplay.cpp frames it: type u8, payload size u32 LE, payload.
 struct Bytes {
@@ -88,13 +93,17 @@ std::vector<std::uint8_t> frame(std::uint8_t type, const std::vector<std::uint8_
     f.out.insert(f.out.end(), payload.begin(), payload.end());
     return f.out;
 }
-// An earlier release's hello: its LAN protocol, its tag, the data hash, no card files.
-std::vector<std::uint8_t> old_hello(std::uint32_t protocol, const std::string& tag) {
+// Hand-written hello with an empty card. Older versions stop after the file count.
+std::vector<std::uint8_t> guest_hello(std::uint32_t protocol, const std::string& tag) {
     Bytes p;
     p.u32(protocol);
     p.text(tag);
     p.u64(kHash);
     p.u32(0);
+    if (protocol == kLanProtocol) {
+        p.out.push_back(0); // gear per form off
+        p.out.push_back(0); // no character references
+    }
     return frame(kHello, p.out);
 }
 
@@ -157,6 +166,11 @@ raw_socket connect_raw(int p) {
 SessionStart host_start() {
     SessionStart start;
     start.stage = "stagis10";
+    start.fast_loading = true;
+    start.randomizer = {4242, dw4::engine::randomizer::kRulesPlaces, dw4::engine::randomizer::kPresetFull};
+    start.gears[0].enabled = true;
+    start.gears[0].sets[123][16][14] = {321u, 2};
+    start.play_rules = 11; // (the host's play rules, Cheats::play_rules)
     return start;
 }
 
@@ -167,7 +181,7 @@ void old_guest(std::uint32_t protocol, const std::string& tag, const std::string
     std::string error;
     check(host.host(port(), 2, 3, kHash, error, true), "the host listens on loopback (" + error + ")");
     const raw_socket guest = connect_raw(port());
-    send_all(guest, old_hello(protocol, tag));
+    send_all(guest, guest_hello(protocol, tag));
     // (The host reads the hello within its lobby passes; its reply waits in the guest's socket.)
     std::string status;
     for (int i = 0; i < 500 && status.find("could not join") == std::string::npos; ++i) {
@@ -185,9 +199,9 @@ void old_guest(std::uint32_t protocol, const std::string& tag, const std::string
     const std::string expected = *online::lan_hello_problem(protocol, kLanProtocol, tag, kHash, kHash);
     check(text_of(payload) == expected, who + ": the guest reads \"" + text_of(payload) + "\"");
     const std::string versions = " (LAN version " + std::to_string(protocol) + ", ";
-    check(expected == "Your game is older than the host's: update it to play together" + versions + "the host's 1052).",
+    check(expected == "Your game is older than the host's: update it to play together" + versions + "the host's 1054).",
           who + ": an update text for the older guest");
-    check(status == "Waiting for players: 1 of 2. A player with an older game could not join: it needs an update" + versions + "yours 1052).",
+    check(status == "Waiting for players: 1 of 2. A player with an older game could not join: it needs an update" + versions + "yours 1054).",
           who + ": the host's status names it (\"" + status + "\")");
     check(!host.active() && error.empty(), who + ": nothing started, the host waits on");
     close_raw(guest);
@@ -219,7 +233,7 @@ void old_host() {
     std::vector<std::uint8_t> payload;
     check(receive_message(peer, type, payload) && type == kHello, "the guest says hello");
     check(payload.size() >= 4 && std::uint32_t(payload[0] | payload[1] << 8 | payload[2] << 16 | payload[3] << 24) == kLanProtocol,
-          "LAN protocol 1052");
+          "LAN protocol 1054");
     const std::string tag = text_of(std::vector<std::uint8_t>(payload.begin() + 4, payload.end()));
     check(tag == online::kLanGame && tag == "GDJEB2", "one tag on every platform: \"" + tag + "\"");
     Bytes reject;
@@ -239,8 +253,8 @@ void old_host() {
 
 // A host of an earlier LAN protocol that names the versions itself (its
 // lan_hello_problem for a newer guest): 44 (game 0.47.0, before the pause
-// loadout), 45 (0.2.3 and 0.2.4), 46 (0.2.5), 49 (0.2.9 and 0.2.10) or 50 (0.3.0 and 0.3.1), and a
-// guest of this build, which shows its text as sent.
+// loadout), 45 (0.2.3 and 0.2.4), 46 (0.2.5), 49 (0.2.9 and 0.2.10), 50 (0.3.0 and 0.3.1), 51
+// (0.3.2) or 52 (0.4.0), and a guest of this build, which shows its text as sent.
 void earlier_host(std::uint32_t host_protocol) {
     const std::string who = std::to_string(host_protocol);
     const raw_socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -275,7 +289,7 @@ void earlier_host(std::uint32_t host_protocol) {
         refused = !error.empty();
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    check(error == "Rejected: The host's game is older than yours: the host needs an update to play together (LAN version 1052, the host's " + who + ").",
+    check(error == "Rejected: The host's game is older than yours: the host needs an update to play together (LAN version 1054, the host's " + who + ").",
           "the guest's text for the " + who + " host: \"" + error + "\"");
     check(!guest.active(), "nothing started with the " + who + " host");
     close_raw(peer);
@@ -303,6 +317,18 @@ void same_build() {
     check(host_started && guest_started, "the session starts on both");
     check(host.local_slot() == 0 && guest.local_slot() == 1 && guest.start().stage == "stagis10", "the guest plays slot 2 from the host's start");
     check(guest.start().party_forms && host.start().party_forms, "the host's party forms option counts on both");
+    check(guest.start().gears[0] == host_start().gears[0] && guest.start().use_gear[0] && !guest.start().use_gear[1],
+          "the host's gear travels with the card, the guest has an independent setting");
+    auto current_gear = host.start().gears[0].sets.at(123);
+    current_gear[4][3] = {321u, 1};
+    for (auto* session : {&host, &guest}) {
+        session->remember_gear(0, 123, current_gear);
+        session->remember_gear(1, 567, current_gear);
+        check(session->start().gears[0].sets.at(123) == current_gear && session->start().gears[1].sets.empty(),
+              "a second call in this session uses the owner's latest gear and respects an opt-out");
+    }
+    check(host.start().play_rules == 11 && guest.start().play_rules == 11 && guest.start().randomizer == host_start().randomizer && guest.start().fast_loading,
+          "the host's play rules hold for the guest");
     host.close();
     guest.close();
 }
@@ -319,7 +345,10 @@ void every_save() {
     for (std::size_t g = 1; g < 4; ++g) {
         std::vector<CardFile> own;
         if (g != 2) own = {{"save", std::vector<std::uint8_t>(90176, std::uint8_t(10 + g))}}; // (player 3 has none yet)
-        check(games[g].join("127.0.0.1", port(), kHash, own, error), "a guest connects (" + error + ")");
+        CardGear gear;
+        gear.enabled = g != 2;
+        gear.sets[std::uint32_t(1000 + g)][1][2] = {std::uint32_t(g), 1};
+        check(games[g].join("127.0.0.1", port(), kHash, own, error, gear), "a guest connects (" + error + ")");
         const auto joined = "Joined as player " + std::to_string(g + 1);
         for (int i = 0; i < 500 && !started[g] && status.rfind(joined, 0) != 0; ++i) {
             std::string host_status;
@@ -340,6 +369,13 @@ void every_save() {
         for (std::size_t slot = 0; slot < 4; ++slot)
             check(slot == 2 ? cards[slot].empty() : cards[slot].size() == 1 && cards[slot][0].bytes.back() == 10 + slot,
                   "machine " + std::to_string(g + 1) + " has player " + std::to_string(slot + 1) + "'s save");
+        const auto& start = games[g].start();
+        for (std::size_t slot = 1; slot < 4; ++slot) {
+            const auto& sets = start.gears[slot].sets;
+            const auto found = sets.find(std::uint32_t(1000 + slot));
+            check(sets.size() == 1 && found != sets.end() && found->second[1][2].word == slot && start.use_gear[slot] == (slot != 2),
+                  "machine " + std::to_string(g + 1) + " has player " + std::to_string(slot + 1) + "'s gear sets");
+        }
     }
     for (auto& game : games) game.close();
 }
@@ -468,6 +504,115 @@ void guest_rejoins() {
     first.close();
 }
 
+// Protocol 52: a gesture reaches every other machine with its player's slot
+// and its step, a guest's through the host; nobody hears its own.
+void gestures() {
+    NetSession host, second, third;
+    std::string error;
+    check(!host.others_here(), "no session: nobody else is here");
+    host.send_gesture(GestureOp::stays, 3, 10); // (no session: nothing happens)
+    check(host.host(port(), 3, 3, kHash, error, true), "the host listens (" + error + ")");
+    const auto passes = [&](auto&& done) {
+        for (int i = 0; i < 300; ++i) {
+            if (done()) return true;
+            std::string s, e;
+            for (auto* machine : {&host, &second, &third}) {
+                if (machine->in_lobby()) machine->lobby(host_start(), s, e);
+                machine->poll();
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return false;
+    };
+    check(second.join("127.0.0.1", port(), kHash, {}, error), "a guest connects (" + error + ")");
+    check(passes([&] { return host.slot_joined(1); }), "the first guest is in the lobby");
+    check(third.join("127.0.0.1", port(), kHash, {}, error), "another guest connects (" + error + ")");
+    check(passes([&] { return host.active() && second.active() && third.active(); }), "the session starts on all three");
+    for (auto* machine : {&host, &second, &third}) check(machine->others_here() && machine->take_gestures().empty(), "others are here, no gesture yet");
+
+    // The host queues one join notice per guest before the first gesture.
+    check(host.take_message() == "Player 2 joined." && host.take_message() == "Player 3 joined." &&
+              host.take_message().empty(), "both joins arrive in order");
+    std::array<std::vector<GestureMessage>, 3> heard;
+    const auto listen_for = [&](std::size_t count) {
+        heard = {};
+        NetSession* const machines[3] = {&host, &second, &third};
+        (void)passes([&] {
+            for (std::size_t m = 0; m < 3; ++m)
+                for (auto& message : machines[m]->take_gestures()) heard[m].push_back(message);
+            return heard[0].size() + heard[1].size() + heard[2].size() >= count;
+        });
+    };
+    const std::uint64_t late = 0x1'0000'0007ull; // (the step goes in 64 bits)
+    second.send_gesture(GestureOp::stays, 3, late);
+    listen_for(2);
+    const std::vector<GestureMessage> dance{{1, GestureOp::stays, 3, late}};
+    check(heard[0] == dance && heard[2] == dance && heard[1].empty(), "a guest's reaches the host and the other guest");
+    host.send_gesture(GestureOp::by_itself, 2, 40);
+    second.send_gesture(GestureOp::stop, 3, 41);
+    listen_for(4);
+    const GestureMessage wave{0, GestureOp::by_itself, 2, 40}, stop{1, GestureOp::stop, 3, 41};
+    check(heard[0] == std::vector{stop} && heard[1] == std::vector{wave} && heard[2].size() == 2, "the host's reaches both guests");
+    check((heard[2] == std::vector{wave, stop} || heard[2] == std::vector{stop, wave}) && host.take_gestures().empty(), "each once");
+    // Who leaves with a gesture that stays says no stop: from the first step it never sent, its slot has none any more.
+    third.submit_local(20, {});
+    third.send_gesture(GestureOp::stays, 3, 20);
+    listen_for(2);
+    third.close();
+    listen_for(2);
+    const std::vector<GestureMessage> third_left{{2, GestureOp::stop, 0, 21}};
+    check(heard[0] == third_left && heard[1] == third_left, "a guest that left dances nowhere any more");
+    check(host.take_message() == "Player 3 left the session." && host.take_message().empty(), "the host hears exactly who left");
+    check(host.others_here(), "one guest is still here");
+    host.submit_local(30, {});
+    host.send_gesture(GestureOp::stays, 3, 30);
+    listen_for(1);
+    host.close();
+    listen_for(1);
+    check(heard[1] == std::vector<GestureMessage>{{0, GestureOp::stop, 0, 31}} && !second.others_here(), "nor does a host that left");
+    second.close();
+}
+
+// A guest that names another slot than its own is not believed, and a message
+// that is cut short ends its connection like any other damaged one.
+void forged_gesture() {
+    NetSession host;
+    std::string error, status;
+    check(host.host(port(), 2, 3, kHash, error, true), "the host listens (" + error + ")");
+    const raw_socket guest = connect_raw(port());
+    send_all(guest, guest_hello(kLanProtocol, online::kLanGame));
+    for (int i = 0; i < 500 && !host.active(); ++i) {
+        if (host.in_lobby()) host.lobby(host_start(), status, error);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(host.active(), "a guest by hand is in the session (" + error + ")");
+    const auto gesture = [](std::uint8_t slot, std::uint8_t op, std::uint8_t id, std::uint64_t step) {
+        Bytes b;
+        b.out = {slot, op, id};
+        b.u64(step);
+        return frame(kGesture, b.out);
+    };
+    for (const int slot : {0, 2, 3, 4, 255}) send_all(guest, gesture(std::uint8_t(slot), 2, 3, 10));
+    send_all(guest, gesture(1, 2, 3, 11));
+    std::vector<GestureMessage> heard;
+    for (int i = 0; i < 300 && heard.empty(); ++i) {
+        host.poll();
+        heard = host.take_gestures();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(heard == std::vector<GestureMessage>{{1, GestureOp::stays, 3, 11}}, "only the guest's own slot counts");
+    send_all(guest, frame(kGesture, {1, 2, 3}));
+    for (int i = 0; i < 300 && host.others_here(); ++i) {
+        host.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    // No input frame ever arrived. Disconnecting releases slot 1 from the first step.
+    check(!host.others_here() && host.take_gestures() == std::vector<GestureMessage>{{1, GestureOp::stop, 0, 1}},
+          "a cut one ends the connection and delivers only the local stop");
+    close_raw(guest);
+    host.close();
+}
+
 // A join where nobody listens (the LAN page's "nobody hosts there"): the
 // connect does not block the game, the lobby says why it ended.
 void nobody_hosting() {
@@ -522,12 +667,21 @@ int main() {
         old_guest(49, "GDJEB2", "a 0.2.10 guest (LAN 49, the X-Data shop's old prices)");
         earlier_host(49);
         old_guest(50, "GDJEB2", "a 0.3.1 guest (LAN 50, before the simulation's repairs)");
+        old_guest(51, "GDJEB2", "a 0.3.2 guest (LAN 51, before the gestures)");
+        old_guest(52, "GDJEB2", "a development guest (LAN 52, before the play rules)");
         earlier_host(50);
+        earlier_host(52);
+        old_guest(53, "GDJEB2", "a 0.4.0 guest with an unversioned randomizer");
+        earlier_host(53);
+        old_guest(54, "GDJEB2", "a guest of the original 0.5.0");
+        earlier_host(54);
         same_build();
     every_save();
         nobody_hosting();
         host_cancels();
         guest_rejoins();
+        gestures();
+        forged_gesture();
         // The interface names getifaddrs reports (Linux, Android): the local
         // network's first (Wi-Fi, Ethernet, a hotspot), not mobile data or a VPN.
         for (const char* name : {"wlan0", "wlan1", "eth0", "enp3s0", "ap0", "swlan0", "br0", "rndis0", "usb0"})

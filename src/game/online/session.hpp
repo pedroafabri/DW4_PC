@@ -1,5 +1,7 @@
 #pragma once
 
+#include "look.hpp"
+
 // The DW4R2 client (docs/SEAMLESS.md 3.4, 6.3-6.10; round I1a's world, 19):
 // one world session per account, over one relay connection, across all of the
 // member's stage groups (the wire's "instances", `inst`) at home and in the
@@ -94,6 +96,7 @@ struct SessionConfig {
     // difficulty, its Online > Settings cheats), sent with every BARRIER; the
     // bound box (the own story owner key is (member id, box)).
     wire::Settings own_settings;
+    engine::randomizer::Run character_run{};
     std::uint8_t box = 1;
     // DW4_ONLINE_AUTOCHOICE=new (development builds, 19.24): a BARRIER that
     // leaves a hub stage asks for a new instance (plan id 0xFFFF).
@@ -123,6 +126,9 @@ struct SessionConfig {
     // takes the next answer, the last one stays (W30c: B, then the first row).
     std::vector<AutoChoice> auto_sequence;
     double auto_choice_delay = 0;
+#ifdef DW4_ONLINE_DEV
+    std::vector<std::uint8_t> test_rules;
+#endif
     // A stage folder as the player reads it ("Dry Land: Mummy Desert"; the
     // game's area table). Unset: the folder.
     std::function<std::string(std::string_view)> stage_name;
@@ -363,6 +369,17 @@ public:
     // The relation flags of a member's last PRESENCE / MEMBER_INFO (wire::
     // MemberInfo: 1 friend, 2 party, 4 staff tag, 8 in the own instance).
     std::uint8_t member_flags(std::uint32_t member) const;
+    std::uint32_t own_style() const { return style(member_id_); }
+    bool extra_gestures() const { return (own_style() & look::extras) != 0; }
+    std::uint32_t style(std::uint32_t member) const {
+        const auto it = styles_.find(member);
+        return it == styles_.end() ? 0u : it->second;
+    }
+    std::vector<std::uint32_t> take_entrances() {
+        std::vector<std::uint32_t> result;
+        result.swap(entrances_);
+        return result;
+    }
     // Release 0.2.6 (the name tags): the member in a GameSystem slot of the
     // own instance (nullopt: none known yet), and a member's account name as
     // this session heard it (MEMBER_INFO, a notice, chat, the party; empty:
@@ -391,6 +408,7 @@ public:
     bool in_instance() const { return wid_ != 0; }
     bool is_host() const { return wid_ != 0 && host_ == member_id_; }
     std::uint32_t host() const { return host_; }
+    bool mixed_world() const { return wid_ != 0 && visit_settings_.run.active(); }
     // The instance's members for the Discord party and the F1 page: the
     // players of INSTANCE_INFO (1 at home).
     int instance_players() const;
@@ -414,6 +432,9 @@ public:
     // account took its place (another PC pressed Play), or the account may
     // not play (locked, banned, deleted): no reconnect either way.
     bool replaced() const { return close_code_ == wireCloseReplaced; }
+    // The relay opened another box than the one that was entered (0.4.0): the session is closed, and nothing that was
+    // played may go up for it.
+    bool wrong_box() const { return wrong_box_; }
     // Blocks until the relay answered the HELLO (true), refused it or the
     // connection was lost (false, closed() tells), or `timeout` seconds passed
     // (false). Frames after the answer wait for the next poll.
@@ -513,6 +534,29 @@ public:
     // The same with what the line did (the input line: a send closes it, a
     // prefix empties it, a refusal keeps the text for a fix).
     chat::Action chat_submit(std::string_view typed, double now);
+    // The gesture a typed word asked for ("/wave"), once: the host plays it
+    // (Gestures::request). Nothing of it goes out as chat.
+    std::optional<int> take_gesture_ask() { return std::exchange(gesture_ask_, std::nullopt); }
+    // ---- Protocol 62: the stage group's gestures (session_gestures.cpp;
+    // gesture_link.hpp has the loop's order). Drawing only.
+    // Whether other members see this machine's player as a figure of their own
+    // engine now: a start lies kGestureLead steps ahead then.
+    bool gestures_shared() const;
+    // The own player's start or stop at a step of this visit, between the
+    // engine's step and after_step. Also from a member who leads alone: the
+    // relay tells whoever joins later what stays. Nothing goes from a lobby or
+    // from an engine that plays on alone.
+    void send_gesture(GestureOp op, int id, std::uint32_t tick);
+    // What the other members told since the last call, the newest message of
+    // each present slot; after an engine was replaced (take_engine_replaced)
+    // all of the visit again. Nothing before the visit's engine is there.
+    std::vector<GestureMessage> take_gestures();
+    // The own row of a dungeon's result, once at its end, to the others of the
+    // stage group (run_totals_link.hpp; the session fills in the visit), and
+    // theirs since the last call. Shown only.
+    void send_run_totals(wire::RunTotals row);
+    std::vector<wire::RunTotalsOf> take_run_totals() { return std::exchange(run_totals_, {}); }
+
     // Tab: a name in a "/command"'s first argument (again: the next one),
     // else the next channel; returns the line. Any other key ends a run of
     // Tabs (chat_tab_reset).
@@ -601,6 +645,9 @@ public:
         double until = 0;     // ... and when it answers itself with Stay
         double seconds = 20;  // the whole time (the bar)
         bool released = false; // A and B were both up since the half second passed: presses count
+        std::uint8_t rules{};
+        std::uint32_t options{}, wid{}, host{}, request{};
+        bool arrival{}, travel{};
     };
     // The popup while it is on screen (nullptr: none). It waits until the
     // player is free (hub_free) and the host is not blocked (a menu, a text
@@ -715,6 +762,14 @@ private:
     // like any other, so every engine replays the same.
     PadSample menu_yield(const PadSample& local, double now);
     void on_follow(const wire::Follow& m, double now);
+    // Protocol 62 (session_gestures.cpp).
+    void on_gesture_of(const wire::GestureOf& m);
+    void on_run_totals_of(wire::RunTotalsOf m);
+    void tell_gesture(GestureOp op, int id, std::uint32_t tick);
+    void gestures_after_resume();
+    void gestures_new_engine();
+    void drop_gestures(int slot, std::uint32_t before);
+    void clear_gestures();
     void tick_follow(double now);
     void follow_clear();
     void follow_hide(double now);
@@ -729,7 +784,8 @@ private:
     void on_options(const wire::Options& options, double now);
     void open_prompt(PromptForm form, const wire::Options& options, double now);
     // A on a row sends CHOICE join, or travel (protocol 55: *Go to <host>*).
-    void answer_prompt(bool back, double now, bool travel = false);
+    void answer_prompt(bool back, double now, bool travel = false, bool accepted = false);
+    bool answer_rules(bool join, double now);
     void close_prompt(const char* why);
     void auto_answer(double now);
     void prompt_lost(double now);
@@ -925,16 +981,20 @@ private:
     void send_story(double now, bool at_barrier);
     // PRESENCE / PRESENCE2 (12): the figure's facts for the others' tags and
     // ghost figures; track_figure (after each live step) counts the warps and
-    // keeps PRESENCE2's step clock. hide_presence: an empty stage at once when
-    // the last one sent showed the member (it leaves its stage: a departure,
-    // a barrier, a load), so the others' tag and figure go now instead of
-    // when the last one turns stale; and again when the away flag changes
-    // while the member is hidden.
+    // keeps PRESENCE2's step clock. presence_clock: that clock at `now` in the
+    // wire's milliseconds; note_gesture: takes it once as the start of a
+    // gesture (or of its get-up) the engine link shows now. hide_presence:
+    // an empty stage at once when the last one sent showed the member (it
+    // leaves its stage: a departure, a barrier, a load), so the others' tag
+    // and figure go now instead of when the last one turns stale; and again
+    // when the away flag changes while the member is hidden.
     void send_presence(double now);
     void hide_presence(double now);
     void depart(double now);
     void transmit(wire::Presence p, double now);
     void track_figure(double now);
+    std::uint32_t presence_clock(double now) const;
+    void note_gesture(const GestureShown& shown, double now);
     void on_story_ack(const wire::StoryAck& ack);
     // A confirmed story of `owner` (STORY_ACK, BARRIER_OK): the own and / or the visit's.
     void take_story(const engine::RoomStory& story, std::pair<std::uint32_t, std::uint8_t> owner);
@@ -975,6 +1035,7 @@ private:
     Mode mode_before_lost_ = Mode::solo;
     std::string close_reason_;
     static constexpr std::uint8_t wireCloseReplaced = 4; // wire::CloseReason::replaced
+    bool wrong_box_ = false;
     std::uint8_t close_code_ = 0;                          // the relay's CLOSE reason (0: none)
     std::uint32_t member_id_ = 0;
     // The HELLO answer line out of the received bytes; returns how many of them it used.
@@ -1075,6 +1136,7 @@ private:
     // The popup went: the lobby engine keeps neutral pads until A, B and
     // START were all up once.
     bool follow_release_ = false;
+    std::uint32_t answered_rules_{}; // last answered relay question, never a gate arrival
     // A request ended on its way: the failed join's own notices say nothing
     // new (until the DISSOLVE).
     bool follow_quiet_ = false;
@@ -1121,6 +1183,24 @@ private:
     // any picture rate; after kStepStale without a step, the poll time.
     static constexpr double kStepSlack = 0.05, kStepStale = 0.1;
     double step_at_ = -100;
+    // The own gesture as the lobby's presence names it: what the engine link
+    // showed last, and its start (or get-up) on the step clock, taken once so
+    // the name stays the same for the whole gesture (gesture_name.hpp).
+    GestureShown gesture_shown_;
+    std::uint32_t gesture_at_ms_ = 0;
+    // The visit's gestures (protocol 62): each slot's newest message (due: not
+    // handed to the game yet, take_gestures), and what stays of the own player.
+    struct GestureNews {
+        GestureMessage message;
+        bool due = true;
+    };
+    struct OwnGesture {
+        int id = 0;
+        std::uint32_t tick = 0;
+    };
+    std::array<std::optional<GestureNews>, 4> gesture_news_;
+    std::optional<OwnGesture> own_gesture_;
+    std::vector<wire::RunTotalsOf> run_totals_; // the visit's rows, one of each member
 
     // Pacing and lag (INSTANCE_INFO's and WORLD_NOTICE's lagging members).
     PaceController pace_;
@@ -1133,11 +1213,14 @@ private:
     // Round I1a: the world (19.18). The instance this engine is in (BARRIER_OK),
     // its host, how this member came into it (the toast waits for
     // INSTANCE_INFO), the relay's description of it, the members' flags.
+    wire::Settings visit_settings_{}; // Last accepted world, including the host run on a local barrier timeout.
     std::uint32_t wid_ = 0, host_ = 0;
     std::optional<wire::Arrival> arrival_pending_;
     wire::Visibility arrival_visibility_{};
     std::optional<wire::InstanceInfo> instance_;
     std::map<std::uint32_t, std::uint8_t> member_flags_;
+    std::map<std::uint32_t, std::uint32_t> styles_;
+    std::vector<std::uint32_t> entrances_;
     bool instance_gone_ = false;      // the local way home is due (19.6.10)
     bool leave_wanted_ = false;       // a *Leave instance* waiting until the INTENT can go
     std::string gone_notice_;         // its text once the departure ran
@@ -1218,6 +1301,7 @@ private:
     chat::Log chat_log_;
     chat::Current chat_current_;
     chat::TabState chat_tab_;
+    std::optional<int> gesture_ask_; // take_gesture_ask
     std::vector<ChatPending> chat_pending_;
     std::uint32_t chat_req_ = 0;
     std::string chat_last_whisperer_, chat_whisper_partner_;
@@ -1242,6 +1326,7 @@ private:
     static constexpr std::size_t kStaffUnsent = 64;
     std::vector<wire::StaffDoneMsg> staff_unsent_;
     std::vector<wire::StaffOpMsg> staff_held_; // STAFF_OP that came in a UI stage (stagIS*), at most kStaffUnsent
+    std::optional<wire::StaffLoad> staff_load_;
     bool staff_resend_due_ = false;
     // GM4b: take_staff_applied's ids (nobody takes them without an online character).
     static constexpr std::size_t kStaffApplied = 64;

@@ -195,6 +195,18 @@ void LayerManager::order(Engine& engine, Ram&) {
     }
 }
 
+// A donor arrives after ORDER. Its models use the same light and visibility
+// switches as the stage's own models. Never reorder any existing child.
+bool LayerManager::adopt(Node* root) {
+    if (layer_switch_ && root)
+        for (auto* target : layer_switch_->children)
+            if (target->name == root->name) {
+                target->children.push_back(root);
+                return true;
+            }
+    return false;
+}
+
 const Node* LayerManager::group(std::string_view name) const {
     if (!layer_switch_) return nullptr;
     for (const auto* child : layer_switch_->children)
@@ -1170,8 +1182,8 @@ bool StageCtlManager::command(Engine& engine, Ram&, std::string_view command, Pa
                 if (auto* points = engine.get<PlayerPointManager>()) {
                     std::string lower = target;
                     for (auto& c : lower) c = char(std::tolower(static_cast<unsigned char>(c)));
-                    const auto zone_seed = randomizer::sub_seed(engine.cheats().rand_seed, "zones");
-                    if (const auto remap = randomizer::zone_remap(zone_seed, engine.cheats().rand_zones, engine.stage_name(), lower, points->point_no())) {
+                    const auto zone_seed = randomizer::sub_seed(engine.cheats().randomizer.seed, "zones");
+                    if (const auto remap = randomizer::zone_remap(zone_seed, engine.cheats().randomizer.zones(), engine.stage_name(), lower, points->point_no())) {
                         engine.log("randomizer: " + engine.stage_name() + " -> " + lower + " point " + std::to_string(points->point_no()) +
                                    " now leads to " + remap->stage + " point " + std::to_string(remap->point));
                         target = remap->stage;
@@ -3928,7 +3940,7 @@ bool GameSystem::script_call(Engine& engine, const std::string& method, std::spa
         // (GAMERAM always answers in the original; without the row the
         // port still applies the change.)
         if (engine.messenger().send(engine, "GAMERAM", std::nullopt, -1, "CTRLITEM", packet) == 0)
-            return control_item(folder, arg_str(0), player, packet.string(2), a, b, c);
+            return control_item(folder, arg_str(0), player, packet.string(2), a, b, c, &engine);
         if (std::string_view(folder) == "BIT") return packet.ints.empty() ? 0 : int(packet.ints[0]);
         return int(packet.bools.empty() ? engine.messenger().stale_bool() : packet.bools[0]);
     };

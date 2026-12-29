@@ -26,6 +26,7 @@
 
 #include <array>
 #include <functional>
+#include <map>
 #include <optional>
 
 namespace dw4::game::online {
@@ -43,6 +44,8 @@ struct EngineHooks {
     // is busy: its figure stays, its tag hides). Unset: `hidden`, not busy.
     std::function<bool()> figure_hidden;
     std::function<bool()> busy;
+    // Presentation: the gesture the own figure shows (Gestures::shown). Unset: none.
+    std::function<GestureShown()> gesture;
 };
 
 // The area (1 to 4) a stage of the fields and dungeons belongs to; 0 for
@@ -51,7 +54,7 @@ int gate_area(std::string_view stage);
 
 class GameEngineLink final : public EngineLink {
 public:
-    GameEngineLink(EngineHooks hooks, RoomSettings settings) : hooks_(std::move(hooks)), settings_(settings) {}
+    GameEngineLink(EngineHooks hooks, RoomSettings settings) : hooks_(std::move(hooks)), settings_(settings), expected_run_(settings.run.world()) {}
 
     std::string stage() const override;
     std::optional<std::string> pending_stage() const override;
@@ -93,6 +96,9 @@ public:
     void set_kuzuhamon(int slot, bool enabled) override;
     void set_split_identity(int slot) override;
     void set_fork_sides(std::span<const wire::Fork> forks) override;
+    void expect_world(const wire::BarrierOk& ok) override {
+        expected_run_ = ok.wid && ok.decision != wire::Decision::dissolve ? ok.settings.run : settings_.run.world();
+    }
     void set_barrier(const wire::BarrierOk& decision, bool join_redirect = false) override;
     bool join_player(int slot, std::span<const std::uint8_t> carry, int entrance_point, int spawn, bool kuzuhamon = false) override;
     bool join_spawn_waits(int spawn, std::uint32_t waited) const override;
@@ -109,6 +115,7 @@ public:
     void set_guest_level(const engine::GuestLevel& level) override;
     void staff(const wire::Event& event, std::uint32_t late) override;
     std::vector<StaffFinished> take_staff_results() override;
+    engine::SpawnRead prepare_spawn(int monster) override;
     int staff_hand_back(int slot) override;
     std::vector<StaffFinished> staff_finished(int slot) const override;
     bool own_scene(int slot) const override;
@@ -173,9 +180,21 @@ private:
     engine::Engine& e() const { return hooks_.engine(); }
     EngineHooks hooks_;
     RoomSettings settings_;
+    engine::randomizer::Run expected_run_{};
     bool restored_ = false; // the engine came from a restore since its construction: the snapshot's cheats stay (M1)
     std::optional<int> forced_difficulty_;
     std::optional<engine::RoomStory> room_story_;
+    // A guest following a party can join a quest without having taken it.
+    // Like the own dungeon, the local board must survive snapshot restores.
+    struct Board {
+        std::map<int, std::uint8_t> flags;
+        std::map<int, std::int32_t> counters;
+        std::uint8_t item{};
+        bool awaiting_reward{};
+        explicit Board(engine::Engine& engine);
+        void restore(engine::Engine& engine) const;
+    };
+    std::optional<Board> own_board_;
     std::optional<engine::DungeonState> own_dungeon_; // a guest's own last dungeon, until it is home again (SEAMLESS.md 3.7)
     bool replay_ = false;
     int own_slot_ = 0;

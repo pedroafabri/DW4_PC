@@ -17,6 +17,7 @@
 #include "settings.hpp"
 #include "weapon_preview_look.hpp"
 
+#include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -68,6 +69,7 @@ void set_next_level(Target t, NextLevelMode mode); // [hud] next_level
 void set_weapon_preview(Target t, WeaponLook look); // [hud] weapon_preview
 void set_map_option(Target t, bool MapOptions::*field, bool on);
 void set_comfort(Target t, bool ComfortOptions::*field, bool on); // the comfort update's switches (comfort_options.hpp)
+void set_play(Target t, bool PlayOptions::*field, bool on);       // F1 > General > Play (play_options.hpp)
 void set_map_scale(Target t, MapScale scale, int value);
 void set_auto_update(Target t, bool on);
 void set_achievements(Target t, bool on);
@@ -78,12 +80,26 @@ void set_follow_popup(Target t, bool on);
 void set_chat_box(Target t, const std::string& word); // "on", "whispers", "off"
 void set_chat_fade(Target t, int seconds);            // 5-30, 0: always
 void set_chat_timestamps(Target t, bool on);
+void set_other_looks(Target t, bool on);
 void set_chat_name_colours(Target t, bool on);
 void set_chat_hide_in_scenes(Target t, bool on);
 void set_chat_system_lines(Target t, bool on);
 void set_chat_scale(Target t, int percent);           // 100-200
 void set_chat_global(Target t, bool on);
 void set_chat_key(Target t, SDL_Scancode key);
+// ---- The gestures' [gestures] (gesture_wheel.hpp)
+// The wheel's key (SDL_SCANCODE_UNKNOWN: none); a place that had it as its own
+// key loses it.
+void set_gesture_key(Target t, SDL_Scancode key);
+void set_gesture_pad(Target t, GesturePad pad);
+void set_gesture_show_others(Target t, bool on);
+// The gesture of a place (0-7, clockwise from the top). One that another place
+// has swaps the two; an unknown id changes nothing.
+void set_gesture_place(Target t, std::size_t place, int id);
+// A place's own key (SDL_SCANCODE_UNKNOWN: none); another place that had it
+// loses it.
+void set_gesture_direct_key(Target t, std::size_t place, SDL_Scancode key);
+void reset_gesture_wheel(Target t); // the places only: the first eight gestures again
 void set_discord(Target t, bool on);
 // ---- Controls
 void set_prompts(Target t, std::optional<PadFamily> family); // nullopt: automatic

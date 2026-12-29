@@ -67,6 +67,7 @@ void online_members(RunStep& out, const online::Session& session, const AreaInfo
 
 RunStep run_step(const engine::Engine& engine, const AchievementStep& step, const online::Session* session, bool state_loaded) {
     RunStep out;
+    out.rules = (engine.play_rules() & engine::play_rule::kFightRules) ? kRunRules : kOriginalRunRules;
     out.stage = step.stage;
     out.visit = step.stage_serial;
     out.tick = engine.frame();
@@ -77,13 +78,16 @@ RunStep run_step(const engine::Engine& engine, const AchievementStep& step, cons
         // (Once the server has answered at the way out, the session names the next stage's owner while this one still stands.)
         const auto [member, box] = session->visit_owner();
         if (session->mode() != online::Mode::transition) out.story = std::uint64_t(member) << 8 | box;
-        out.late = session->joined_tick().has_value();
+        if (const auto joined = session->joined_tick()) out.late = true, out.late_tick = *joined;
     }
     // (The rest only where a run can be: the town and the field need none of it.)
     const auto* area = find_area(step.stage);
     if (!step.live || !area || !area->dungeon) return out;
     out.clean = fresh_flags(engine, *area);
     if (std::string_view(area->dungeon) == "dngq1") out.quest_seconds = engine.counter(0);
+    for (const auto& ring : engine.online().staff.done)
+        for (const auto& done : ring)
+            if (done.result == std::uint8_t(engine::StaffResult::applied)) out.staff_ops.push_back(done.id);
     const auto* sys = engine.get<engine::GameSystem>();
     for (int slot = 0; slot < 4; ++slot) {
         const auto& player = step.players[std::size_t(slot)];

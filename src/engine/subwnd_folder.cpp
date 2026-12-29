@@ -1,7 +1,96 @@
 #include "subwnd_windows.hpp"
+#include "dw4/engine/gear.hpp"
 
 #include <numeric>
 #include <utility>
+
+namespace dw4::engine::quick_menus {
+namespace {
+
+// 803900A4 (record ascending) and 8038FD5C (value descending, the unknown
+// records moved behind), both stable selections.
+void by_record(const std::vector<ItemDevice>& devices, std::vector<int>& order) {
+    std::stable_sort(order.begin(), order.end(),
+                     [&](int a, int b) { return devices[std::size_t(a)].record < devices[std::size_t(b)].record; });
+}
+void by_value(const std::vector<ItemDevice>& devices, std::vector<int>& order, bool fast) {
+    std::stable_sort(order.begin(), order.end(),
+                     [&](int a, int b) { return devices[std::size_t(a)].value > devices[std::size_t(b)].value; });
+    // A repeat of the bank shortcut should leave an already sorted list in
+    // place. Only the original folder reverses the unidentified tail.
+    if (fast) {
+        std::stable_partition(order.begin(), order.end(), [&](int i) { return !subwnd::DeviceList::unknown(devices[std::size_t(i)]); });
+        return;
+    }
+    for (int i = int(order.size()) - 1; i > -1; --i) {
+        if (!subwnd::DeviceList::unknown(devices[std::size_t(order[std::size_t(i)])])) continue;
+        order.push_back(order[std::size_t(i)]);
+        order.erase(order.begin() + i);
+    }
+}
+
+// Each equipped slot followed by its pockets, then favorites, then weapons,
+// boards, accessories and chips. Sort indices so identical copies stay distinct.
+void arrange(std::vector<ItemDevice>& devices, GameSystem::PlayerSlot* folder, bool favorites_first) {
+    std::vector<int> order(devices.size());
+    std::iota(order.begin(), order.end(), 0);
+    by_record(devices, order);
+    std::vector<int> sorted;
+    auto equip = [&](int index) {
+        if (index < 0) return;
+        const auto it = std::find(order.begin(), order.end(), index);
+        if (it == order.end()) return;
+        sorted.push_back(index);
+        order.erase(it);
+    };
+    auto add = [&](const std::vector<int>& slots, const std::vector<int>* pockets) {
+        for (std::size_t i = 0; i < slots.size(); ++i) {
+            equip(slots[i]);
+            if (i == 0 && pockets)
+                for (const int chip : *pockets) equip(chip);
+        }
+    };
+    if (folder) {
+        add(folder->power_socket, &folder->power_pocket);
+        add(folder->main_slot, &folder->main_pocket);
+        add(folder->sub_slot, nullptr);
+    }
+    const auto fixed = sorted.size();
+    std::vector<int> kinds[5]; // Keep even a malformed entry, at the end.
+    for (const int i : order) {
+        const int type = devices[std::size_t(i)].type;
+        kinds[type >= 0 && type < 4 ? type : 4].push_back(i);
+    }
+    for (int k = 0; k < 3; ++k) by_value(devices, kinds[k], favorites_first);
+    for (const auto& kind : kinds) sorted.insert(sorted.end(), kind.begin(), kind.end());
+    if (favorites_first)
+        std::stable_partition(sorted.begin() + std::ptrdiff_t(fixed), sorted.end(),
+                              [&](int i) { return devices[std::size_t(i)].favorite; });
+    std::vector<ItemDevice> after;
+    after.reserve(devices.size());
+    std::vector<int> moved(devices.size(), -1);
+    for (const int index : sorted) {
+        moved[std::size_t(index)] = int(after.size());
+        after.push_back(devices[std::size_t(index)]);
+    }
+    devices = std::move(after);
+    if (folder)
+        for (auto* slots : {&folder->power_socket, &folder->power_pocket, &folder->main_slot, &folder->main_pocket, &folder->sub_slot})
+            for (int& entry : *slots)
+                if (entry >= 0) entry = entry < int(moved.size()) ? moved[std::size_t(entry)] : -1;
+}
+
+} // namespace
+
+void sort_folder(GameSystem::PlayerSlot& player, bool favorites_first) {
+    arrange(player.devices, &player, favorites_first);
+}
+
+void sort_bank(GameSystem::PlayerSlot& player) {
+    arrange(player.bank_devices, nullptr, true);
+}
+
+} // namespace dw4::engine::quick_menus
 
 namespace dw4::engine::subwnd {
 namespace {
@@ -36,9 +125,9 @@ const Vec3f kListCursor{-121.0f, 128.0f, 0.0f};   // 8045A270 / 8045A274
 const Vec3f kPartnerCursor{-121.0f, 109.0f, 0.0f}; // 8045A270 / 8045A3EC
 const Vec3f kMenuCursor{115.0f, 145.0f, 0.0f};     // 8045A368 / 8045A36C
 // Port (the pause Device Folder's quick equip, docs/ROUND_PAUSE_LOADOUT_NOTES.md
-// stage 5): use the game's X and Y glyphs in the two shortcuts. The
+// stage 5): use the game's button glyphs in the shortcuts. The
 // letter F matches the right column and the disabled shop price.
-constexpr const char* kQuickEquipHint = "\x81\xe0 Favorite (F)   \x81\xdc Equip";
+constexpr const char* kQuickEquipHint = "\x81\xe0 Favorite (F)   \x81\xdc Equip   \x81\xe6 Auto";
 
 // The i_stmenu02 frame for one to three partners (SQ_1xOPEN .. SQ_3xOPEN).
 std::string partner_frame(const char* kind, std::size_t partners) {
@@ -68,64 +157,6 @@ struct DeviceMenu : Window {
         auto* sys = engine.get<GameSystem>();
         return sys && sys->device_may_leave(engine, player, device);
     }
-    // 803900A4 (record ascending) and 8038FD5C (value descending, the unknown
-    // records moved behind), both stable selections.
-    static void by_record(const std::vector<ItemDevice>& devices, std::vector<int>& order) {
-        std::stable_sort(order.begin(), order.end(),
-                         [&](int a, int b) { return devices[std::size_t(a)].record < devices[std::size_t(b)].record; });
-    }
-    static void by_value(const std::vector<ItemDevice>& devices, std::vector<int>& order) {
-        std::stable_sort(order.begin(), order.end(),
-                         [&](int a, int b) { return devices[std::size_t(a)].value > devices[std::size_t(b)].value; });
-        for (int i = int(order.size()) - 1; i > -1; --i) {
-            if (!DeviceList::unknown(devices[std::size_t(order[std::size_t(i)])])) continue;
-            order.push_back(order[std::size_t(i)]);
-            order.erase(order.begin() + i);
-        }
-    }
-    // Sub 2: equipped devices first (each slot followed by the pockets of its
-    // first slot), then weapons, boards, accessories and chips.
-    void sort_folder(Engine& engine) {
-        auto* p = player_slot(engine);
-        if (!p) return;
-        std::vector<int> order(p->devices.size());
-        std::iota(order.begin(), order.end(), 0);
-        by_record(p->devices, order);
-        std::vector<int> equipped;
-        auto add = [&](const std::vector<int>& slots, const std::vector<int>* pockets) {
-            for (std::size_t i = 0; i < slots.size(); ++i) {
-                if (slots[i] >= 0) equipped.push_back(slots[i]);
-                if (i == 0 && pockets)
-                    for (const int chip : *pockets)
-                        if (chip >= 0) equipped.push_back(chip);
-            }
-        };
-        add(p->power_socket, &p->power_pocket);
-        add(p->main_slot, &p->main_pocket);
-        add(p->sub_slot, nullptr);
-        for (const int index : equipped)
-            if (auto found = std::find(order.begin(), order.end(), index); found != order.end()) order.erase(found);
-        std::vector<int> kinds[4];
-        for (const int index : order) {
-            const int type = p->devices[std::size_t(index)].type;
-            if (type >= 0 && type < 4) kinds[type].push_back(index);
-        }
-        for (int k = 0; k < 3; ++k) by_value(p->devices, kinds[k]);
-        by_record(p->devices, kinds[3]);
-        std::vector<int> sorted = equipped;
-        for (const auto& kind : kinds) sorted.insert(sorted.end(), kind.begin(), kind.end());
-        std::vector<ItemDevice> devices;
-        std::vector<int> moved(p->devices.size(), -1);
-        for (const int index : sorted) {
-            moved[std::size_t(index)] = int(devices.size());
-            devices.push_back(p->devices[std::size_t(index)]);
-        }
-        p->devices = std::move(devices);
-        for (auto* slots : {&p->power_socket, &p->power_pocket, &p->main_slot, &p->main_pocket, &p->sub_slot})
-            for (int& entry : *slots)
-                if (entry >= 0) entry = entry < int(moved.size()) ? moved[std::size_t(entry)] : -1;
-    }
-
     // The weapon preview keeps the chosen row's weapon, below this menu, as
     // long as the menu is there, also while it closes (states 2 and 3). Never
     // settled, and never a look at `device`: after Break, Sort and Give that
@@ -208,7 +239,7 @@ struct DeviceMenu : Window {
             if (child_done()) next_state(2);
             return;
         case 2: // sort
-            sort_folder(engine);
+            quick_menus::sort_folder(*p, quick_menus::enabled(engine));
             next_state(2);
             return;
         case 3: // give
@@ -295,6 +326,7 @@ struct DeviceMenu : Window {
                        device >= 0 && device < int(p.devices.size())) {
                 note.text_script(engine, "txt_status.lua", 131);
                 ItemDevice moved = p.devices[std::size_t(device)];
+                if (moved.type == 3) moved.rank = 0; // a gift does not carry a weapon binding
                 p.remove_device(device);
                 other->devices.push_back(moved);
             } else {
@@ -980,6 +1012,16 @@ struct CtrlFolder : Window {
     // page and line the Device Folder list opens on again after it.
     std::shared_ptr<Window> quick_window;
     int quick_page{}, quick_line{};
+    gear::Layout offered{};
+    std::vector<std::uint32_t> offered_bag;
+    bool show_mods{};
+    std::optional<WeaponRow> weapon_row(const Engine& engine) const override {
+        if (state != 1 || sub != 1 || step != 7) return Window::weapon_row(engine);
+        // Keep the 3D preview on the proposed hand, not the last bag row.
+        const auto* p = player_slot(engine);
+        return make_weapon_row(WeaponRow::Place::list, player, 3, 0, 0,
+                               [&](int i) { return p ? p->device(offered[std::size_t(i)]) : nullptr; });
+    }
     void update(Engine& engine) override {
         if (close_states(engine)) return;
         if (state == 0) {
@@ -1084,6 +1126,38 @@ struct CtrlFolder : Window {
             set_step(1);
             return;
         }
+        if (step == 7) {
+            auto* list = find_child<DeviceList>();
+            auto* p = player_slot(engine);
+            if (!list || !p) { next_state(2); return; }
+            const auto key = engine.pads()[std::size_t(engine.pad_reader_slot(player, player))].buttons.trigger;
+            if (key == pad_button::z) {
+                show_mods = !show_mods;
+                preview(engine, *p);
+                return;
+            }
+            if (!(key & pad_button::b) && key != pad_button::a) return;
+            // Another member can give the player an item or the player may
+            // take damage during an online preview. Never restore a snapshot.
+            if (key == pad_button::a && offered != gear::current(*p)) {
+                if (bag(*p) == offered_bag && gear::equip_suggested(engine, player, offered)) {
+                    subwnd(engine, "UPDATE");
+                } else {
+                    Packet sound;
+                    sound.strings.emplace_back("CURSOR_NG");
+                    engine.messenger().send(engine, "SOUND", std::nullopt, -1, "PLAY", sound);
+                }
+            }
+            offered_bag.clear();
+            text_script(engine, "txt_status.lua", 70);
+            model(engine, "i_stcursorleft", 0, list->page ? "SQ_SELECT" : "SQ_HIDE");
+            model(engine, "i_stcursorright", 0, list->page + 1 < list->pages ? "SQ_SELECT" : "SQ_HIDE");
+            list->step = 1;
+            list->last = 0;
+            selection = 0;
+            set_step(1);
+            return;
+        }
         if (step == 6) {
             // The slot window ran; once the old list has closed too, the
             // Device Folder opens again on the page and line Y was pressed.
@@ -1099,6 +1173,44 @@ struct CtrlFolder : Window {
             set_step(1);
         }
     }
+    static std::vector<std::uint32_t> bag(const GameSystem::PlayerSlot& p) {
+        std::vector<std::uint32_t> words;
+        for (const auto& d : p.devices) words.push_back(d.pack());
+        return words;
+    }
+    // Reuse the Device Folder frame, twelve original rows and message area.
+    // The preview has no live cursor and cannot sell, transfer or sort items.
+    void preview(Engine& engine, const GameSystem::PlayerSlot& p) {
+        const auto* db = engine.get<DatabaseManager>();
+        const auto old = gear::current(p);
+        textset(engine, "STWINFONT13", "font000", show_mods ? "Mods" : "Auto Equip");
+        textset(engine, "STWINFONT23", "font000", show_mods ? "2" : "1");
+        textset(engine, "STWINFONT23", "font001", "2");
+        for (int i = 0; i < 12; ++i) {
+            const auto* line = DeviceList::lines[i];
+            const bool heading = show_mods && (i == 0 || i == 6);
+            const int n = show_mods ? i + (i < 6 ? 4 : 3) : i;
+            const auto* d = p.device(offered[n]);
+            const bool shown = show_mods || i < 5;
+            if (shown) {
+                std::string name = "---";
+                if (heading) name = i == 0 ? "Weapon Mods" : "Core Mods";
+                else if (db && d) {
+                    name = offered[n] != old[n] ? "\x81\xba" : "\x8a\x71";
+                    name += db->text(device_table(*d), d->record, "NAME");
+                }
+                textset(engine, "STWINFONT14", line, name);
+                textctl(engine, "STWINFONT14", line, heading || d ? "DEFAULTCOLOR" : "CANCELCOLOR");
+                textset(engine, "STWINFONT16", line, !heading && d && d->favorite ? "F" : " ");
+            }
+            switch_line(engine, "STWINFONT14", line, shown);
+            switch_line(engine, "STWINFONT16", line, shown);
+        }
+        textset(engine, "STWINFONT29", "font000", offered == old ? "Already equipped." :
+                "Equip from your bag?\r\nFavorites first.\r\nOnly free Mod slots are filled.");
+        textset(engine, "STWINFONT29", "font100", show_mods ?
+                "\x81\xe1 Apply   \x81\xe2 Back   \x81\xe6 Gear" : "\x81\xe1 Apply   \x81\xe2 Back   \x81\xe6 Mods");
+    }
     // Port (stage 5 of docs/ROUND_PAUSE_LOADOUT_NOTES.md): Y took a weapon,
     // a board or an accessory (DeviceList::take_quick). One the player
     // cannot use gets the Equipment page's "This Item cannot be equipped."
@@ -1106,6 +1218,18 @@ struct CtrlFolder : Window {
     // window of its kind opens with it (add_quick_equip).
     void quick(Engine& engine, DeviceList& list) {
         const int device = std::exchange(list.quick, -1);
+        if (device == DeviceList::kAutoEquip) {
+            const auto* p = player_slot(engine);
+            if (!p) { next_state(2); return; }
+            offered = gear::suggest(engine, *p);
+            offered_bag = bag(*p);
+            show_mods = false;
+            model(engine, "i_stcursorleft", 0, "SQ_HIDE");
+            model(engine, "i_stcursorright", 0, "SQ_HIDE");
+            preview(engine, *p);
+            set_step(7);
+            return;
+        }
         switch_line(engine, "STWINFONT29", "font100", false);
         if (!device_usable(engine, player, device)) {
             add_child<ShopSelect00>(engine);

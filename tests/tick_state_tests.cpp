@@ -93,7 +93,7 @@ void refusals() {
     // model; the level sync's order and the player slots' caps). A header of
     // this build decodes; one of layout 3 (an older build's checkpoint) is
     // refused in the header, so it never reaches a section reader.
-    check(tick_state_version() == snapshot_version() * 1000u + 4u, "tick layout 4 (online protocol 59)");
+    check(tick_state_version() == 50001u, "tick layout 1 of snapshot 50 (online protocol 64)");
     auto header = [](std::uint32_t version) {
         std::vector<std::uint8_t> bytes(64, 0); // (form 0, an empty stage, frame, K, topology and sections 0)
         const std::uint32_t words[2] = {0x54345744u, version}; // "DW4T", the version (little endian)
@@ -102,7 +102,7 @@ void refusals() {
     };
     const auto mine = decode_tick_header(header(tick_state_version()));
     check(mine.version == tick_state_version() && mine.sections == 0, "a header of this layout decodes");
-    for (const std::uint32_t old : {snapshot_version() * 1000u + 3u, snapshot_version() * 1000u + 5u}) {
+    for (const std::uint32_t old : {49004u, 50000u, 50002u}) {
         threw = false;
         try {
             (void)decode_tick_header(header(old));
@@ -895,8 +895,9 @@ void shuffled_wave_after_join(const std::filesystem::path& data) {
     const auto swapped = [](Engine& engine) { return engine.get<GeneraterManager>()->shuffled_generators().size(); };
     std::unique_ptr<Engine> holder;
     Engine& host = start(holder, data, sc);
-    host.cheats().rand_seed = 4242;
-    host.cheats().rand_enemies = 1;
+    constexpr randomizer::Run full{4242, randomizer::kRulesPlaces, randomizer::kPresetFull};
+    host.cheats().randomizer = full.world();
+    check(host.set_creation_run(full), what + "the host owns a Full Digimon");
     std::vector<std::uint8_t> snapshot, state;
     std::vector<std::array<PadSample, 4>> load, pads;
     std::uint64_t at = 0;
@@ -943,6 +944,8 @@ void shuffled_wave_after_join(const std::filesystem::path& data) {
     guest.set_replay(false);
     guest.apply_tick_state(state);
     check(guest.frame() == at, what + "the guest is at T");
+    check(guest.cheats().randomizer == full.world() && guest.creation_run() == randomizer::Run{},
+          what + "a normal guest inherits only the host's world");
     soft(guest.save_tick_state() == state, what + "the guest saves T's bytes");
     if (!guest.held()) guest.traverse_scene();
     start_waves(guest, true);
@@ -955,6 +958,22 @@ void shuffled_wave_after_join(const std::filesystem::path& data) {
     soft(swapped(guest) == host_swapped, what + std::to_string(swapped(guest)) + " shuffled waves at the guest, " + std::to_string(host_swapped) + " at the host");
     soft(guest_enemies == host_enemies, what + "other enemies at the guest:" + guest_enemies + " | host:" + host_enemies);
     soft(equal == prints.size(), what + "the fingerprints differ from step " + std::to_string(equal + 1) + " on");
+    // Refuse another valid world, a character's start weapon, unknown flags
+    // and a non-empty timed run. None may change the live rules.
+    constexpr std::array<std::uint8_t, 9> marker{0x92, 0x10, 0, 0, 2, 25, 0, 0, 0};
+    const auto at_run = std::search(state.begin(), state.end(), marker.begin(), marker.end());
+    check(at_run != state.end() && state.end() - at_run >= 15, what + "the world alone is in the tick state");
+    for (const int index : {0, 5, 6, 8, 11}) {
+        auto bad = state;
+        bad[std::size_t(at_run - state.begin()) + std::size_t(index)] = 1;
+        bool refused = false;
+        try {
+            guest.apply_tick_state(bad);
+        } catch (const TickStateError& error) {
+            refused = error.section() == "engine";
+        }
+        check(refused && guest.cheats().randomizer == full.world() && guest.creation_run() == randomizer::Run{}, what + "invalid world rejected");
+    }
     guest.set_online(OnlineRules{});
     std::cout << "shuffled wave after a join (stag0001):" << host_enemies << "; " << equal << " of " << prints.size() << " steps equal; "
               << ms_since(t0) / 1000.0 << " s\n";
@@ -1003,6 +1022,7 @@ int main(int argc, char** argv) {
             if (const char* env = std::getenv("DW4_TEST_DATA")) data = env;
         if (!data.empty() && std::filesystem::exists(data)) {
             std::vector<Scenario> set;
+            const bool randomizer_only = argc == 3 && std::string_view(argv[2]) == "--randomizer";
             if (argc > 5) {
                 Scenario sc;
                 sc.stage = argv[2];
@@ -1017,7 +1037,7 @@ int main(int argc, char** argv) {
                 }
                 if (argc > 9) sc.join_at = std::uint64_t(std::atoll(argv[9]));
                 set.push_back(sc);
-            } else {
+            } else if (!randomizer_only) {
                 // (stage, players, species, steps, trial spacing, own window at, dump range, join at)
                 set.push_back({"stag0101", 2, {"p_agumon", "p_dorumon"}, 3000, 61, 0, 0, 0, 1200});
                 set.push_back({"dng101b1", 2, {"p_agumon", "p_vmon"}, 4000, 61, 700});
@@ -1037,8 +1057,8 @@ int main(int argc, char** argv) {
                 set.push_back({"stagBS01", 2, {"p_dorumon", "p_girumon"}, 3000, 61});
                 set.push_back({"dngq1b2e", 2, {"p_agumon", "p_dorumon"}, 3000, 61});
             }
-            if (argc <= 5) stage_change_restore(data);
-            if (argc <= 5) split_then_stage_change(data);
+            if (argc <= 5 && !randomizer_only) stage_change_restore(data);
+            if (argc <= 5 && !randomizer_only) split_then_stage_change(data);
             if (argc <= 5) shuffled_wave_after_join(data);
             for (const auto& sc : set) run(data, sc, argc <= 5);
         } else {

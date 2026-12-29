@@ -35,6 +35,8 @@ const char* type_name(Type type) noexcept {
     case Type::checkpoint_ask: return "CHECKPOINT_ASK";
     case Type::snapshot_ask: return "SNAPSHOT_ASK";
     case Type::chat_send: return "CHAT_SEND";
+    case Type::staff_load: return "STAFF_LOAD";
+    case Type::staff_loaded: return "STAFF_LOADED";
     case Type::staff_done: return "STAFF_DONE";
     case Type::chat: return "CHAT";
     case Type::chat_result: return "CHAT_RESULT";
@@ -44,6 +46,12 @@ const char* type_name(Type type) noexcept {
     case Type::party_op: return "PARTY_OP";
     case Type::party_state: return "PARTY_STATE";
     case Type::follow: return "FOLLOW";
+    case Type::gesture: return "GESTURE";
+    case Type::gesture_of: return "GESTURE_OF";
+    case Type::run_totals: return "RUN_TOTALS";
+    case Type::look_of: return "LOOK_OF";
+    case Type::entrance_of: return "ENTRANCE_OF";
+    case Type::run_totals_of: return "RUN_TOTALS_OF";
     case Type::plan: return "PLAN";
     case Type::choice: return "CHOICE";
     case Type::options: return "OPTIONS";
@@ -294,15 +302,35 @@ std::vector<WirePad> read_pads(Reader& r, std::size_t count, std::size_t max) {
 } // namespace
 
 // ---- the settings block (protocol 49)
+bool valid_run(const engine::randomizer::Run& run, bool personal) {
+    using namespace engine::randomizer;
+    if (run == Run{}) return true;
+    const auto full = personal ? kPresetFull : world_options(kPresetFull);
+    const auto light = personal ? kPresetLight : world_options(kPresetLight);
+    return (run.options == light || run.options == full) &&
+           (personal ? check_run(run.rules, run.seed, run.options) : check_world(run.rules, run.seed, run.options)) == OptionFault::none;
+}
+
+static void write_run(Writer& w, const engine::randomizer::Run& run, bool personal) {
+    if (!valid_run(run, personal)) throw WireError("invalid Randomizer rules");
+    w.u8(run.rules);
+    w.u32(run.seed);
+    w.u32(run.options);
+}
+
+static engine::randomizer::Run read_run(Reader& r, bool personal) {
+    const auto rules = r.u8();
+    const engine::randomizer::Run run{r.u32(), rules, r.u32()};
+    if (!valid_run(run, personal)) throw WireError("invalid Randomizer rules");
+    return run;
+}
+
 void write_settings(Writer& w, const Settings& s) {
     w.u8(s.difficulty);
     w.u8(s.camera);
     w.u8(s.light);
-    w.u8(s.fast);
-    w.u32(s.seed);
-    w.u8(s.drops);
-    w.u8(s.enemies);
-    w.u8(s.zones);
+    w.u8(1);
+    write_run(w, s.run, false);
 }
 Settings read_settings(Reader& r) {
     Settings s;
@@ -310,12 +338,9 @@ Settings read_settings(Reader& r) {
     s.camera = r.u8();
     s.light = r.u8();
     s.fast = r.u8();
-    s.seed = r.u32();
-    s.drops = r.u8();
-    s.enemies = r.u8();
-    s.zones = r.u8();
-    if (s.difficulty > 2 || s.camera > 1 || s.light > 1 || s.fast > 1 || s.drops > 1 || s.enemies > 2 || s.zones > 2)
-        throw WireError("settings out of range");
+    s.run = read_run(r, false);
+    if (s.difficulty > 2 || s.camera > 1 || s.light > 1 || s.fast > 1) throw WireError("settings out of range");
+    s.fast = 1;
     return s;
 }
 
@@ -1192,6 +1217,7 @@ std::vector<std::uint8_t> encode(const Welcome& m) {
     w.u8(m.flags);
     w.u32(m.wid);
     w.u8(m.box);
+    write_run(w, m.run, true);
     return std::move(w.out);
 }
 Welcome decode_welcome(std::span<const std::uint8_t> b) {
@@ -1209,8 +1235,9 @@ Welcome decode_welcome(std::span<const std::uint8_t> b) {
     m.flags = r.u8();
     m.wid = r.u32();
     m.box = r.u8();
+    m.run = read_run(r, true);
     r.end();
-    if (m.slot > 3 || std::uint8_t(m.mode) > 2) throw WireError("bad welcome");
+    if (m.slot > 3 || std::uint8_t(m.mode) > 2 || m.box < 1 || m.box > 4) throw WireError("bad welcome");
     return m;
 }
 
@@ -1777,6 +1804,42 @@ ChatResult decode_chat_result(std::span<const std::uint8_t> b) {
 }
 
 // Release 0.2.6, the GM tools (StaffMessages.cs).
+namespace {
+void check_hint(std::uint32_t id, unsigned value, unsigned limit) {
+    if (id == 0 || value >= limit) throw WireError("bad staff load hint");
+}
+std::vector<std::uint8_t> hint(std::uint32_t inst, std::uint32_t visit, std::uint32_t id, std::uint8_t value) {
+    Writer w;
+    w.u32(inst);
+    w.u32(visit);
+    w.u32(id);
+    w.u8(value);
+    return std::move(w.out);
+}
+} // namespace
+std::vector<std::uint8_t> encode(const StaffLoad& m) {
+    check_hint(m.id, m.monster, 30);
+    return hint(m.inst, m.visit, m.id, m.monster);
+}
+StaffLoad decode_staff_load(std::span<const std::uint8_t> b) {
+    Reader r{b};
+    const StaffLoad m{r.u32(), r.u32(), r.u32(), r.u8()};
+    r.end();
+    check_hint(m.id, m.monster, 30);
+    return m;
+}
+std::vector<std::uint8_t> encode(const StaffLoaded& m) {
+    check_hint(m.id, m.result, 3);
+    return hint(m.inst, m.visit, m.id, m.result);
+}
+StaffLoaded decode_staff_loaded(std::span<const std::uint8_t> b) {
+    Reader r{b};
+    const StaffLoaded m{r.u32(), r.u32(), r.u32(), r.u8()};
+    r.end();
+    check_hint(m.id, m.result, 3);
+    return m;
+}
+
 std::vector<std::uint8_t> encode(const StaffOpMsg& m) {
     if (m.slot > 3) throw WireError("STAFF_OP slot above 3");
     Writer w;
@@ -1825,7 +1888,7 @@ StaffDoneMsg decode_staff_done(std::span<const std::uint8_t> b) {
 namespace {
 void check_party_op(const PartyOp& m) {
     // (8, the reserved gather, is refused like an unknown op.)
-    if (std::uint8_t(m.op) < std::uint8_t(PartyOpKind::invite) || std::uint8_t(m.op) > std::uint8_t(PartyOpKind::follow_moved) ||
+    if (std::uint8_t(m.op) < std::uint8_t(PartyOpKind::invite) || std::uint8_t(m.op) > std::uint8_t(PartyOpKind::rules_no) ||
         std::uint8_t(m.op) == 8)
         throw WireError("unknown party op");
     if (m.name.size() > kChatNameChars) throw WireError("party name too long");
@@ -1929,6 +1992,10 @@ std::vector<std::uint8_t> encode(const Follow& m) {
     w.u16(m.seconds);
     w.str8(m.name);
     w.str8(m.stage);
+    if (m.op == FollowOp::ask) {
+        w.u8(m.rules);
+        w.u32(m.options);
+    }
     return std::move(w.out);
 }
 Follow decode_follow(std::span<const std::uint8_t> b) {
@@ -1944,7 +2011,145 @@ Follow decode_follow(std::span<const std::uint8_t> b) {
     m.seconds = r.u16();
     m.name = r.str8(kChatNameBytes);
     m.stage = r.str8(kPartyStageChars);
+    if (m.op == FollowOp::ask) {
+        m.rules = r.u8();
+        m.options = r.u32();
+        if (!m.visit || !valid_run({1, m.rules, m.options}, false)) throw WireError("unknown follow rules");
+    }
     r.end();
+    return m;
+}
+
+// Protocol 62, release 0.4.0.
+std::vector<std::uint8_t> encode(const GestureWire& m) {
+    Writer w;
+    w.u8(m.op);
+    w.u8(m.gesture);
+    w.u32(m.inst);
+    w.u32(m.visit);
+    w.u32(m.tick);
+    return std::move(w.out);
+}
+GestureWire decode_gesture(std::span<const std::uint8_t> b) {
+    Reader r{b};
+    GestureWire m;
+    m.op = r.u8();
+    m.gesture = r.u8();
+    m.inst = r.u32();
+    m.visit = r.u32();
+    m.tick = r.u32();
+    r.end();
+    return m;
+}
+std::vector<std::uint8_t> encode(const LookOf& m) {
+    Writer w;
+    w.u32(m.member);
+    w.u32(m.style);
+    return std::move(w.out);
+}
+LookOf decode_look_of(std::span<const std::uint8_t> b) {
+    Reader r{b};
+    const LookOf m{r.u32(), r.u32()};
+    r.end();
+    return m;
+}
+std::vector<std::uint8_t> encode(const EntranceOf& m) {
+    Writer w;
+    w.u32(m.member);
+    return std::move(w.out);
+}
+EntranceOf decode_entrance_of(std::span<const std::uint8_t> b) {
+    Reader r{b};
+    const EntranceOf m{r.u32()};
+    r.end();
+    return m;
+}
+
+std::vector<std::uint8_t> encode(const GestureOf& m) {
+    Writer w;
+    w.u32(m.member);
+    w.u8(m.slot);
+    w.u8(m.op);
+    w.u8(m.gesture);
+    w.u32(m.inst);
+    w.u32(m.visit);
+    w.u32(m.tick);
+    w.u8(m.reason);
+    return std::move(w.out);
+}
+GestureOf decode_gesture_of(std::span<const std::uint8_t> b) {
+    Reader r{b};
+    GestureOf m;
+    m.member = r.u32();
+    m.slot = r.u8();
+    m.op = r.u8();
+    m.gesture = r.u8();
+    m.inst = r.u32();
+    m.visit = r.u32();
+    m.tick = r.u32();
+    m.reason = r.u8();
+    r.end();
+    if (m.slot > 3) throw WireError("GESTURE_OF slot above 3");
+    if (m.op > GestureOf::refused) throw WireError("GESTURE_OF op above 3");
+    if (m.reason > GestureOf::not_available) throw WireError("GESTURE_OF reason above 2");
+    return m;
+}
+namespace {
+void check_run_totals(const RunTotals& m) {
+    if (m.dungeon.empty() || m.dungeon.size() > kRunDungeonChars) throw WireError("RUN_TOTALS dungeon");
+    if (m.players < 1 || m.players > 4) throw WireError("RUN_TOTALS players");
+}
+void write_run_totals(Writer& w, const RunTotals& m) {
+    check_run_totals(m);
+    w.u32(m.inst);
+    w.u32(m.visit);
+    w.str8(m.dungeon);
+    w.u32(m.ticks);
+    w.u8(m.flags);
+    w.u8(m.players);
+    w.u32(m.damage);
+    w.u32(m.defeated);
+    w.u32(m.best_hit);
+}
+RunTotals read_run_totals(Reader& r) {
+    RunTotals m;
+    m.inst = r.u32();
+    m.visit = r.u32();
+    m.dungeon = r.str8(kRunDungeonChars);
+    m.ticks = r.u32();
+    m.flags = r.u8();
+    m.players = r.u8();
+    m.damage = r.u32();
+    m.defeated = r.u32();
+    m.best_hit = r.u32();
+    r.end();
+    check_run_totals(m);
+    return m;
+}
+} // namespace
+std::vector<std::uint8_t> encode(const RunTotals& m) {
+    Writer w;
+    write_run_totals(w, m);
+    return std::move(w.out);
+}
+RunTotals decode_run_totals(std::span<const std::uint8_t> b) {
+    Reader r{b};
+    return read_run_totals(r);
+}
+std::vector<std::uint8_t> encode(const RunTotalsOf& m) {
+    Writer w;
+    w.u32(m.member);
+    w.u8(m.slot);
+    write_run_totals(w, m.row);
+    return std::move(w.out);
+}
+RunTotalsOf decode_run_totals_of(std::span<const std::uint8_t> b) {
+    Reader r{b};
+    RunTotalsOf m;
+    m.member = r.u32();
+    m.slot = r.u8();
+    m.row = read_run_totals(r);
+    if (m.slot > 3) throw WireError("RUN_TOTALS_OF slot above 3");
     return m;
 }
 

@@ -45,9 +45,11 @@ namespace dw4::game {
 struct OnlineAchievementConfig {
     std::string room_code;
     bool owner_hint = false;            // this account opened the room (until GET /rooms answers)
-    bool randomizer = false;            // the room's randomizer (its own ruleset on the server)
+    bool randomizer = false;            // the character's own run, before the first live step
     int protocol = 0;
     std::string client_version;
+    int box = 1;                        // the box that is played, and its character's number (0: box 1's has none yet)
+    std::int64_t character = 0;
     std::filesystem::path profile_file; // the account's cache (saves/online/<account>/achievements.dat); empty: memory only
     double stats_interval = 60.0;       // seconds between counter batches
     double room_interval = 30.0;        // seconds between room checks (0: none; the world has no room, set_world_facts)
@@ -68,8 +70,8 @@ public:
         owner_ = owner;
         room_members_ = players < 1 ? 1 : players;
     }
-    // The ranked context of a report now (the room, the instance's and the room's players, the room's
-    // randomizer, the difficulty of the last step): also the context of an online character upload.
+    // Account totals use the latest live context. Each event keeps the list of the step
+    // that earned it, even after a world change or reconnect. The server decides the award.
     online::achievements::ReportContext report_context() const;
     // The engine's real cheat flags for the reports' context (God mode,
     // Infinite MP, One-hit; the EXP / damage rates), before every observe.
@@ -116,13 +118,26 @@ public:
         online::achievements::Evidence evidence;
         double not_before = 0;
         int attempts = 0;
+        std::int64_t character = 0; // who did it, whoever is played when it goes out (0: 0.3.2's, box 1's)
+        bool randomizer = false;    // the character or the host was playing a randomizer run
     };
     const std::deque<Pending>& pending() const { return pending_; }
+    // Counters another character of the account left unsent: a batch of their own, with its number.
+    struct OldStats {
+        std::int64_t character = 0;
+        std::map<std::string, std::int64_t> deltas;
+        double not_before = 0;
+        int attempts = 0;
+    };
+    const std::deque<OldStats>& old_stats() const { return old_stats_; }
     std::size_t in_flight() const { return unlocks_in_flight_.size() + (stats_in_flight_ ? 1 : 0) + (room_in_flight_ ? 1 : 0); }
 
 private:
     std::map<std::string, std::int64_t> counters() const; // the server's keys, cumulative
+    std::map<std::string, std::int64_t> unsent() const;   // of them, what the server does not have
+    void begin_character();
     void send_stats(double now);
+    void send_old_stats(double now);
     void submit_unlocks(double now);
     void answer(std::uint64_t id, const online::HttpResponse& response, double now);
     void load_pending();
@@ -132,6 +147,7 @@ private:
     OnlineAchievementConfig config_;
     AchievementTracker tracker_;
     bool owner_;
+    bool randomizer_;
     int room_members_ = 1;
     int instance_players_ = 1;
     int difficulty_ = 0;
@@ -140,6 +156,8 @@ private:
 
     std::deque<Pending> pending_;
     std::map<std::uint64_t, Pending> unlocks_in_flight_;
+    std::deque<OldStats> old_stats_;
+    bool old_in_flight_ = false; // the batch in flight is old_stats_'s first
     std::optional<std::uint64_t> stats_in_flight_;
     std::map<std::string, std::int64_t> stats_sending_;
     std::map<int, LexiconReport> kinds_sending_;

@@ -13,11 +13,15 @@
 #include "gl_renderer.hpp"
 #include "hud_charge_bar.hpp"
 #include "hud_insert.hpp"
+#include "hud_item_values.hpp"
 #include "hud_next_level.hpp"
 #include "hud_results.hpp"
+#include "hud_status_time.hpp"
+#include "hud_technique.hpp"
 #include "hud_weapon_window.hpp"
 #include "hud_zones.hpp"
 #include "weapon_preview.hpp"
+#include "window_pads.hpp"
 #include "game_updates.hpp"
 #include "global_map.hpp"
 #include "interpolation.hpp"
@@ -33,6 +37,7 @@
 #include "settings.hpp"
 #include "stat_icons.hpp"
 #include "team_arrows.hpp"
+#include "touch_rapid.hpp"
 
 #include "dw4/engine/engine.hpp"
 #include "dw4/engine/managers.hpp"
@@ -122,12 +127,15 @@ struct RemotePresentation {
     GhostFigures* ghosts = nullptr;                             // drawn into a copy of the picture's list and shadow
     const std::vector<online::RemoteSample>* samples = nullptr; // the remote tags stand where their figures do
     std::optional<engine::Vec3f> own_position;                  // this machine's player (the figures' camera fade)
+    std::function<std::optional<engine::DrawItem>()> lobby_floor;
     double* cost_max = nullptr;                                 // DW4_TRACE_GHOSTS: the figures' own milliseconds a pass
 };
 
 // The window, its renderer, the sound output, the controllers, the F1 menu's
 // state and the pictures' state of the process (one, for the story engine).
 class ExtraFormView;
+
+enum class SettingsPage { general, play, states, display, graphics, hud, minimap, audio, players, chat, updates, mods };
 
 struct HostView {
     ExtraFormView* extra_forms{};
@@ -159,6 +167,9 @@ struct HostView {
     // button is up (the B that closed it must not also cancel the game's menu).
     std::vector<SDL_Gamepad*> gamepads;
     bool pad_latch = false;
+    // Where the pointer was on the desktop when the gesture wheel took the
+    // mouse (hold_gesture_mouse; none: the pointer is free).
+    std::optional<std::array<float, 2>> wheel_mouse;
     // The controllers' families and the device player 1 used last
     // (pad_family.hpp; the prompts follow it).
     PromptTracker pads;
@@ -198,7 +209,8 @@ struct HostView {
     // that.
     bool menu_on_screen2 = false;
     std::string menu_tab; // a tab to select when it first shows (DW4_MENU_TAB)
-    std::string menu_section; // a Settings section scrolled to when it first shows (DW4_MENU_SECTION: Graphics)
+    std::string menu_section; // One-shot page request (DW4_MENU_SECTION).
+    SettingsPage settings_page = SettingsPage::general;
     std::optional<KeyCapture> capture;
     // The console F1 menu (console_menu.hpp) shows F1: set while F1 is
     // closed for its next opening (Android; a PC test run with
@@ -236,6 +248,7 @@ struct HostView {
     // few seconds after a touch and while the F1 menu is open
     // (draw_touch_menu_button); the last touch anywhere on the window.
     bool touch_ui = false;
+    RapidTouch touch_rapid;
     std::chrono::steady_clock::time_point last_touch;
     // The AYN Thor's controller style as the device reports it (Android's
     // persist.sys.gamepad.type, read again every second; nullopt: unknown)
@@ -283,9 +296,13 @@ struct HostView {
     ChargeBarHud charge_bar;
     WeaponWindowHud weapon_window;
     ItemNeedsHud item_needs;
+    ItemValuesHud item_values;     // Sale price in the item's description
+    StatusTimeHud status_time;     // the seconds at the icons of buffs and status effects
+    TechniqueHud technique_values; // the Techniques page's values
     HudResults results; // the panel after a boss or a dungeon
     StatIcons stat_icons;
     TeamArrows arrows;
+    WindowPads window_pads; // the controllers' own buttons in the game's windows (Menu buttons)
     HudZones zones; // what the overlays take of the screen in this picture
     WeaponPreview weapon_preview; // the panel with the selected weapon's 3D model
     LexiconPictures lexicon_pictures; // the Digimon Lexicon's small and turning figures
@@ -308,7 +325,8 @@ struct HostView {
 // else sees it); else ImGui, quit, the window's size, controllers coming
 // and going, the View button and F1 (the menu), F11 (fullscreen).
 bool host_event(HostView& view, const SDL_Event& event);
-// The F1 menu opens or closes (F1, the controller's View / Back button).
+// The F1 menu opens or closes (F1, the controller's View / Back button unless a
+// binding or the gesture wheel has it).
 void toggle_menu(HostView& view);
 // ... with the input in the log ("menu: open (the Back key)").
 void toggle_menu_logged(HostView& view, const char* input);
@@ -351,7 +369,9 @@ enum class PictureMade { kept, drawn, traversed };
 // The draw list of this pass (drawn: view.picture.items, which the caller
 // may still add 2D items to), or without pictures the traversal of it; a
 // field the running update covers (Engine::held) keeps the last picture.
-PictureMade make_picture(HostView& view, engine::Engine& engine, int steps, bool smooth_blending);
+// `overrides`: the gestures' poses (gestures.hpp), for the picture alone.
+PictureMade make_picture(HostView& view, engine::Engine& engine, int steps, bool smooth_blending,
+                         const engine::PictureOverrides* overrides = nullptr);
 // Every OpenGL object again in the context that is current now (a lost one
 // before it: Android's return from the background, a reset of the driver);
 // throws when it cannot. forget_graphics: the context is gone for good, no
@@ -361,6 +381,10 @@ void forget_graphics(HostView& view);
 // The menus' part of rebuild_graphics (ImGui's backend and the console
 // menu's pictures): all there is to make again before the game runs.
 void restart_menu_graphics();
+
+// gesture_pad_clash for the device player 1 uses (nullptr also for a controller
+// that does not play through the bindings).
+const char* gesture_button_clash(const HostView& view);
 
 // What present_scene drew, for the ImGui frame and the dumps after it.
 struct PresentedScene {
@@ -439,7 +463,7 @@ void finish_present(HostView& view, engine::Engine& engine, const std::function<
 // Frame limit (settings.ini fps_limit; without one a rate no display shows,
 // graphics_options.hpp held_rate): presents are spaced out; the simulation
 // keeps its fixed 60 Hz steps.
-void pace_presents(HostView& view);
+void pace_presents(HostView& view, bool network);
 // DW4_FRAME_STATS: one engine step's time (the story loop around
 // Engine::step; nothing is kept without the switch).
 void frame_stats_step(double ms);
@@ -474,10 +498,22 @@ bool menu_still();
 // DW4_MENU_EXPAND also DefaultOpen.
 int f1_tree_flags(int flags = 0);
 
-// ---- The F1 menu's settings sections (inside the Settings tab)
+// ---- The classic F1 settings. Each page scrolls independently of the
+// category list. A small or short window uses a single page selector.
+SettingsPage begin_settings_page(HostView& view, float scroll_y);
+void end_settings_page();
+void settings_label(const char* label);
+void settings_help(const char* text);
+void settings_hud_section(HostView& view);
 void settings_map_section(HostView& view);
 void settings_updates_section(HostView& view);
-void settings_display_section(HostView& view);
+// What the Updates pages say while the extra form's model is missing (Windows; "" when it is there).
+std::string missing_model_text(const HostView& view);
+void settings_display_section(HostView& view, bool network);
+// General > Play: the rows of play_options.hpp (f1_actions.hpp: what a row
+// shows, why it is locked, its choice).
+void settings_play_section(HostView& view, bool online, const std::function<bool(const PlayRow&)>& shown, const std::function<const char*(const PlayRow&)>& lock,
+                           const std::function<void(const PlayRow&, bool)>& set);
 // General > Lobby fast travel: the switch and its button (`refusal`: why the
 // window cannot open now, empty when it can; f1_actions.hpp).
 void settings_travel_section(HostView& view, const std::function<std::string()>& refusal, const std::function<void()>& open);
@@ -564,16 +600,13 @@ void start_text_input(SDL_Window* window, bool secret, bool numeric = false, boo
 // ---- Touch (Android; DW4_TOUCH_UI=1 shows it in a PC test run)
 // The menu button stays under the map in play. The normalized bottom edge
 // keeps drawing and hit testing together across window and touch coordinates.
-struct TouchRect {
-    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    bool contains(float x, float y) const { return x >= x0 && x <= x1 && y >= y0 && y <= y1; }
-};
 TouchRect touch_menu_rect(float width, float height, float below = 0);
 // The button over the picture (ImGui's foreground): three lines on a dark
 // square, shown after a touch for kTouchButtonSeconds and while the F1 menu
 // is open, then fading out; its tap (host_event) opens and closes the menu.
 inline constexpr double kTouchButtonSeconds = 4.0;
-void draw_touch_menu_button(HostView& view);
+// The separate rapid attack button is shown only in combat.
+void draw_touch_menu_button(HostView& view, bool rapid);
 
 // ---- Android's display and the app's lifecycle
 // The rate the game presents at asked of the display (Android: 60, or a

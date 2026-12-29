@@ -1,16 +1,17 @@
 #include "online_ui.hpp"
 
 #include "app_paths.hpp"
+#include "online/character_texts.hpp"
 #include "online/token_store.hpp"
 #include "online/website.hpp"
 
 #include "button_prompts.hpp"
 #include "chat_draw.hpp"
+#include "look_draw.hpp"
 #include "menu_choices.hpp"
 
 #include "presence_data.hpp"
 
-#include "dw4/engine/randomizer.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -34,8 +35,6 @@ const ImVec4 kAccent(1.0f, 0.85f, 0.3f, 1.0f);
 constexpr float kLabelWidth = 150.0f;
 
 const char* kDifficulties[] = {"Normal", "Hard", "Very Hard"};
-const char* kEnemyModes[] = {"Off", "Every enemy on its own", "One family per wave"};
-const char* kZoneModes[] = {"Off", "Dungeon entrances within an area"};
 
 void copy(char* buffer, std::size_t size, const std::string& text) { std::snprintf(buffer, size, "%s", text.c_str()); }
 template <std::size_t N> void copy(char (&buffer)[N], const std::string& text) { copy(buffer, N, text); }
@@ -51,6 +50,21 @@ void wrapped_colored(const ImVec4& color, const std::string& text) {
     wrapped(text.c_str());
     ImGui::PopStyleColor();
 }
+// Selectable clips a label to one line. Keep the whole name (including any
+// leading marks) readable and make wrapped lines part of the same target.
+bool member_button(const std::string& text, std::uint32_t id, bool selected) {
+    const auto pos = ImGui::GetCursorScreenPos();
+    const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x);
+    const std::string key = "###card" + std::to_string(id);
+    if (ImGui::CalcTextSize(text.c_str()).x <= width) return ImGui::Selectable((text + key).c_str(), selected);
+    const auto size = ImGui::CalcTextSize(text.c_str(), nullptr, false, width);
+    const bool pressed = ImGui::Selectable(key.c_str(), selected, 0, ImVec2(width, size.y));
+    if (ImGui::IsItemVisible())
+        ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), ImGui::GetFontSize(), pos, ImGui::GetColorU32(ImGuiCol_Text),
+                                           text.c_str(), nullptr, width);
+    return pressed;
+}
+
 void wrapped_disabled(const char* text) {
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     wrapped(text);
@@ -112,10 +126,20 @@ bool button(const char* label, bool enabled = true, bool primary = false) {
     return pressed && enabled;
 }
 
+// The cursor on the item just drawn, once after its screen came (ImGui's own SetItemDefaultFocus counts only in a window's first
+// frame; the screens change in an open one).
+void main_item(OnlineUiState& s) {
+    auto& g = *GImGui;
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    if (!s.focus_main || ImGui::IsWindowAppearing() || window->RootWindowForNav != g.NavWindow) return;
+    ImGui::SetFocusID(ImGui::GetItemID(), window);
+    g.NavInitRequest = false;
+    g.NavInitResult.Clear();
+    s.focus_main = false;
+}
+
 std::string play_time(std::int64_t seconds) {
-    char text[48];
-    std::snprintf(text, sizeof text, "%lld h %02lld min", (long long)(seconds / 3600), (long long)(seconds / 60 % 60));
-    return text;
+    return online::characters_api::time_played(seconds);
 }
 
 std::string clears_text(int clears) {
@@ -299,13 +323,14 @@ void account(online::OnlineLobby& lobby) {
     if (const auto& c = lobby.character()) {
         if (c->exists) {
             label_cell("Character");
-            ImGui::Text("%s, %s, level %d", c->name.empty() ? "(no name)" : c->name.c_str(), c->digimon.c_str(), c->level);
+            ImGui::Text("%s, %s, level %d%s", c->name.empty() ? "(no name)" : c->name.c_str(), c->digimon.c_str(), c->level,
+                        lobby.shows_boxes() ? (", box " + std::to_string(lobby.chosen_box())).c_str() : "");
             label_cell("Played");
             ImGui::TextUnformatted(play_time(c->play_seconds).c_str());
             label_cell("Story clears");
             ImGui::TextUnformatted(clears_text(c->clears).c_str());
         } else {
-            wrapped("No online character yet: your first online game starts a new one at level 1 (your local save stays as it is).");
+            wrapped(lobby.no_character_text().c_str());
         }
         label_cell("Difficulty");
         ImGui::Text("up to %s (chosen at the Game Start)", kDifficulties[lobby.max_difficulty()]);
@@ -315,7 +340,9 @@ void account(online::OnlineLobby& lobby) {
     ImGui::Spacing();
     if (button("Change password", !lobby.busy())) lobby.go(Screen::change_password);
     ImGui::SameLine();
-    if (button("Reset online character", !lobby.busy() && !lobby.in_world() && lobby.character() && lobby.character()->exists))
+    if (lobby.shows_boxes()) {
+        if (button("Your characters", !lobby.busy() && !lobby.in_world())) lobby.go(Screen::characters);
+    } else if (button("Reset online character", !lobby.busy() && !lobby.in_world() && lobby.character() && lobby.character()->exists))
         lobby.go(Screen::reset_character);
     ImGui::SameLine();
     if (button("Log out", !lobby.busy() && !lobby.in_world())) lobby.logout();
@@ -365,6 +392,131 @@ void reset_character(online::OnlineLobby& lobby, OnlineUiState& s) {
     if (button("Back", !lobby.busy())) lobby.back();
 }
 
+// "Your characters" (release 0.4.0): the account's boxes, and what was erased and can still come back.
+void characters_screen(online::OnlineLobby& lobby, OnlineUiState& s) {
+    namespace chars = online::characters_api;
+    ImGui::SeparatorText("Your characters");
+    wrapped_disabled(chars::kPageNote);
+    if (!lobby.characters_error().empty()) wrapped_colored(kWarn, lobby.characters_error());
+    if (!lobby.characters()) {
+        if (button("Back", !lobby.busy())) lobby.back();
+        return;
+    }
+    // (A copy: a button may bring the page a new list or another screen.)
+    const auto list = *lobby.characters();
+    const int chosen = lobby.chosen_box();
+    const auto now = chars::unix_now();
+    const bool free = !lobby.busy();
+    if (list.paused) wrapped_colored(kWarn, "The boxes above 1 are closed at the moment. What is in them stays.");
+    for (const auto& box : list.boxes) {
+        // (An empty box the server does not offer is not shown.)
+        if (box.state == chars::BoxState::empty && box.box > list.max_boxes) continue;
+        ImGui::PushID(box.box);
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("Box %d", box.box);
+        ImGui::SameLine(label_width() * 0.5f);
+        if (box.preset != chars::Preset::normal) {
+            ImGui::TextColored(ImVec4(0.82f, 0.65f, 1.0f, 1.0f), "%s", box.preset == chars::Preset::light ? "R Light" : "R Full");
+            ImGui::SameLine();
+        }
+        if (box.state == chars::BoxState::living) {
+            if (box.box == chosen) ImGui::TextColored(kAccent, "%s", chars::short_text(box).c_str());
+            else ImGui::TextUnformatted(chars::short_text(box).c_str());
+            ImGui::SameLine();
+        }
+        ImGui::TextDisabled("%s%s", chars::detail_text(box, now).c_str(), box.locked && !list.paused ? "   closed at the moment" : "");
+        ImGui::Dummy(ImVec2(0, 0));
+        ImGui::SameLine(label_width() * 0.5f);
+        // (Its first button: the cursor starts on the chosen box's.)
+        const auto play_button = [&](const char* label) {
+            const bool pressed = button(label, free && !box.locked, box.box == chosen);
+            if (box.box == chosen) main_item(s);
+            if (pressed) lobby.play_box(box.box);
+        };
+        switch (box.state) {
+        case chars::BoxState::empty: play_button("New character"); break;
+        case chars::BoxState::taken:
+            play_button("Start");
+            ImGui::SameLine();
+            if (button("Give back", free)) lobby.give_back(box.box);
+            break;
+        case chars::BoxState::living:
+            play_button("Play");
+            ImGui::SameLine();
+            if (button("History (website)")) online::open_website(online::WebPage::character, lobby.account(), box.box);
+            ImGui::SameLine();
+            if (button("Erase", free && !box.playing)) lobby.open_erase(box.box);
+            break;
+        }
+        ImGui::PopID();
+    }
+    if (!list.ended.empty()) {
+        ImGui::Spacing();
+        ImGui::SeparatorText("Erased");
+        for (const auto& ended : list.ended) {
+            ImGui::PushID(int(ended.character & 0x7FFFFFFF));
+            const auto lock = lobby.bring_back_lock(ended);
+            if (button("Bring back", free && lock.empty())) lobby.open_bring_back(ended.character);
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(chars::short_text(ended).c_str());
+            ImGui::SameLine();
+            ImGui::TextDisabled("box %d, until %s", ended.box, chars::date_text(ended.until).c_str());
+            if (!lock.empty()) wrapped_disabled(lock.c_str());
+            ImGui::PopID();
+        }
+    }
+    if (!online::website_note().empty()) wrapped_disabled(online::website_note().c_str());
+    ImGui::Spacing();
+    ImGui::Separator();
+    if (button("Back", free)) lobby.back();
+}
+
+void erase_screen(online::OnlineLobby& lobby, OnlineUiState& s) {
+    namespace chars = online::characters_api;
+    const auto& box = lobby.to_erase();
+    ImGui::SeparatorText(chars::erase_title(box).c_str());
+    wrapped(chars::erase_text(box).c_str());
+    ImGui::Spacing();
+    secret("Password", "##erase_pw", s.erase_password);
+    // (Enter in a field erases nothing: only the button does.)
+    ImGui::TextUnformatted(chars::erase_field(box).c_str());
+    field("Name", "##erase_name", s.erase_name);
+    ImGui::Spacing();
+    const bool keep = button("Keep it", !lobby.busy(), true);
+    main_item(s);
+    if (keep) {
+        lobby.back();
+        return;
+    }
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.16f, 0.14f, 1.0f));
+    const bool erase = button("Erase", !lobby.busy());
+    ImGui::PopStyleColor();
+    if (erase) {
+        lobby.erase_character(s.erase_password, s.erase_name);
+        if (lobby.busy()) wipe(s.erase_password);
+    }
+}
+
+void bring_back_screen(online::OnlineLobby& lobby, OnlineUiState& s) {
+    namespace chars = online::characters_api;
+    const auto& ended = lobby.to_bring_back();
+    ImGui::SeparatorText(chars::bring_back_title(ended).c_str());
+    wrapped(chars::bring_back_text(ended).c_str());
+    ImGui::Spacing();
+    const bool submit = secret("Password", "##bring_pw", s.bring_back_password);
+    ImGui::Spacing();
+    if (button("Bring back", !lobby.busy(), true) || (submit && !lobby.busy())) {
+        lobby.bring_back(s.bring_back_password);
+        if (lobby.busy()) wipe(s.bring_back_password);
+    }
+    ImGui::SameLine();
+    if (button("Back", !lobby.busy())) lobby.back();
+}
+
 // The website's pages in the system browser (0.2.6 W9): the logged-in player's profile and the leaderboards; the line
 // under them names the address (also when the browser could not be opened).
 void website_buttons(const online::OnlineLobby& lobby) {
@@ -380,6 +532,12 @@ void home(online::OnlineLobby& lobby) {
     ImGui::SeparatorText("Online");
     const bool can = lobby.can_play() && !lobby.busy();
     if (button(lobby.play_label().c_str(), can, true)) lobby.play();
+    if (lobby.shows_boxes()) {
+        ImGui::SameLine();
+        if (button("Your characters", !lobby.busy())) lobby.go(Screen::characters);
+    } else if (const auto why = lobby.characters_missing(); !why.empty()) {
+        wrapped_colored(kWarn, why);
+    }
     if (button("Settings", !lobby.busy())) lobby.go(Screen::settings);
     ImGui::SameLine();
     if (button("Account", !lobby.busy())) lobby.go(Screen::account);
@@ -387,6 +545,7 @@ void home(online::OnlineLobby& lobby) {
     if (button("Log out", !lobby.busy())) lobby.logout();
     if (button(lobby.friends_label().c_str(), !lobby.busy())) lobby.go(Screen::friends);
     if (button("Daily and weekly quests", !lobby.busy())) lobby.go(Screen::quests);
+    if (button("Choose a look (website)")) online::open_website(online::WebPage::look, lobby.account());
     if (button("Player trade (website)")) online::open_website(online::WebPage::trade, lobby.account());
     website_buttons(lobby);
     ImGui::Spacing();
@@ -497,10 +656,6 @@ void settings_screen(online::OnlineLobby& lobby, OnlineUiState& s) {
             s.set_visibility = online::api::visibility_index(prefs->default_visibility);
             s.set_camera = prefs->settings.camera_mode;
             s.set_light = prefs->settings.light_mode;
-            s.rand_seed = int(prefs->settings.rand_seed);
-            s.rand_enemies = prefs->settings.rand_enemies;
-            s.rand_zones = prefs->settings.rand_zones ? 1 : 0;
-            s.rand_drops = prefs->settings.rand_drops;
             s.settings_filled = true;
         } else {
             ImGui::TextDisabled("Loading...");
@@ -523,20 +678,7 @@ void settings_screen(online::OnlineLobby& lobby, OnlineUiState& s) {
             if (ImGui::Selectable(light_mode_name(m), s.set_light == m)) s.set_light = m;
         ImGui::EndCombo();
     }
-    if (ImGui::TreeNode("Randomizer (in the instances you host)")) {
-        label_cell("Seed (0: off)");
-        ImGui::SetNextItemWidth(-1);
-        ImGui::InputInt("##rand_seed", &s.rand_seed);
-        s.rand_seed = std::max(0, s.rand_seed);
-        label_cell("Enemies");
-        ImGui::SetNextItemWidth(-1);
-        ImGui::Combo("##rand_enemies", &s.rand_enemies, kEnemyModes, 3);
-        label_cell("Loading zones");
-        ImGui::SetNextItemWidth(-1);
-        ImGui::Combo("##rand_zones", &s.rand_zones, kZoneModes, 2);
-        wrapped_disabled(kLootShuffleNote);
-        ImGui::TreePop();
-    }
+    wrapped_disabled(kOnlineRandomizerNote);
     wrapped_disabled("Your settings count at home and in every instance you host; as a guest you play with the host's. The difficulty "
                      "is your character's: you choose it at the Game Start. Online there are no cheats and no rebalancing, "
                      "and every stage loads fast.");
@@ -546,10 +688,6 @@ void settings_screen(online::OnlineLobby& lobby, OnlineUiState& s) {
         prefs.default_visibility = online::api::visibility_key(s.set_visibility);
         prefs.settings.camera_mode = s.set_camera;
         prefs.settings.light_mode = s.set_light;
-        prefs.settings.rand_seed = std::uint32_t(s.rand_seed);
-        prefs.settings.rand_enemies = s.rand_enemies;
-        prefs.settings.rand_zones = s.rand_zones ? engine::randomizer::kZoneRuleCurrent : 0;
-        prefs.settings.rand_drops = s.rand_drops;
         lobby.save_settings(prefs);
         s.settings_filled = false;
     }
@@ -606,8 +744,9 @@ void player_card(online::OnlineLobby& lobby, OnlineUiState& s, const RoomLive& l
         s.card_remove_asked = s.card_report_open = s.card_block_asked = false;
         return;
     }
-    ImGui::SeparatorText(who->name.c_str());
+    { online::look::Name name(who->style); ImGui::SeparatorText(who->name.c_str()); }
     if (who->level > 0) ImGui::TextDisabled("Lv %d   %s", who->level, area_line(who->stage).c_str());
+    if (const auto rules = live.card_rules(who->style); !rules.empty()) wrapped_disabled(rules.c_str());
     const auto focus = [&] {
         if (s.card_focus && !ImGui::IsWindowAppearing()) {
             ImGui::SetKeyboardFocusHere();
@@ -803,6 +942,7 @@ void playing(online::OnlineLobby& lobby, OnlineUiState& s, const RoomLive* live)
         label_cell("Host");
         if (live->is_host) ImGui::TextColored(kAccent, "you");
         else ImGui::TextUnformatted(live->host_name.c_str());
+        if (!live->run_line.empty()) wrapped_disabled(live->run_line.c_str());
         label_cell("Visibility");
         const int vis = std::clamp(live->visibility, 0, 2);
         if (live->is_host) {
@@ -833,12 +973,15 @@ void playing(online::OnlineLobby& lobby, OnlineUiState& s, const RoomLive* live)
                 ImGui::TableNextColumn();
                 const bool you = m.member == live->member;
                 const std::string tags = you && m.owner ? " (you, host)" : you ? " (you)" : m.owner ? " (host)" : "";
-                if (you) wrapped_colored(kAccent, m.name + tags);
-                else if (ImGui::Selectable((m.name + tags + "##card" + std::to_string(m.member)).c_str(), s.card_member == m.member)) {
-                    // (A on another member's row: its player card below the table, round I1b.)
-                    s.card_member = s.card_member == m.member ? 0 : m.member;
-                    s.card_remove_asked = s.card_report_open = s.card_block_asked = false;
-                    s.card_focus = s.card_member != 0;
+                {
+                    online::look::Name member_name(m.style);
+                    if (you) wrapped_colored(kAccent, m.name + tags);
+                    else if (member_button(m.name + tags, m.member, s.card_member == m.member)) {
+                        // (A on another member's row: its player card below the table, round I1b.)
+                        s.card_member = s.card_member == m.member ? 0 : m.member;
+                        s.card_remove_asked = s.card_report_open = s.card_block_asked = false;
+                        s.card_focus = s.card_member != 0;
+                    }
                 }
                 ImGui::TableNextColumn();
                 wrapped(area_line(m.stage).c_str());
@@ -867,12 +1010,16 @@ void playing(online::OnlineLobby& lobby, OnlineUiState& s, const RoomLive* live)
     }
     ImGui::SeparatorText("You");
     if (live && live->active) {
+        if (live->own_style & online::look::extras) {
+            { online::look::Name badge(live->own_style); ImGui::Text("Look: %s", online::look::label(live->own_style).c_str()); }
+            if (button("Change on the website")) online::open_website(online::WebPage::look, lobby.account());
+        }
         if (live->in_game) {
             if (!live->character.empty()) wrapped_disabled(live->character.c_str());
             if (!live->story.empty()) wrapped_disabled(live->story.c_str());
         } else if (const auto& c = lobby.character(); c && c->exists)
             wrapped_disabled(("You play " + (c->name.empty() ? std::string("your online character") : c->name) + " (" + c->digimon + ", level " +
-                              std::to_string(c->level) + "): Play loads it into your lobby. A character made with Create Digimon is not "
+                              std::to_string(c->level) + (lobby.shows_boxes() ? ", box " + std::to_string(lobby.chosen_box()) : std::string()) + "): Play loads it into your lobby. A character made with Create Digimon is not "
                               "saved online.")
                                  .c_str());
         else
@@ -1121,6 +1268,7 @@ void chat_keys_popup(OnlineUiState& s) {
 
 void online_menu_closed(OnlineUiState& s) {
     close_chat_keys(s);
+    s.rules_focus_at = -1;
     s.keyboard.open = false;
     s.keyboard.target = nullptr;
     s.chat_write_focus = ChatPlace::none;
@@ -1165,6 +1313,7 @@ void draw_chat_section(OnlineUiState& s, ChatPlace place) {
                 const bool same = s.chat_card_member == line.sender;
                 s.chat_card_member = same ? 0 : line.sender;
                 s.chat_card_name = line.sender_name;
+                s.chat_card_style = line.style;
                 s.chat_card_step = 0;
                 s.chat_card_focus = !same;
             }
@@ -1174,7 +1323,7 @@ void draw_chat_section(OnlineUiState& s, ChatPlace place) {
         if (ImGui::IsItemVisible()) {
             const auto colour = ImGui::ColorConvertFloat4ToU32(chat_colour(line.colour));
             if (line.rich.empty()) ImGui::GetWindowDrawList()->AddText(ink.font, ink.px, at, colour, line.text.c_str(), nullptr, width);
-            else ink.block(line.rich, width, ImGui::GetWindowDrawList(), at, colour);
+            else ink.block(line.rich, width, ImGui::GetWindowDrawList(), at, colour, line.name_chars, line.sender_colour);
         }
         ImGui::PopID();
     }
@@ -1188,7 +1337,7 @@ void draw_chat_section(OnlineUiState& s, ChatPlace place) {
                 s.chat_card_focus = false;
             }
         };
-        ImGui::SeparatorText(s.chat_card_name.c_str());
+        { online::look::Name badge(s.chat_card_style); ImGui::SeparatorText(s.chat_card_name.c_str()); }
         if (s.chat_card_step == 2) {
             wrapped(("Block " + s.chat_card_name + "? Neither of you sees the other's chat lines.").c_str());
             focus();
@@ -1349,18 +1498,31 @@ void draw_party_section(OnlineUiState& s, bool touch) {
         s.party_row = 0;
         return;
     }
-    if (touch && f.follow != 0) {
+    if (f.asking_rules()) {
+        // The F1 Online tab and the lower screen share the question, not
+        // the cursor. A new question always starts on Back.
+        ImGui::PushID(("rules." + std::to_string(f.follow)).c_str());
+        ImGui::SeparatorText("Randomizer");
+        const auto first = f.follow_text.find('\n');
+        wrapped_colored(ImVec4(0.82f, 0.65f, 1.0f, 1.0f), f.follow_text.substr(0, first));
+        if (first != std::string::npos) wrapped(f.follow_text.c_str() + first + 1);
+        const bool ready = f.can_answer();
+        if (!touch && ready && s.rules_focus_at != f.follow_shown_at) {
+            s.rules_focus_at = f.follow_shown_at;
+            ImGui::SetKeyboardFocusHere();
+        }
+        if (button("Back##rules", ready, true)) s.party_ask.answer_follow(f, false);
+        ImGui::SameLine();
+        if (button("Join##rules", ready)) s.party_ask.answer_follow(f, true);
+        ImGui::PopID();
+        return;
+    }
+    if (touch && f.follow != 0 && !f.rule_question) {
         // (Protocol 58: the popup's two buttons under the finger too.)
         wrapped_colored(ImVec4(0.55f, 0.9f, 0.55f, 1.0f), f.follow_text);
-        if (button("Follow##followprompt", f.connected, true)) {
-            s.party_ask.follow = 1;
-            s.party_ask.follow_id = f.follow;
-        }
+        if (button("Follow##followprompt", f.connected, true)) s.party_ask.answer_follow(f, true);
         ImGui::SameLine();
-        if (button("Stay##followprompt", f.connected)) {
-            s.party_ask.follow = 2;
-            s.party_ask.follow_id = f.follow;
-        }
+        if (button("Stay##followprompt", f.connected)) s.party_ask.answer_follow(f, false);
     }
     if (touch) {
         // (The lower screen: a header above the chat, its count or the open invite in the label.)
@@ -1417,13 +1579,16 @@ void draw_party_section(OnlineUiState& s, bool touch) {
     if (f.party == 0) {
         wrapped_disabled("You're not in a party. Invite a player from the player card, by name below or with /invite name in the chat; "
                          "up to four play together.");
-    } else if (touch) {
-        // (The lower screen is narrow: each member on two lines, the leader's buttons under them.)
+    } else if (touch || ImGui::GetContentRegionAvail().x < 48.0f * ImGui::GetFontSize()) {
+        // A long name, the marks and the leader's buttons cannot share a narrow row.
         for (const auto& r : f.rows) {
             ImGui::PushID(int(r.member & 0x7FFFFFFF));
             const std::string name = r.name + (r.leader && r.you ? " (leader, you)" : r.leader ? " (leader)" : r.you ? " (you)" : "");
-            if (r.leader) ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1.0f), "%s", name.c_str());
-            else ImGui::TextUnformatted(name.c_str());
+            {
+                online::look::Name badge(r.style);
+                if (r.leader) wrapped_colored(ImVec4(0.55f, 0.9f, 0.55f, 1.0f), name);
+                else wrapped(name.c_str());
+            }
             std::string line = r.where;
             if (r.level > 0) line += "   Lv " + std::to_string(r.level);
             if (r.hp_max > 0) line += "   HP " + std::to_string(r.hp) + " / " + std::to_string(r.hp_max);
@@ -1466,8 +1631,11 @@ void draw_party_section(OnlineUiState& s, bool touch) {
                 ImGui::TableNextColumn();
                 ImGui::AlignTextToFramePadding();
                 const std::string name = r.name + (r.leader && r.you ? " (leader, you)" : r.leader ? " (leader)" : r.you ? " (you)" : "");
-                if (r.leader) ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1.0f), "%s", name.c_str());
-                else ImGui::TextUnformatted(name.c_str());
+                {
+                    online::look::Name badge(r.style);
+                    if (r.leader) ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.55f, 1.0f), "%s", name.c_str());
+                    else ImGui::TextUnformatted(name.c_str());
+                }
                 ImGui::TableNextColumn();
                 ImGui::AlignTextToFramePadding();
                 if (r.connected) ImGui::TextUnformatted(r.where.c_str());
@@ -1558,12 +1726,16 @@ const std::string* party_card_button(OnlineUiState& s, std::uint32_t member) {
     return grey;
 }
 
+void wipe_character_forms(OnlineUiState& s) {
+    wipe(s.erase_password);
+    wipe(s.erase_name);
+    wipe(s.bring_back_password);
+}
+
 std::string online_play_time(std::int64_t seconds) { return play_time(seconds); }
 std::string online_clears_text(int clears) { return clears_text(clears); }
 const char* online_difficulty_name(int difficulty) { return kDifficulties[std::clamp(difficulty, 0, 2)]; }
 const char* online_visibility_name(int visibility) { return kVisibilities[std::clamp(visibility, 0, 2)]; }
-const char* online_enemy_mode_name(int mode) { return kEnemyModes[std::clamp(mode, 0, 2)]; }
-const char* online_zone_mode_name(int mode) { return kZoneModes[std::clamp(mode, 0, 1)]; }
 
 bool set_ui_field(OnlineUiState& s, const std::string& f, const std::string& value) {
     const auto number = [&](int& out, int lo, int hi) {
@@ -1593,10 +1765,12 @@ bool set_ui_field(OnlineUiState& s, const std::string& f, const std::string& val
     else if (f == "password.current") copy(s.pw_current, value);
     else if (f == "password.next") copy(s.pw_next, value);
     else if (f == "password.again") copy(s.pw_again, value);
+    else if (f == "erase.password") copy(s.erase_password, value);
+    else if (f == "erase.name") copy(s.erase_name, value);
+    else if (f == "bring_back.password") copy(s.bring_back_password, value);
     else if (f == "settings.visibility") return number(s.set_visibility, 0, 2) && (s.settings_filled = true);
     else if (f == "settings.camera") return number(s.set_camera, 0, 1) && (s.settings_filled = true);
     else if (f == "settings.light") return number(s.set_light, 0, 1) && (s.settings_filled = true);
-    else if (f == "settings.seed") return number(s.rand_seed, 0, 2147483647) && (s.settings_filled = true);
     else if (f == "leave.asked") return flag(s.leave_asked);
     else if (f == "leave_instance.asked") return flag(s.leave_instance_asked);
     else return false;
@@ -1627,8 +1801,11 @@ void draw_online_screens(online::OnlineLobby& lobby, OnlineUiState& state, const
             wipe(state.friend_name);
             state.friend_remove.clear();
         }
+        wipe_character_forms(state);
         state.last_screen = lobby.screen();
         state.focus_pending = true;
+        state.focus_main = lobby.screen() == Screen::new_mode || lobby.screen() == Screen::create_character ||
+                           lobby.screen() == Screen::characters || lobby.screen() == Screen::erase_character;
         if (lobby.screen() != Screen::playing) {
             state.leave_asked = false;
             state.leave_instance_asked = false;
@@ -1680,6 +1857,31 @@ void draw_online_screens(online::OnlineLobby& lobby, OnlineUiState& state, const
     case Screen::account: account(lobby); break;
     case Screen::change_password: change_password(lobby, state); break;
     case Screen::reset_character: reset_character(lobby, state); break;
+    case Screen::characters: characters_screen(lobby, state); break;
+    case Screen::new_mode:
+        ImGui::Text("New character in box %d", lobby.creation_box());
+        for (const auto& mode : online::characters_api::kModes) {
+            ImGui::Spacing();
+            const bool first = mode.preset == online::characters_api::Preset::normal;
+            if (button(mode.label, true, first)) lobby.choose_mode(mode.preset);
+            if (first) main_item(state);
+            wrapped_disabled(mode.description);
+        }
+        if (button("Back")) lobby.back();
+        break;
+    case Screen::create_character: {
+        const auto& mode = lobby.creation_mode();
+        ImGui::Text("Box %d   %s", lobby.creation_box(), mode.label);
+        wrapped(mode.description);
+        wrapped_colored(kWarn, "This cannot be changed later.");
+        if (button("Back", true, true)) lobby.back();
+        main_item(state);
+        ImGui::SameLine();
+        if (button("Create")) lobby.create_character();
+        break;
+    }
+    case Screen::erase_character: erase_screen(lobby, state); break;
+    case Screen::bring_back: bring_back_screen(lobby, state); break;
     case Screen::home: home(lobby); break;
     case Screen::settings: settings_screen(lobby, state); break;
     case Screen::quests: quest_screen(lobby); break;
@@ -1860,6 +2062,7 @@ void draw_lan_page(lan::LanPage& page, const lan::Facts& facts, OnlineUiState& s
         case InfoTone::warn: wrapped_colored(kWarn, line.text); break;
         case InfoTone::error: wrapped_colored(kError, line.text); break;
         case InfoTone::ok: wrapped_colored(kGood, line.text); break;
+        case InfoTone::violet: wrapped_colored(ImVec4(0.82f, 0.65f, 1.0f, 1.0f), line.text); break;
         }
     }
     if (facts.phase != lan::Phase::playing) state.lan_leave_asked = false;

@@ -36,6 +36,8 @@ struct PageFilter {
     bool global = true;       // [chat] global
     bool system_lines = true; // [chat] system_lines (the WORLD_NOTICE toasts' lines)
     bool timestamps = true;   // (the page shows them always; tests switch them off)
+    bool other_looks = true;
+    bool name_colours = true;
 };
 struct PageLine {
     std::uint64_t seq = 0;
@@ -44,6 +46,9 @@ struct PageLine {
     std::uint32_t colour = 0;   // line_colour (0xRRGGBBAA)
     std::uint32_t sender = 0;   // the sender's member id (0: none)
     std::string sender_name;
+    std::uint32_t style = 0;
+    std::uint32_t sender_colour = 0;
+    std::size_t name_chars = 0;
     bool card = false;          // A / a tap opens the sender's card
 };
 std::vector<PageLine> page_lines(const Log& log, const PageFilter& filter);

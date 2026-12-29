@@ -281,6 +281,8 @@ PresenceFacts GameEngineLink::presence(int slot) const {
         }
     }
     f.weapon = player.weapons[0];
+    // (In a hub stage the session sends its name instead of the clip.)
+    if (hooks_.gesture) f.gesture = hooks_.gesture();
     return f;
 }
 
@@ -341,6 +343,8 @@ bool GameEngineLink::restore(std::span<const std::uint8_t> bytes, const VisitRul
         // Check the relay's grant before discarding the local engine. The
         // decoder has already checked rows against the mask in the bytes.
         if (!snapshot.online.enabled) return false;
+        // A remote state must match this visit, even if the embedded preset is valid on its own.
+        if (snapshot.cheats.randomizer != expected_run_) return false;
         if (rules) {
             // Only our local fallback has replacement rules. It can receive
             // a new grant, but no revoked row may enter a new visit.
@@ -384,6 +388,7 @@ void GameEngineLink::start_online(int own_slot, std::uint8_t present) {
     // settings went over the snapshot's here, which broke a join with other
     // settings.
     if (!restored_) apply_room_cheats(settings_, engine.cheats());
+    if (!engine.set_creation_run(settings_.run)) throw wire::WireError("Invalid run for character creation.");
 #ifdef DW4_ONLINE_ENGINE_API
     // The engine's online rules keep the console reset off (7.4); a restore
     // keeps the snapshot's members (present 0).
@@ -433,6 +438,31 @@ void GameEngineLink::set_fork_sides(std::span<const wire::Fork> forks) {
 #else
     (void)forks;
 #endif
+}
+
+// SEAMLESS 3.7. Keep this on the local link, never in the shared
+// snapshot. Capture it only on leaving the own world, not on a hop
+// between two hosts. COUNTER 2 travels in own_dungeon_.
+GameEngineLink::Board::Board(engine::Engine& e) {
+    awaiting_reward = e.flag_on(385) && engine::Engine::hub_stage(e.stage_name());
+    for (const int f : engine::session_value_tables().context_flags) flags[f] = e.flag_on(f);
+    for (const int f : {409, 424, 571}) flags[f] = e.flag_on(f);
+    for (const int c : {0, 3, 4, 5, 6}) counters[c] = e.counter(c);
+    if (const auto* sys = e.get<engine::GameSystem>())
+        if (const auto it = sys->flag_folder.find(11); it != sys->flag_folder.end()) item = it->second;
+}
+
+void GameEngineLink::Board::restore(engine::Engine& e) const {
+    for (const auto& [f, value] : flags) e.flags()[f] = value;
+    for (const auto& [c, value] : counters) e.counters()[c] = value;
+    // The visit's dungeon is not this quest's, even when both were in
+    // 902. DISSOLVE must take the member's saved dungeon and door flags,
+    // not fold the borrowed floor's score into a pending reward.
+    e.counters()[2] = 0;
+    if (auto* sys = e.get<engine::GameSystem>()) {
+        if (item) sys->flag_folder[11] = item;
+        else sys->flag_folder.erase(11);
+    }
 }
 
 void GameEngineLink::set_barrier(const wire::BarrierOk& ok, bool join_redirect) {
@@ -502,17 +532,36 @@ void GameEngineLink::set_barrier(const wire::BarrierOk& ok, bool join_redirect) 
     // load a join keeps as its fallback).
     auto& engine = e();
     if (ok.decision == wire::Decision::dissolve) {
+        // The visit's quest flags come from the host. A helper must not
+        // take those home or lose an unrelated quest. The score and timer
+        // are specific to the difficulty that was played. Check it before
+        // applying the member's own modes.
+        if (own_board_) {
+            const auto* sys = engine.get<engine::GameSystem>();
+            const bool took = own_board_->flags.at(377) && own_board_->flags.at(409);
+            // A wipe clears the flags while still on the quest floor.
+            const bool visited = engine.stage_name().starts_with("dngq2b") || engine.flag_on(377) || engine.flag_on(385);
+            if ((took || visited) && (!took || !visited || own_board_->awaiting_reward || !sys || sys->difficulty != settings_.difficulty))
+                own_board_->restore(engine);
+        }
+        own_board_.reset();
         apply_room_modes(settings_, engine);
         apply_room_cheats(settings_, engine.cheats());
         result.own_dungeon = std::exchange(own_dungeon_, std::nullopt);
     } else if (ok.story_mode == wire::StoryMode::replace && ok.wid != 0) {
         // (The own dungeon as the own settings: 3.7. From one host straight to
         // the next one the engine holds the first host's.)
-        if (!own_dungeon_) own_dungeon_ = engine.dungeon_state();
+        if (!own_dungeon_) {
+            own_dungeon_ = engine.dungeon_state();
+            own_board_.emplace(engine);
+        }
         const auto host = from_wire(ok.settings);
         apply_room_modes(host, engine);
         apply_room_cheats(host, engine.cheats());
     }
+    // Protocol 64. The host takes the relay's world rules too. A character's starting weapon stays personal.
+    if (ok.wid != 0 && ok.decision != wire::Decision::dissolve) engine.cheats().randomizer = ok.settings.run;
+    expect_world(ok);
     // Protocol 58: a guest that comes home brings its GATESTAGE along (a
     // personal session value), and the lobby's return mat leads there: into an
     // area the own story may not have opened. Forgotten then (areas 2 to 4 open
@@ -639,6 +688,8 @@ std::vector<EngineLink::StaffFinished> GameEngineLink::take_staff_results() {
     return out;
 }
 
+engine::SpawnRead GameEngineLink::prepare_spawn(int monster) { return e().prepare_spawn(monster); }
+
 int GameEngineLink::staff_hand_back(int slot) { return e().staff_hand_back(slot); }
 
 std::vector<EngineLink::StaffFinished> GameEngineLink::staff_finished(int slot) const {
@@ -671,6 +722,7 @@ bool GameEngineLink::after_live_step() {
     // gameStart.lua runs a few steps later, once the card worker is gone.)
     engine.apply_room_story(*room_story_);
     own_dungeon_.reset();
+    own_board_.reset();
     // Round I1a (19.8.7): the original difficulty dialog's choice stays and
     // is the own difficulty from here; the camera and light mode are the own
     // Online > Settings.

@@ -9,9 +9,11 @@
 // Live steps run in the host loop (pictures, audio, achievements); the client
 // only runs replay steps itself (catch-up). Every call that changes the
 // simulation is made between steps, at a step every member makes it.
+#include "dw4/engine/online.hpp"
 #include "dw4/engine/online_departure.hpp"
 #include "dw4/engine/online_story.hpp"
 #include "dw4/pad.hpp"
+#include "gesture_table.hpp"
 #include "wire.hpp"
 
 #include <array>
@@ -57,6 +59,9 @@ struct PresenceFacts {
     std::string clip;
     bool clip_loops = true;
     std::string weapon;
+    // The gesture the own figure shows (EngineHooks::gesture; id 0: none). The
+    // session puts its name with the start on its step clock in `clip`'s place.
+    GestureShown gesture;
 };
 
 // The level sync as one slot plays it now (GameSystem::Stats): the session's
@@ -85,6 +90,8 @@ struct VisitRules {
 class EngineLink {
 public:
     virtual ~EngineLink() = default;
+    // A redirect while observing may have no local stage load before its snapshot.
+    virtual void expect_world(const wire::BarrierOk&) {}
 
     // ---- facts after a step
     virtual std::string stage() const = 0;
@@ -246,6 +253,7 @@ public:
     // The 0.2.6 security round (relay-1, Engine::staff_hand_back): when a JOIN
     // or a co-arrival replaces this engine, the slot's waiting ops end as
     // moved (take_staff_results gives them); the count. The default: none.
+    virtual engine::SpawnRead prepare_spawn(int) { return engine::SpawnRead::present; }
     virtual int staff_hand_back(int slot) {
         (void)slot;
         return 0;

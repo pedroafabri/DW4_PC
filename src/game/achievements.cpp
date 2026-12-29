@@ -286,10 +286,16 @@ constexpr AchievementOnline kOnline[] = {
 static_assert(std::size(kOnline) == std::size(kAchievements), "one online form per achievement");
 
 constexpr AchievementCounter kCounters[] = {
+    {"bits_earned", "bits_earned"},
     {"kills", "enemies_defeated"},   {"criticals", "critical_hits"}, {"numemon_kills", "numemon_defeated"},
     {"bosses", "bosses_defeated"},   {"defeats", "defeats"},         {"play_fields", "play_seconds"},
     {"crowned_kills", "crowned_defeated"}, {"fusions", "weapons_fused"},
+    {"special_numemon_kills", "special_numemon_defeated"}, // (among the numemon_defeated of the same batch)
 };
+
+// The enemy records of the two special Numemon. They are Numemon like the others for every achievement; the online
+// account counts them once more beside those.
+constexpr bool special_numemon(int record) { return record == 636 || record == 637; }
 
 std::string json_text(std::string_view text) {
     std::string out = "\"";
@@ -328,7 +334,7 @@ bool starts_with(std::string_view text, std::string_view prefix) {
     return true;
 }
 
-// The signature weapons' entries. A run with shuffled items cannot unlock them.
+// The signature weapons' entries. Only the old whole-table shuffle moves them.
 bool is_signature(std::string_view id) { return id.starts_with("sig_"); }
 
 // An achievement id as the list writes them.
@@ -568,9 +574,12 @@ std::string AchievementProfile::serialize() const {
     for (const auto& [id, time] : unlocked) out << "unlock " << id << ' ' << time << '\n';
     for (const auto& [id, time] : unlocked_randomizer) out << "unlock_randomizer " << id << ' ' << time << '\n';
     for (const auto& [key, value] : stats) out << "stat " << key << ' ' << value << '\n';
-    for (const auto& [unique, c] : characters)
-        out << "char " << unique << ' ' << c.play_frames << ' ' << c.defeats << ' ' << int(c.from_start) << ' ' << int(c.assisted)
+    const auto line_of = [&](const char* kind, std::int64_t key, const Character& c) {
+        out << kind << ' ' << key << ' ' << c.play_frames << ' ' << c.defeats << ' ' << int(c.from_start) << ' ' << int(c.assisted)
             << ' ' << int(c.coop_very_hard) << ' ' << int(c.beyond_rookie) << '\n';
+    };
+    for (const auto& [unique, c] : characters) line_of("char", unique, c);
+    for (const auto& [number, c] : numbered) line_of("online_char", number, c); // (a game before 0.4.0 keeps the line as it is)
     for (const auto& line : unknown_lines) out << line << '\n';
     out << "end\n"; // a complete file (save: only a complete one becomes the .bak)
     return out.str();
@@ -592,16 +601,17 @@ std::optional<AchievementProfile> AchievementProfile::parse(std::string_view tex
         } else if (kind == "stat") {
             std::int64_t value = 0;
             if (fields >> key >> value && !key.empty() && key.size() < 64) profile.stats[key] = value;
-        } else if (kind == "char") {
-            std::uint32_t unique = 0;
+        } else if (kind == "char" || kind == "online_char") {
+            std::int64_t key_number = 0;
             Character c;
             int from_start = 0, assisted = 0, coop = 0, beyond = 0;
-            if (fields >> unique >> c.play_frames >> c.defeats >> from_start >> assisted >> coop >> beyond) {
+            if (fields >> key_number >> c.play_frames >> c.defeats >> from_start >> assisted >> coop >> beyond) {
                 c.from_start = from_start != 0;
                 c.assisted = assisted != 0;
                 c.coop_very_hard = coop != 0;
                 c.beyond_rookie = beyond != 0;
-                profile.characters[unique] = c;
+                if (kind == "online_char") profile.numbered[key_number] = c;
+                else if (key_number >= 0 && key_number <= 0xFFFFFFFFLL) profile.characters[std::uint32_t(key_number)] = c;
             }
         } else if (kind != "end" && line.size() <= 512 && profile.unknown_lines.size() < 1000) {
             if (line.back() == '\r') line.pop_back();
@@ -657,6 +667,54 @@ void AchievementTracker::max_stat(const char* key, std::int64_t value) {
     }
 }
 
+const AchievementProfile::Character* AchievementTracker::own_character(std::uint32_t unique) const {
+    if (own_number_) {
+        const auto found = profile_.numbered.find(own_number_);
+        return found == profile_.numbered.end() ? nullptr : &found->second;
+    }
+    const auto found = profile_.characters.find(unique);
+    return found == profile_.characters.end() ? nullptr : &found->second;
+}
+
+AchievementProfile::Character& AchievementTracker::character(const AchievementPlayer& p, bool own) {
+    const bool begins = p.level <= 1 && p.exp == 0;
+    const bool numbered = own && own_number_;
+    AchievementProfile::Character* entry = nullptr;
+    bool fresh = false;
+    if (numbered) {
+        const auto [it, made] = profile_.numbered.try_emplace(own_number_);
+        entry = &it->second;
+        fresh = made;
+        // (What 0.3.2 kept of box 1's character by its UNIQUE. One that only begins has none: another one's UNIQUE is the same.)
+        // And when 0.3.2 was played in between: it began one in the middle of the story, with what was played there.
+        if (const auto old = profile_.characters.find(p.unique);
+            old_entry_ && !begins && old != profile_.characters.end() && (fresh || !old->second.from_start)) {
+            const auto was = old->second;
+            profile_.characters.erase(old);
+            if (fresh) {
+                *entry = was;
+            } else {
+                entry->play_frames += was.play_frames;
+                entry->defeats += was.defeats;
+                entry->assisted |= was.assisted;
+                entry->coop_very_hard |= was.coop_very_hard;
+                entry->beyond_rookie |= was.beyond_rookie;
+            }
+            fresh = false;
+            dirty_ = true;
+        }
+    } else {
+        const auto [it, made] = profile_.characters.try_emplace(p.unique);
+        entry = &it->second;
+        fresh = made;
+    }
+    if (fresh) {
+        entry->from_start = begins;
+        dirty_ = true;
+    }
+    return *entry;
+}
+
 std::vector<AchievementUnlock> AchievementTracker::observe(const AchievementStep& step, std::span<const engine::PortEvent> events,
                                                            AchievementGate gate, bool randomizer, std::int64_t now) {
     std::vector<AchievementUnlock> out;
@@ -701,12 +759,7 @@ std::vector<AchievementUnlock> AchievementTracker::observe(const AchievementStep
         return out;
     for (const auto& p : step.players) {
         if (!p.joined || !p.local || !step.live) continue;
-        auto [it, fresh] = profile_.characters.try_emplace(p.unique);
-        auto& c = it->second;
-        if (fresh) {
-            c.from_start = p.level <= 1 && p.exp == 0;
-            dirty_ = true;
-        }
+        auto& c = character(p, &p == &p1);
         if (gate != AchievementGate::open && !c.assisted) {
             c.assisted = true;
             dirty_ = true;
@@ -736,8 +789,7 @@ std::vector<AchievementUnlock> AchievementTracker::observe(const AchievementStep
     for (const auto& p : step.players) local_player |= p.joined && p.local;
     auto local_slot = [&](int slot) { return slot >= 0 && slot < 4 && step.players[std::size_t(slot)].local; };
     const AchievementProfile::Character* story_character = nullptr;
-    if (p1.joined && p1.local)
-        if (const auto found = profile_.characters.find(p1.unique); found != profile_.characters.end()) story_character = &found->second;
+    if (p1.joined && p1.local) story_character = own_character(p1.unique);
     // The story finished on a difficulty (Daemon's fall sets 406 + it; a
     // flag set before this profile existed does not rise again, the boss
     // event still comes).
@@ -813,7 +865,10 @@ std::vector<AchievementUnlock> AchievementTracker::observe(const AchievementStep
             if (!local_slot(e.slot)) break;
             add_stat("kills", 1);
             if (e.extra == 1) add_stat("crowned_kills", 1);
-            if (starts_with(e.text, "e_nume")) add_stat("numemon_kills", 1);
+            if (starts_with(e.text, "e_nume")) {
+                add_stat("numemon_kills", 1);
+                if (special_numemon(e.value)) add_stat("special_numemon_kills", 1);
+            }
             break;
         case Kind::critical_hit:
             if (local_slot(e.slot)) add_stat("criticals", 1);
@@ -824,7 +879,8 @@ std::vector<AchievementUnlock> AchievementTracker::observe(const AchievementStep
             add_stat("defeats", 1);
             // (A guest the level sync lowers falls with the host's strength:
             // that ends no "Never Fallen" of his own story.)
-            if (const auto& fallen = step.players[std::size_t(e.slot)]; !fallen.lowered()) ++profile_.characters[fallen.unique].defeats;
+            if (const auto& fallen = step.players[std::size_t(e.slot)]; !fallen.lowered())
+                ++character(fallen, &fallen == &p1).defeats;
             break;
         case Kind::digivolution:
         case Kind::form_reached:
@@ -862,6 +918,16 @@ std::vector<AchievementUnlock> AchievementTracker::observe(const AchievementStep
             break; // (the randomizer's bond, game_main)
         case Kind::character_called:
             break; // (the online character's Game Start, online_run)
+        case Kind::bits_earned:
+            if (local_slot(e.slot) && e.value > 0) add_stat("bits_earned", e.value);
+            break;
+        case Kind::option_changed:
+        case Kind::gear_restored:
+        case Kind::bits_stowed:
+            break;
+        case Kind::pickup_banked:
+            if (local_slot(e.slot)) give("folder_full");
+            break;
         case Kind::pickup_refused: // (value 1: the Device Folder; also the notice of folder_notice.hpp)
             if (local_slot(e.slot) && e.value == 1) give("folder_full");
             break;
@@ -879,6 +945,8 @@ std::vector<AchievementUnlock> AchievementTracker::observe(const AchievementStep
             break; // (the weapon window, hud_weapon_window.hpp)
         case Kind::damage_dealt:
             break; // (the results after a boss, run_tracker.hpp)
+        case Kind::extra_form_unlocked:
+            break; // (its notice, form_notice.hpp; the forms are counted from the state below)
         case Kind::card_written:
             break; // (the online character's upload, online_run; no achievement counts card writes)
         }
@@ -910,8 +978,8 @@ std::vector<AchievementUnlock> AchievementTracker::observe(const AchievementStep
         max_stat("best_skills_1000", p.skills_1000);
         max_stat("best_xdata", p.xdata);
         max_stat("best_boxes", p.boxes);
-        // (A run with shuffled items may hand out signature weapons.)
-        if (!randomizer) {
+        // Only the old table shuffle can hand out signature weapons.
+        if (!randomizer || step.fixed_signatures) {
             max_stat("best_signatures", std::popcount(p.signatures));
             max_stat("best_rookie_signatures", std::popcount(std::uint16_t(p.signatures & 0xF)));
             if (p.signature_equipped) give("sig_equipped");
@@ -948,7 +1016,8 @@ std::vector<AchievementUnlock> AchievementTracker::observe(const AchievementStep
     if (step.online && step.hosting && step.online_players >= 3) give("online_host");
     // Counter goals.
     for (const auto& def : kAchievements)
-        if (def.stat && def.goal > 0 && profile_.stat(def.stat) >= def.goal && !(randomizer && is_signature(def.id))) give(def.id);
+        if (def.stat && def.goal > 0 && profile_.stat(def.stat) >= def.goal &&
+            !(randomizer && !step.fixed_signatures && is_signature(def.id))) give(def.id);
     return out;
 }
 

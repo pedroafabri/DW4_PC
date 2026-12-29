@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -52,6 +53,8 @@ const std::array<KeyInfo, kPadKeyCount> kKeys{{
     {"C-stick down", "cstick_down", PadGroup::c_stick, Channel::c_stick, pad_direction::negative_y, {SDL_SCANCODE_KP_2}},
     {"C-stick left", "cstick_left", PadGroup::c_stick, Channel::c_stick, pad_direction::negative_x, {SDL_SCANCODE_KP_4}},
     {"C-stick right", "cstick_right", PadGroup::c_stick, Channel::c_stick, pad_direction::positive_x, {SDL_SCANCODE_KP_6}},
+    {"Cast buffs", "cast_buffs", PadGroup::buttons, Channel::button, pad_button::buffs, {}},
+    {"Rapid attack (hold)", "rapid_attack", PadGroup::buttons, Channel::button, kRapidHeld, {}},
 }};
 
 // Before the separate D-pad and C-stick inputs, [keyboard] / [gamepad] "up",
@@ -71,6 +74,30 @@ SDL_Scancode key_code(const std::string& text) {
     if (text.empty()) return SDL_SCANCODE_UNKNOWN;
     return SDL_GetScancodeFromName(text.c_str());
 }
+
+// The controls that do nothing while the Digimon stands or walks (they only
+// move the cursors): the gesture wheel may share their buttons and keys. (The
+// D-pad's left and right change the weapon.)
+bool free_while_standing(PadKey key) {
+    return key == PadKey::dpad_up || key == PadKey::dpad_down || kKeys[std::size_t(key)].group == PadGroup::c_stick;
+}
+
+// "1,2,3": the wheel's eight places. A missing or broken entry keeps its
+// default; any number stays as it is (an id of a later version).
+std::array<int, 8> parse_places(std::string_view list, std::array<int, 8> places) {
+    for (std::size_t i = 0; i < places.size() && !list.empty(); ++i) {
+        const auto comma = std::min(list.find(','), list.size());
+        std::string_view entry = list.substr(0, comma);
+        list.remove_prefix(std::min(comma + 1, list.size()));
+        while (!entry.empty() && entry.front() == ' ') entry.remove_prefix(1);
+        while (!entry.empty() && entry.back() == ' ') entry.remove_suffix(1);
+        int id = 0;
+        const char* const end = entry.data() + entry.size();
+        if (const auto [last, error] = std::from_chars(entry.data(), end, id); error == std::errc() && last == end && id >= 0) places[i] = id;
+    }
+    return places;
+}
+constexpr std::array<int, 8> kGesturePlacesDefault{1, 2, 3, 4, 5, 6, 7, 8};
 
 bool arrow_key(SDL_Scancode code) {
     return code == SDL_SCANCODE_UP || code == SDL_SCANCODE_DOWN || code == SDL_SCANCODE_LEFT || code == SDL_SCANCODE_RIGHT;
@@ -140,6 +167,7 @@ const std::array<std::array<PadInput, Settings::kKeysPerButton>, kPadKeyCount> k
     {{{B::button, SDL_GAMEPAD_BUTTON_DPAD_LEFT}}},
     {{{B::button, SDL_GAMEPAD_BUTTON_DPAD_RIGHT}}},
     {}, {}, {}, {},
+    {}, {}, // Cast buffs and rapid attack have no default binding.
 }};
 
 const char* pad_key_name(PadKey key) { return kKeys[std::size_t(key)].name; }
@@ -151,6 +179,47 @@ const char* chat_key_clash(const Settings& settings) {
         for (const SDL_Scancode key : settings.keys[i])
             if (key != SDL_SCANCODE_UNKNOWN && key == settings.chat_key) return kKeys[i].name;
     return nullptr;
+}
+
+const char* gesture_pad_id(GesturePad pad) {
+    switch (pad) {
+    case GesturePad::off: break;
+    case GesturePad::dpad_up: return "dpad_up";
+    case GesturePad::left_stick: return "left_stick";
+    case GesturePad::right_stick: return "right_stick";
+    case GesturePad::back: return "back";
+    }
+    return "";
+}
+
+PadInput gesture_pad_input(GesturePad pad) {
+    switch (pad) {
+    case GesturePad::off: break;
+    case GesturePad::dpad_up: return {PadInput::Kind::button, SDL_GAMEPAD_BUTTON_DPAD_UP};
+    case GesturePad::left_stick: return {PadInput::Kind::button, SDL_GAMEPAD_BUTTON_LEFT_STICK};
+    case GesturePad::right_stick: return {PadInput::Kind::button, SDL_GAMEPAD_BUTTON_RIGHT_STICK};
+    case GesturePad::back: return {PadInput::Kind::button, SDL_GAMEPAD_BUTTON_BACK};
+    }
+    return {};
+}
+
+const char* gesture_pad_clash(const Settings& settings) {
+    const PadInput button = gesture_pad_input(settings.gesture_pad);
+    if (button.kind == PadInput::Kind::none) return nullptr;
+    for (std::size_t i = 0; i < kPadKeyCount; ++i)
+        if (!free_while_standing(PadKey(i)) && std::find(settings.pad[i].begin(), settings.pad[i].end(), button) != settings.pad[i].end())
+            return kKeys[i].name;
+    return nullptr;
+}
+
+const char* gesture_key_clash(const Settings& settings) { return gesture_key_clash(settings, settings.gesture_key); }
+
+const char* gesture_key_clash(const Settings& settings, SDL_Scancode key) {
+    if (key == SDL_SCANCODE_UNKNOWN) return nullptr;
+    for (std::size_t i = 0; i < kPadKeyCount; ++i)
+        if (!free_while_standing(PadKey(i)) && std::find(settings.keys[i].begin(), settings.keys[i].end(), key) != settings.keys[i].end())
+            return kKeys[i].name;
+    return key == settings.chat_key ? "Chat key" : nullptr;
 }
 
 const char* pad_group_name(PadGroup group) {
@@ -252,6 +321,7 @@ Settings Settings::parse(IniFile document) {
     if (ini.get("randomizer", "seed")) {
         settings.rand_seed = std::uint32_t(std::max(0, ini.get_int("randomizer", "seed", 0)));
         settings.rand_drops = ini.get_bool("randomizer", "drops", false);
+        settings.rand_start_weapon = ini.get_bool("randomizer", "start_weapon", false);
         const std::string enemies = ini.get_or("randomizer", "enemies", "off");
         settings.rand_enemies = enemies == "wave" ? 2 : enemies == "each" ? 1 : 0;
         settings.rand_zones = ini.get_or("randomizer", "zones", "off") == "dungeons" ? 1 : 0;
@@ -265,6 +335,7 @@ Settings Settings::parse(IniFile document) {
         for (auto& c : loading) c = char(std::tolower(static_cast<unsigned char>(c)));
         settings.fast_loading = loading == "fast";
     }
+    settings.hole_hints = std::clamp(ini.get_int("gameplay", "hole_hints", settings.hole_hints), 0, Settings::kHoleHints);
     // [keyboard]: the controls the file names, then the old direction
     // inputs: their keys go to the main stick, except the arrow keys, which
     // stay the D-pad's (the new default) unless a direction had only arrow
@@ -328,8 +399,10 @@ Settings Settings::parse(IniFile document) {
         else if (wii == "off" || wii == "0" || wii == "false" || wii == "no") settings.wii_driver = WiiDriver::off;
         else settings.wii_driver = WiiDriver::automatic;
     }
-    settings.menu_buttons =
-        ini.get_or("gamepad", "menu_buttons", "layout") == "bindings" ? MenuButtons::bindings : MenuButtons::layout;
+    {
+        const std::string buttons = ini.get_or("gamepad", "menu_buttons", "layout");
+        settings.menu_buttons = buttons == "bindings" ? MenuButtons::bindings : buttons == "everywhere" ? MenuButtons::everywhere : MenuButtons::layout;
+    }
     settings.gc_adapter = ini.get_bool("gamepad", "gc_adapter", settings.gc_adapter);
     {
         const std::string style = ini.get_or("gamepad", "thor_style", "auto");
@@ -368,6 +441,15 @@ Settings Settings::parse(IniFile document) {
             if (original || modernized) g = preset_graphics(modernized, g);
         }
     }
+    // F1 > General > Play: the first start of 0.4.0 finds no key and takes the
+    // new rules, for a player of the preset Original the console's.
+    settings.play = first_play_options(original_presentation(settings));
+    for (const auto& row : kPlayRows)
+        if (auto word = ini.get("gameplay", row.key)) {
+            for (auto& c : *word) c = char(std::tolower(static_cast<unsigned char>(c)));
+            if (*word == row.words[0]) settings.play.*row.on = false;
+            else if (*word == row.words[1]) settings.play.*row.on = true;
+        }
     settings.texture_pack = ini.get_or("mods", "textures", "");
     settings.dump_textures = ini.get_bool("mods", "dump_textures", settings.dump_textures);
     {
@@ -383,6 +465,7 @@ Settings Settings::parse(IniFile document) {
         }
     }
     settings.overhead_labels = ini.get_or("hud", "overhead_labels", settings.overhead_labels);
+    settings.other_looks = ini.get_bool("hud", "other_looks", true);
     settings.own_label = ini.get_bool("hud", "own_label", settings.own_label);
     {
         // "others" (every tag but the own one) was a mode of its own until
@@ -438,12 +521,26 @@ Settings Settings::parse(IniFile document) {
         for (std::size_t i = 0; i < settings.chat_phrases.size(); ++i)
             settings.chat_phrases[i] = ini.get_or("chat", "phrase" + std::to_string(i + 1), "");
     }
+    // [gestures]: an empty key or pad is off; a name this build does not know
+    // keeps the default.
+    if (const auto name = ini.get("gestures", "key"))
+        if (const SDL_Scancode key = key_code(*name); key != SDL_SCANCODE_UNKNOWN || name->empty()) settings.gesture_key = key;
+    if (auto name = ini.get("gestures", "pad")) {
+        std::transform(name->begin(), name->end(), name->begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        for (const GesturePad pad : {GesturePad::off, GesturePad::dpad_up, GesturePad::left_stick, GesturePad::right_stick, GesturePad::back})
+            if (*name == gesture_pad_id(pad)) settings.gesture_pad = pad;
+    }
+    settings.gesture_show_others = ini.get_bool("gestures", "show_others", settings.gesture_show_others);
+    settings.gesture_wheel = parse_places(ini.get_or("gestures", "wheel", ""), kGesturePlacesDefault);
+    for (std::size_t i = 0; i < settings.gesture_keys.size(); ++i)
+        settings.gesture_keys[i] = key_code(ini.get_or("gestures", "key" + std::to_string(i + 1), ""));
+    settings.gesture_hint_seen = ini.get_bool("gestures", "hint_seen", settings.gesture_hint_seen);
     if (const int port = ini.get_int("lan", "port", settings.lan_port); port >= 1024 && port <= 65535) settings.lan_port = port;
     if (const auto address = ini.get("lan", "address"); address && address->size() <= 255) settings.lan_address = *address;
     settings.screen2_mode = ini.get_or("screen2", "mode", "auto") == "off" ? Screen2Mode::off : Screen2Mode::automatic;
     {
         const std::string tab = ini.get_or("screen2", "tab", screen2_tab_id(settings.screen2_tab));
-        for (const Screen2Tab t : {Screen2Tab::online, Screen2Tab::status, Screen2Tab::menu, Screen2Tab::chat})
+        for (const Screen2Tab t : {Screen2Tab::online, Screen2Tab::status, Screen2Tab::menu, Screen2Tab::chat, Screen2Tab::gestures})
             if (tab == screen2_tab_id(t)) settings.screen2_tab = t;
     }
     settings.screen2_overlay = ini.get_bool("screen2", "overlay", settings.screen2_overlay);
@@ -483,9 +580,12 @@ void Settings::store() {
     ini_.remove("gameplay", "drop_seed");
     ini_.set_int("randomizer", "seed", int(rand_seed & 0x7FFFFFFF));
     ini_.set_bool("randomizer", "drops", rand_drops);
+    ini_.set_bool("randomizer", "start_weapon", rand_start_weapon);
     ini_.set("randomizer", "enemies", rand_enemies == 2 ? "wave" : rand_enemies == 1 ? "each" : "off");
     ini_.set("randomizer", "zones", rand_zones ? "dungeons" : "off");
     ini_.set("gameplay", "loading", fast_loading ? "fast" : "original");
+    for (const auto& row : kPlayRows) ini_.set("gameplay", row.key, row.words[play.*row.on ? 1 : 0]);
+    if (hole_hints > 0) ini_.set_int("gameplay", "hole_hints", hole_hints);
     // The old combined direction inputs are migrated (parse) and dropped.
     for (const char* legacy : kLegacyDirections) {
         ini_.remove("keyboard", legacy);
@@ -515,7 +615,9 @@ void Settings::store() {
     ini_.set("gamepad", "gamecube_layout", gamecube_layout == GameCubeLayout::bindings ? "bindings" : "original");
     ini_.set("gamepad", "prompts", prompts);
     ini_.set("gamepad", "wii_driver", wii_driver == WiiDriver::on ? "on" : wii_driver == WiiDriver::off ? "off" : "auto");
-    ini_.set("gamepad", "menu_buttons", menu_buttons == MenuButtons::bindings ? "bindings" : "layout");
+    ini_.set("gamepad", "menu_buttons", menu_buttons == MenuButtons::bindings     ? "bindings"
+                                           : menu_buttons == MenuButtons::everywhere ? "everywhere"
+                                                                                     : "layout");
     ini_.set_bool("gamepad", "gc_adapter", gc_adapter);
     // [screen2]: a key only while it is not its default, the section only
     // with a key in it (a PC's or a device's settings.ini without them stays
@@ -553,6 +655,7 @@ void Settings::store() {
     }
     ini_.set("hud", "overhead_labels", overhead_labels);
     ini_.set_bool("hud", "own_label", own_label);
+    ini_.set_bool("hud", "other_looks", other_looks);
     ini_.set_int("hud", "label_scale", label_scale);
     ini_.set_bool("hud", "label_numbers", label_numbers);
     ini_.set("hud", "next_level", next_level);
@@ -582,6 +685,23 @@ void Settings::store() {
     for (std::size_t i = 0; i < chat_phrases.size(); ++i)
         if (const std::string key = "phrase" + std::to_string(i + 1); !chat_phrases[i].empty() || ini_.get("chat", key))
             ini_.set("chat", key, chat_phrases[i]);
+    // [gestures]: a key once it is not its default (or is in the file), the
+    // seen hint only while it is true.
+    {
+        const auto keep = [this](const std::string& key, bool changed, const std::string& value) {
+            if (changed || ini_.get("gestures", key)) ini_.set("gestures", key, value);
+        };
+        keep("key", gesture_key != SDL_SCANCODE_B, key_text(gesture_key));
+        keep("pad", gesture_pad != GesturePad::dpad_up, gesture_pad_id(gesture_pad));
+        keep("show_others", !gesture_show_others, gesture_show_others ? "true" : "false");
+        std::string places;
+        for (const int id : gesture_wheel) places += (places.empty() ? "" : ",") + std::to_string(id);
+        keep("wheel", gesture_wheel != kGesturePlacesDefault, places);
+        for (std::size_t i = 0; i < gesture_keys.size(); ++i)
+            keep("key" + std::to_string(i + 1), gesture_keys[i] != SDL_SCANCODE_UNKNOWN, key_text(gesture_keys[i]));
+        if (gesture_hint_seen) ini_.set_bool("gestures", "hint_seen", true);
+        else if (ini_.remove("gestures", "hint_seen")) ini_.remove_section_if_empty("gestures");
+    }
     if (lan_port != 52040 || ini_.get("lan", "port")) ini_.set_int("lan", "port", lan_port);
     if (!lan_address.empty() || ini_.get("lan", "address")) ini_.set("lan", "address", lan_address);
     if (!data.empty()) ini_.set("data", "path", data.string());
@@ -594,6 +714,11 @@ void Settings::store() {
 bool Settings::save() {
     store();
     return ini_.save(file);
+}
+
+bool original_presentation(const Settings& s, bool network) {
+    const bool gameplay = !s.fast_loading && s.exp_rate == 100 && s.damage_dealt == 100 && s.damage_taken == 100 && s.rand_seed == 0;
+    return !s.widescreen && !s.smooth_motion && s.msaa == 0 && !s.skip_intro && (network || gameplay) && is_original_graphics(s.graphics);
 }
 
 void use_safer_graphics(Settings& settings) {
@@ -616,6 +741,7 @@ const char* screen2_tab_id(Screen2Tab tab) {
     case Screen2Tab::online: return "online";
     case Screen2Tab::menu: return "menu";
     case Screen2Tab::chat: return "chat";
+    case Screen2Tab::gestures: return "gestures";
     case Screen2Tab::status: break;
     }
     return "status";

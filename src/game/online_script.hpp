@@ -37,6 +37,7 @@
 //                       striking the enemies that come near), answering an
 //                       exit prompt that asks this member as "mat"
 //   fight [X Z R]       attack the nearest living enemy (within R of (X, Z))
+//   fight X Z R ranged  shoot from further away, pointing the stick 5 degrees off target
 //   wander X Z R        walk between points within R of (X, Z), fighting
 //                       enemies that come near
 //   loot X Z R          wander, and pick up what lies within 60 units: over
@@ -286,6 +287,8 @@ public:
     static int type_frames(std::string_view line);
     bool load(const std::filesystem::path& file, std::string& error);
     bool active() const { return !steps_.empty(); }
+    // Where the online character lies on its card (CampaignBot::set_card_place).
+    void set_card_place(int place) { card_place_ = place; }
     bool finished() const { return cursor_ >= steps_.size(); }
     const std::vector<Step>& steps() const { return steps_; }
     // The names load() accepts (an unknown action or condition fails the load).
@@ -310,6 +313,7 @@ private:
     std::string last_stage_;
     std::string traced_prompt_;
     std::unique_ptr<CampaignBot> campaign_;
+    int card_place_ = 0;
     std::unique_ptr<ExploreBot> explorer_;
     // The route of goto / mat / wander.
     std::vector<engine::Vec3f> route_;

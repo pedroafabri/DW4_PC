@@ -114,6 +114,12 @@ std::array<PadSample, 4> Session::before_step(const PadSample& local, double now
 
 PadSample Session::gate_filter(const PadSample& local, double now) {
     PadSample out = local;
+    if (follow_prompt_ && follow_prompt_->arrival && gate_phase_ == GatePhase::open && !engine_.pending_departure_choice()) {
+        withdraw_plan(prompt_plan_, "menu closed");
+        close_prompt("menu closed");
+        gate_phase_ = GatePhase::idle;
+        last_departure_.reset();
+    }
     if (follow_prompt_ || follow_release_) {
         // (Protocol 58: the follow popup's buttons never reach the lobby, nor the press that answered it. The D-pad is one
         // of them since 0.3.2: the popup's cursor, and in the lobby the fast travel's button and the weapon change.)
@@ -240,6 +246,7 @@ void Session::on_options(const w::Options& o, double now) {
     if (mode_ != Mode::parked || o.inst != inst_ || o.visit != visit_) return;
     prompt_hold_ = true;
     if ((o.flags & w::Options::nothing) != 0 || o.rows.empty()) {
+        close_prompt("no more destinations");
         // (An undecodable OPTIONS: nothing to choose, so a new instance with the default visibility.)
         w::PromptChoice c;
         c.inst = inst_;
@@ -292,6 +299,7 @@ void Session::open_prompt(PromptForm form, const w::Options& o, double now) {
     v.moved = moved;
     if (o.notice != 0 && !o.notice_name.empty()) {
         v.notice = o.notice == 1 ? o.notice_name + "'s instance is full now."
+                   : o.notice == 4 ? "Check the Randomizer rules before joining " + o.notice_name + "."
                    : o.notice == 2 ? "Couldn't join " + o.notice_name + ": the instance has ended."
                                    : "Couldn't join " + o.notice_name + ": it is not open to you any more.";
         v.notice_host = o.notice_name;
@@ -323,6 +331,14 @@ void Session::open_prompt(PromptForm form, const w::Options& o, double now) {
                 fill_step(v);
             }
     if (refresh && step_wid && !v.in_step()) trace("prompt step closed by the refresh wid=%u", *step_wid);
+    if (follow_prompt_ && follow_prompt_->arrival) {
+        const auto& q = *follow_prompt_;
+        if (v.new_instance() || !row_openable(v.rows[v.cursor]) || !(v.rows[v.cursor].settings & w::OptionRow::ask_rules) ||
+            v.rows[v.cursor].wid != q.wid || v.rows[v.cursor].host != q.host ||
+            v.rows[v.cursor].rules != q.rules || v.rows[v.cursor].options != q.options ||
+            (q.travel ? !w::travel_choosable(v.rows[v.cursor].travel) : !w::choosable(v.rows[v.cursor].state)))
+            follow_hide(now);
+    }
     prompt_ = std::move(v);
     trace("prompt %s form=%s stage=%s rows=%zu cursor=%s preselected=%s rows=[%s]", refresh ? "refresh" : "open",
           form == PromptForm::gate ? "gate" : "loading", prompt_->stage.c_str(), prompt_->rows.size(),
@@ -429,7 +445,7 @@ void Session::prompt_input(std::uint32_t buttons, double now) {
     }
 }
 
-void Session::answer_prompt(bool back, double now, bool travel) {
+void Session::answer_prompt(bool back, double now, bool travel, bool accepted) {
     if (!prompt_) return;
     const auto v = *prompt_;
     w::PromptChoice c;
@@ -451,7 +467,14 @@ void Session::answer_prompt(bool back, double now, bool travel) {
         c.visibility = v.visibility;
     } else {
         c.choice = travel ? w::ChoiceKind::travel : w::ChoiceKind::join;
-        c.wid = v.rows[v.cursor].wid;
+        const auto& row = v.rows[v.cursor];
+        c.wid = row.wid;
+        if ((row.settings & w::OptionRow::ask_rules) && !accepted) {
+            follow_prompt_ = FollowPrompt{row.wid, row.host_name, row.host_stage, 1, now, 0, 0, false,
+                                          row.rules, row.options, row.wid, row.host, 0, true, travel};
+            return;
+        }
+        if (accepted) c.flags |= w::PromptChoice::rules_accepted;
     }
     send(w::Type::choice, w::encode(c));
     trace("prompt answer choice=%s wid=%u visibility=%s form=%s back_point=%d",
@@ -481,6 +504,7 @@ void Session::answer_prompt(bool back, double now, bool travel) {
 
 void Session::close_prompt(const char* why) {
     if (!prompt_) return;
+    if (follow_prompt_ && follow_prompt_->arrival) follow_hide(now_);
     trace("prompt closed (%s)", why);
     prompt_.reset();
     auto_answer_at_ = -1;

@@ -32,7 +32,7 @@ inline constexpr std::uint8_t kStepTravel = 4;
 // In every version: the step ran with the repairs of 0.3.2 (Engine::repairs).
 // 0.3.1 wrote none, so its states replay as they were played.
 inline constexpr std::uint8_t kStepRepairs = 8;
-inline constexpr std::uint32_t kStateFileVersion = 2, kStateFileTravel = 3; // written as usual; the newest one read
+inline constexpr std::uint32_t kStateFileVersion = 2, kStateFileTravel = 3; // ordinary and travel logs (run changes use 4)
 // 0.3.1 reads up to version 2 and must refuse what it cannot replay: a step
 // with the permission, or a stage that was entered at an arrival point only
 // the travel table knows. Every other file stays version 2.
@@ -80,6 +80,12 @@ inline std::string travel_refusal(bool on, bool lan, bool lobby, bool part, engi
 inline std::string travel_hint(const PromptFace& button, bool console_menu) {
     if (button.face != Face::none || !button.key.empty()) return "{DDOWN} Fast travel";
     return std::string("Fast travel: F1 > ") + (console_menu ? "General" : "Settings") + " > Open fast travel";
+}
+
+// The hint on a Security Hole (dw4/engine/security_hole.hpp), the first times.
+inline std::string hole_hint(const PromptFace& button) {
+    if (button.face != Face::none || !button.key.empty()) return "{DDOWN} Sell, item bank and more";
+    return "D-pad Down (F1 > Controls): sell, item bank and more";
 }
 
 } // namespace dw4::game

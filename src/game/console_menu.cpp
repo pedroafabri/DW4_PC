@@ -1,5 +1,6 @@
 #include "console_internal.hpp"
 #include "chat_draw.hpp"
+#include "look_draw.hpp"
 
 #include "f1_lexicon.hpp"
 #include "host_view.hpp"
@@ -67,6 +68,10 @@ SDL_Keycode console_key_of(int imgui_key) {
     }
 }
 
+bool back_button_toggles_menu(const HostView& view) {
+    return std::ranges::all_of(view.pads.pads(), [&](const auto& pad) { return back_toggles_menu(menu_platform(view), pad.family); });
+}
+
 MenuPlatform menu_platform(const HostView& view) {
 #ifdef SDL_PLATFORM_ANDROID
     (void)view;
@@ -126,6 +131,7 @@ ImU32 tone_colour(InfoTone tone) {
     case InfoTone::warn: return kWarn;
     case InfoTone::error: return kError;
     case InfoTone::ok: return kOk;
+    case InfoTone::violet: return rgba(0.82f, 0.65f, 1.0f, 1.0f);
     }
     return kDim;
 }
@@ -829,7 +835,7 @@ void ConsoleMenu::update(HostView& view, const ConsoleInput& input) {
         set(k.l1, Button::l1);
         set(k.r1, Button::r1);
         // (L2 / R2 page only with the controller's own layout.)
-        if (view.settings.menu_buttons == MenuButtons::layout) {
+        if (view.settings.menu_buttons != MenuButtons::bindings) {
             set(k.l2 > 0.5f, Button::l2);
             set(k.r2 > 0.5f, Button::r2);
         }
@@ -1538,8 +1544,10 @@ void ConsoleMenu::draw(HostView& view, ConsolePlace place) {
         switch (r.kind) {
         case RowKind::section: {
             const std::string text = upper(r.label);
-            const ImVec2 ts = ink.size(15, text);
-            ink.text(15, tx, y1 - U(8) - ts.y, kDim, text);
+            ImVec2 ts = ink.size(15, text);
+            ink.text(15, tx, y1 - U(8) - ts.y, online::look::name_colour(r.name_style, kDim), text);
+            online::look::badges(ink.dl, r.name_style, {tx + ts.x, y1 - U(8) - ts.y}, U(15));
+            ts.x += U(15) * float(online::look::marks(r.name_style));
             if (r.side) draw_side(x1 - pad);
             else ink.dl->AddLine(ImVec2(tx + ts.x + U(10), y1 - U(8) - ts.y * 0.5f), ImVec2(x1 - pad, y1 - U(8) - ts.y * 0.5f), kHair, 1.0f);
             continue;
@@ -1609,7 +1617,8 @@ void ConsoleMenu::draw(HostView& view, ConsolePlace place) {
             }
             // (A path wider than the row: broken after its separators.)
             if (r.chat_text.empty()) ink.text(16, tx, y0 + U(6), tone_colour(r.tone), break_paths(ink, 16, r.label, g.label_w), g.label_w);
-            else ChatInk{ink.font, U(16)}.block(r.chat_text, g.label_w, ink.dl, {tx, y0 + U(6)}, tone_colour(r.tone));
+            else ChatInk{ink.font, U(16)}.block(r.chat_text, g.label_w, ink.dl, {tx, y0 + U(6)}, tone_colour(r.tone),
+                                                r.chat_name_chars, r.chat_sender_colour);
             float ey = y0 + U(6) + g.label_h;
             // (Checks: what is drawn stays in its row, menu_layout_check.py.)
             if (st.layout_log && r.chat_text.empty())
@@ -1681,7 +1690,8 @@ void ConsoleMenu::draw(HostView& view, ConsolePlace place) {
             cy = y0 + std::max(U(10), (g.h - block) * 0.5f);
         }
         if (r.chat_text.empty()) ink.text(19, lx, cy, label_col, r.label, g.label_w);
-        else ChatInk{ink.font, U(19)}.block(r.chat_text, g.label_w, ink.dl, {lx, cy}, label_col);
+        else ChatInk{ink.font, U(19)}.block(r.chat_text, g.label_w, ink.dl, {lx, cy}, online::look::name_colour(r.name_style, label_col),
+                                            r.chat_name_chars, r.chat_sender_colour);
         float ly = cy + g.label_h;
         if (!r.note.empty()) {
             if (g.note_below) {
@@ -1757,6 +1767,8 @@ void ConsoleMenu::draw(HostView& view, ConsolePlace place) {
             } else if (!r.right.empty()) {
                 const ImVec2 rs = ink.size(15, r.right);
                 ink.text(15, x1 - pad - rs.x, r.tile.empty() ? y0 + U(12) : (y0 + y1 - rs.y) * 0.5f, tone_colour(r.right_tone), r.right);
+            } else {
+                draw_side(x1 - pad);
             }
         }
         tp.hits.push_back({Hit::row, x0, std::max(y0, by0), x1, std::min(y1, by1), int(i)});
@@ -1938,7 +1950,8 @@ void ConsoleMenu::draw(HostView& view, ConsolePlace place) {
     }
     if (modal == ModalKind::confirm && st.confirm) {
         const Confirm& c = *st.confirm;
-        const float cw = std::min(0.7f * W, U(640)), pad = U(20);
+        // (Four buttons need more of a narrow screen.)
+        const float cw = std::min((c.buttons.size() > 3 ? 0.92f : 0.7f) * W, U(640)), pad = U(20);
         const float wrap = cw - pad * 2;
         float ch = pad + ink.size(22, c.title, wrap).y + U(10) + ink.size(16, c.text, wrap).y;
         for (const auto& note : c.notes) ch += U(6) + ink.size(16, note.text, wrap).y;

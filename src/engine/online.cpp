@@ -4,6 +4,7 @@
 // predicates, the session context, the pad redirect, the net fingerprint and
 // the process-wide guards. Nothing here runs while Engine::online().enabled
 // is off (the MXCSR guard is a no-op with the default MXCSR).
+#include "dw4/engine/trip_bank.hpp"
 #include "online_detail.hpp"
 #include "menu_text.hpp"
 #include "playable_forms.hpp"
@@ -160,7 +161,7 @@ const std::vector<std::string_view>& online_forbidden_env() {
         // test run starts
         "DW4_COUNTERS", "DW4_DIFFICULTY", "DW4_ENTRY", "DW4_PLAYERS",
         // the randomizer, load timing, data and cards (the room's settings decide them online)
-        "DW4_RANDOMIZER", "DW4_RANDOMIZER_SWEEP", "DW4_FAST_LOADING", "DW4_MODS", "DW4_CARD_DIR", "DW4_CARD_A",
+        "DW4_RANDOMIZER", "DW4_RANDOMIZER_SWEEP", "DW4_FAST_LOADING", "DW4_PLAY_RULES", "DW4_MODS", "DW4_CARD_DIR", "DW4_CARD_A",
         "DW4_CARD_B",
         // the cameras-exits test switches (game_main.cpp: rules, forks and intents of offline test runs)
         "DW4_CAMERAS", "DW4_CAM_LOCAL", "DW4_LEASH_OFF", "DW4_ONLINE", "DW4_TEST_RULES", "DW4_TEST_GATEDISC",
@@ -190,8 +191,11 @@ const std::vector<std::string_view>& online_presentation_env() {
         "DW4_TEXTURE_PACK", "DW4_WIDESCREEN", "DW4_WINDOW",
         // the comfort update's pictures in a test run (comfort_options.hpp's table: this machine's HUD and text lines only)
         "DW4_CHARGE_BAR", "DW4_WEAPON_WINDOW", "DW4_STAT_ICONS", "DW4_ITEM_NEEDS", "DW4_TEAM_ARROWS",
+        "DW4_ITEM_VALUES", "DW4_STATUS_TIME", "DW4_STATUS_TIME_OTHERS", "DW4_TECHNIQUE_VALUES",
+        // Personal Play options in a test run. DW4_FORM_SETS has no effect online.
+        "DW4_AIM_HELP", "DW4_AREA_QUESTION", "DW4_FORM_SETS", "DW4_EASY_SPECIALS", "DW4_HEAL_TECHNIQUE",
         // the panel with the results after a boss, and invented ones for its pictures (hud_results.hpp)
-        "DW4_RESULTS", "DW4_RESULTS_PREVIEW",
+        "DW4_RESULTS", "DW4_RESULTS_PREVIEW", "DW4_TEST_BEST_TIMES",
         // the lobby fast travel in a test run (lobby_travel.hpp: a window in the member's own private lobby, never in a
         // step others compute)
         "DW4_LOBBY_TRAVEL",
@@ -264,6 +268,8 @@ const std::vector<std::string_view>& online_presentation_env() {
         // round I1a: the automatic choice of the scenarios (DW4_ONLINE_DEV builds only, online_run.cpp: first = the
         // relay's automatic join, new = a new instance; the relay decides, the simulation is the same)
         "DW4_ONLINE_AUTOCHOICE",
+        // Scripted answers to the host rules question, next to autochoice in the development client.
+        "DW4_ONLINE_TEST_RULES",
         // round I1a's counter-proof of W1 and W30: the replace switched off (DW4_ONLINE_DEV builds only, engine_adapter.cpp:
         // it is the point of the test)
         "DW4_ONLINE_TEST_NO_REPLACE",
@@ -296,6 +302,9 @@ const std::vector<std::string_view>& online_presentation_env() {
         // the crash report (crash_report.hpp): no handler at all, and a test run's crash on purpose (it ends the
         // program; the simulation never sees either)
         "DW4_NO_CRASH_HANDLER", "DW4_TEST_CRASH",
+        // a gesture of a test run (game_main.cpp, gestures.hpp: the picture's poses alone; the simulation's Digimon
+        // stands, and that the fingerprints stay the same is the point of the test): ID[:FRAME[:SLOT]],...
+        "DW4_GESTURE",
         // round S1 test tools (game_main.cpp)
         "DW4_SNAPSHOT_DUMP", "DW4_PAD_LOG", "DW4_EXTRA_RENDERS", "DW4_EXTRA_WIDEN", "DW4_EXTRA_PREVIOUS",
         "DW4_CAM_CHECK",
@@ -321,6 +330,9 @@ Cheats online_cheats(const Cheats& room) {
     cheats.exp_rate = cheats.damage_dealt = cheats.damage_taken = 100;
     cheats.fast_loading = true;
     cheats.party_forms = false;
+    // Absolute online policy, independent of the offline preset. Film and
+    // stowing stay local to each lobby. Gear sets have no online bit.
+    cheats.play_rules = play_rule::kOnline;
     return cheats;
 }
 
@@ -392,42 +404,99 @@ void Engine::set_kuzuhamon(int slot, bool enabled) {
 // initializes a missing row. A departure or revocation forgets even a
 // dormant row so reusing a slot cannot confer progression or permission.
 void Engine::sync_online_forms() {
+    // All entry paths, including a restored tick, arrive here before play.
+    if (online_.enabled) {
+        cheats_ = online_cheats(cheats_);
+        play_rules_ = cheats_.play_rules;
+    }
     online_.kuzuhamon &= online_.enabled ? std::uint8_t(online_.present & 15u) : std::uint8_t(0);
     auto* sys = get<GameSystem>();
     if (!sys) return;
-    constexpr int form = extra_forms::kuzuhamon;
     for (int s = 0; s < 4; ++s) {
         auto& p = sys->players[std::size_t(s)];
+        if (online_.enabled) p.clear_form_sets();
         const bool allowed = (online_.kuzuhamon & bit(s)) && p.joined;
         if (allowed && playable_forms::granted(p)) continue;
-        p.base_isuse.erase(form);
-        p.base_level[form] = 1;
-        p.base_exp[form] = 0;
-        p.base_skill[form].fill(1);
-        p.base_upcnt[form] = {};
-        auto& chip = sys->bit_chips[std::size_t(s)];
-        if (chip.digimon == playable_forms::extra_capsule) chip = {};
-        if (p.stats.species == form) {
-            // The grant may disappear on reconnect. Keep the character's
-            // original form progress, never copy the extra level onto it.
-            int fallback = extra_forms::actor_source;
-            for (const auto& [id, used] : p.base_isuse) {
-                if (id < 0 || id >= extra_forms::first || !used) continue;
-                fallback = id;
-                break;
-            }
-            // Before the stage tables load, boot.lua already needs the actor.
-            p.digimon = menu::kPartnerRows[fallback].model;
-            sys->load_species(*this, s, fallback);
-            p.wazalist.clear();
-            p.real_wazalist.clear();
-            if (auto* db = get<DatabaseManager>(); db && db->rows("shinka") > 0) {
-                const bool dead = p.hp == 0;
-                sys->recalc_player(*this, s);
-                if (dead) p.hp = 0;
-            }
-        }
-        if (allowed) p.base_isuse[form] = 1;
+        drop_extra_form(s);
+        if (allowed) p.base_isuse[extra_forms::kuzuhamon] = 1;
+    }
+}
+
+void Engine::drop_extra_form(int slot) {
+    constexpr int form = extra_forms::kuzuhamon;
+    auto* sys = get<GameSystem>();
+    auto& p = sys->players[std::size_t(slot)];
+    p.base_isuse.erase(form);
+    p.base_level[form] = 1;
+    p.base_exp[form] = 0;
+    p.base_skill[form].fill(1);
+    p.base_upcnt[form] = {};
+    auto& chip = sys->bit_chips[std::size_t(slot)];
+    if (chip.digimon == playable_forms::extra_capsule) chip = {};
+    if (p.stats.species != form) return;
+    // The grant may disappear on reconnect. Keep the character's
+    // original form progress, never copy the extra level onto it.
+    int fallback = extra_forms::actor_source;
+    for (const auto& [id, used] : p.base_isuse) {
+        if (id < 0 || id >= extra_forms::first || !used) continue;
+        fallback = id;
+        break;
+    }
+    // Before the stage tables load, boot.lua already needs the actor.
+    p.digimon = menu::kPartnerRows[fallback].model;
+    sys->load_species(*this, slot, fallback);
+    p.wazalist.clear();
+    p.real_wazalist.clear();
+    if (auto* db = get<DatabaseManager>(); db && db->rows("shinka") > 0) {
+        const bool dead = p.hp == 0;
+        sys->recalc_player(*this, slot);
+        if (dead) p.hp = 0;
+    }
+}
+
+bool Engine::extra_forms_enabled(int slot) const {
+    if (slot < 0 || slot > 3) return false;
+    if (online_.enabled) return (online_.kuzuhamon & online_.present & bit(slot)) != 0;
+    const auto* sys = get<GameSystem>();
+    return sys && playable_forms::granted(sys->players[std::size_t(slot)]);
+}
+
+bool Engine::extra_forms_enabled() const {
+    if (online_.enabled) return online_.kuzuhamon != 0;
+    for (int s = 0; s < 4; ++s)
+        if (extra_forms_enabled(s)) return true;
+    return false;
+}
+
+// (find, not operator[]: a read must not add entries.)
+bool Engine::story_finished(int slot) const {
+    const auto* sys = get<GameSystem>();
+    if (!sys) return false;
+    const auto& flags = slot == 0 ? flags_ : sys->players[std::size_t(slot)].base_flags; // player 1's are the common ones
+    const auto found = flags.find(extra_forms::normal_finished_flag);
+    return found != flags.end() && found->second != 0;
+}
+
+void Engine::grant_story_forms() {
+    auto* sys = get<GameSystem>();
+    if (online_.enabled || !sys) return;
+    for (int s = 0; s < 4; ++s) {
+        auto& p = sys->players[std::size_t(s)];
+        if (!p.joined || playable_forms::granted(p) || !story_finished(s)) continue;
+        drop_extra_form(s); // (a clean row)
+        p.base_isuse[extra_forms::kuzuhamon] = 1;
+        port_event({PortEvent::Kind::extra_form_unlocked, s, std::int32_t(p.unique), 0, {}}); // observe-only
+    }
+}
+
+void Engine::check_story_forms() {
+    const auto* sys = get<GameSystem>();
+    if (!sys) return;
+    for (int s = 0; s < 4; ++s) {
+        const auto& p = sys->players[std::size_t(s)];
+        const bool active = p.stats.species == extra_forms::kuzuhamon;
+        if (!playable_forms::granted(p) && !active) continue;
+        if (!story_finished(s) || (active && (!playable_forms::granted(p) || p.digimon != extra_forms::actor))) drop_extra_form(s);
     }
 }
 
@@ -468,7 +537,6 @@ void Engine::set_online(const OnlineRules& rules) {
         online_rules_changed(before);
         return;
     }
-    cheats_ = online_cheats(cheats_);
     console_reset_.set_enabled(false);
     if (std::popcount(unsigned(online_.present)) >= 2)
         for (int s = 0; s < 4; ++s)
@@ -744,6 +812,11 @@ PlayerCarry Engine::carry_player(int slot) const {
     if (const auto* sys = get<GameSystem>()) {
         carry.slot = sys->players[std::size_t(s)];
         carry.slot.joined = true;
+        carry.slot.clear_form_sets();
+        // A trip to the terminal can be redirected to a friend's floor
+        // after the barrier has captured the player. Carry the choice, so
+        // every machine makes the same transfer when it receives the JOIN.
+        carry.slot.stow_if_redirected = lobby_rule(play_rule::kStowBits) && hub_stage(pending_stage_);
         carry.chip = sys->bit_chips[std::size_t(s)];
     }
     carry.personal = personal_session(s);
@@ -767,6 +840,7 @@ bool Engine::online_join_player(int slot, const PlayerCarry& carry, int entrance
     auto& player = sys->players[std::size_t(slot)];
     player = carry.slot;
     player.joined = true;
+    if (player.stow_if_redirected && !hub_stage(stage_name_)) trip_bank::depart(*this, player, slot);
     sys->bit_chips[std::size_t(slot)] = carry.chip;
     personal_[std::size_t(slot)] = carry.personal;
     // (0.2.6 security round, relay-1: the JOIN clears whatever staff state
@@ -1002,6 +1076,25 @@ void Engine::apply_barrier() {
     case Decision::dissolve: {
         const int own = std::clamp(b.own_slot, 0, 3);
         const PersonalSession personal = personal_session(own);
+        // Undead Yard records the killer's slot (COUNTER 3..6). In ML11
+        // treasure02.lua adds only joined slots, and after DISSOLVE each
+        // participant is alone in slot 0. Keep the whole floor's work,
+        // including kills by members who left. The script still decides
+        // the time, score, form and repeat reward for this character.
+        if (stage_name_.starts_with("dngq2b") && pending_stage_ == "stagml11" && flag_on(377) &&
+            flag_on(385) && counter(kDungeonCounter) == kQuestDungeons + 2) {
+            std::int64_t kills = 0;
+            for (int s = 0; s < 4; ++s) {
+                const auto n = counter(3 + s);
+                if (n < 0) {
+                    kills = 0;
+                    break;
+                }
+                kills += n;
+            }
+            counters_[3] = kills <= INT32_MAX ? std::int32_t(kills) : 0;
+            for (int s = 1; s < 4; ++s) counters_[3 + s] = 0;
+        }
         for (int s = 0; s < 4; ++s)
             if (s != own) {
                 sys->players[std::size_t(s)] = GameSystem::PlayerSlot{};
@@ -1125,6 +1218,11 @@ void Engine::set_replay(bool on) {
 std::uint64_t Engine::net_fingerprint() {
     Fnv h;
     h.value(fingerprint());
+    if (!spawn_scripts_loaded_.empty()) {
+        h.text("staff donors");
+        for (const auto& name : spawn_scripts_loaded_) h.text(name);
+        for (const auto& name : spawn_donors_) h.text(name);
+    }
     {
         std::ostringstream random;
         random << fight::generator();

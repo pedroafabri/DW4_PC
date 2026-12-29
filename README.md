@@ -53,6 +53,7 @@ bugs. Please [report them](#reporting-problems).
    `DW4_PC-<version>-windows-x64.zip` (not *Source code*).
 2. Extract it into a folder of its own, for example `C:\Games\DW4_PC`. Do not
    use `C:\Program Files`: the game keeps its saves and settings in its folder.
+   ([Is my download the real one?](docs/PLAYER_GUIDE.md#installing-and-updating))
 3. Start `DW4_PC.exe`. If Windows says that it protected your PC, choose *More
    info* > *Run anyway*: the program is not code-signed.
 4. Choose your disc image or your extracted folder. The game remembers it.
@@ -76,6 +77,9 @@ installs it when you quit. Your saves and settings stay. If you still have
 **Android (AYN Thor).** Download `DW4_PC-<version>-android-arm64.apk` from the
 same page and open it on the device. Never uninstall the app to update it: that
 deletes your saves. [More about Android](docs/PLAYER_GUIDE.md#android-ayn-thor)
+
+**Updating to 0.5.0.** You can update directly from 0.4.0 or 0.3.3 on Windows
+and Android. Everyone playing online or in a LAN game needs 0.5.0.
 
 ## Playing online
 

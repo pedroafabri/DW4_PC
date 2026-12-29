@@ -8,12 +8,15 @@
 #include "achievements.hpp"
 #include "app_paths.hpp"
 #include "cloud_backup_panel.hpp"
+#include "gesture_ui.hpp"
 #include "host_view.hpp"
 #include "lan_page.hpp"
 #include "language.hpp"
 #include "menu_choices.hpp"
 #include "mods.hpp"
+#include "online/character_texts.hpp"
 #include "online/chat_ui.hpp"
+#include "online/look.hpp"
 #include "online/cpu_gate.hpp"
 #include "online/lobby.hpp"
 #include "online_ui.hpp"
@@ -25,7 +28,6 @@
 
 #include "dw4/engine/lobby_travel.hpp"
 #include "dw4/engine/managers.hpp"
-#include "dw4/engine/randomizer.hpp"
 #include "dw4/save_import.hpp"
 
 #include <imgui.h>
@@ -149,6 +151,7 @@ void saves_import(Builder& b) {
                           page.into[i] + 1, [&page, i](int k) { page.into[i] = k - 1; });
         r.desc = save::describe_box((*boxes)[i]);
     }
+    if (std::any_of(boxes->begin(), boxes->end(), [](const save::BoxSummary& box) { return box.extra; })) b.info(save::kExtraFormNote);
     b.section("Into");
     b.choice("import.slot", "Into the save of", {"Slot A", "Slot B"}, page.slot, [&page](int k) { page.slot = k; });
     const std::string slot = page.slot == 0 ? "slot A" : "slot B";
@@ -332,6 +335,79 @@ void comfort_rows(Builder& b, ComfortPage page) {
 
 void general_root(Builder& b) {
     auto& a = b.a;
+    const auto& settings = b.view.settings;
+    if (a.play_shown && a.play_lock && a.set_play)
+        b.link("general.play", kPlaySection, "play", "Combat, equipment and area changes");
+    b.link("general.audio", "Audio", "audio", "Music, voices, effects and movies");
+    b.link("general.labels", "Names", "labels", "Name tags, HP, MP and team arrows");
+    b.link("general.system", "System", "system", "Language, presets, loading and pause");
+    if (engine::travel::offered()) {
+        b.section("Lobby");
+        comfort_rows(b, ComfortPage::general);
+        if (a.open_travel) {
+            // (The way in without D-pad keys and by touch: F1Actions.)
+            // Grey with its reason while the window can't open; the page is
+            // built again at every draw, so the row follows the game.
+            Row& r = b.action("general.open_travel", kOpenTravel, [&a] { a.open_travel(); });
+            if (const std::string why = a.travel_refusal ? a.travel_refusal() : std::string(); !why.empty()) r.locked = why;
+        }
+    }
+    b.section("Game files");
+    if (a.mods && !a.mods->empty()) {
+        std::size_t on = 0;
+        for (const auto& mod : *a.mods) on += settings.disabled_mods.count(mod.id) ? 0 : 1;
+        b.link("general.mods", "Mods", "mods", std::to_string(a.mods->size()) + " mods, " + std::to_string(on) + " on");
+    }
+    b.link("general.files", "Files", "files");
+    b.link("general.updates", "Updates", "updates");
+}
+
+void general_play(Builder& b) {
+    auto& a = b.a;
+    if (!a.play_shown || !a.play_lock || !a.set_play) return;
+    const bool online = a.online_room && a.online_room();
+    for (const auto& row : kPlayRows) {
+        if (!play_visible(row, online)) continue;
+        Row& r = b.choice(row.row, row.label, {row.names[0], row.names[1]}, a.play_shown(row) ? 1 : 0, [&a, &row](int i) { a.set_play(row, i == 1); });
+        r.desc = row.note;
+        if (const char* why = a.play_lock(row)) r.locked = why;
+        else if (row.rule && !online) r.badge = "Next stage";
+    }
+}
+
+void general_audio(Builder& b) {
+    HostView& view = b.view;
+    Settings& settings = view.settings;
+    b.values(RowKind::stepper, "general.volume", "Master volume", menu::grid(0, 100, 5), settings.volume, percent,
+             [&view](double v) { ops::set_volume(host_ops(view), int(std::lround(v))); });
+    // (Under the master volume: the BGM, the sound effects and voices, the movies' sound.)
+    b.values(RowKind::stepper, "general.music_volume", "Music", menu::grid(0, 100, 5), settings.music_volume, percent,
+             [&view](double v) { ops::set_music_volume(host_ops(view), int(std::lround(v))); });
+    b.values(RowKind::stepper, "general.effects_volume", "Effects and voices", menu::grid(0, 100, 5), settings.effects_volume, percent,
+             [&view](double v) { ops::set_effects_volume(host_ops(view), int(std::lround(v))); });
+    b.values(RowKind::stepper, "general.movie_volume", "Movies", menu::grid(0, 100, 5), settings.movie_volume, percent,
+             [&view](double v) { ops::set_movie_volume(host_ops(view), int(std::lround(v))); });
+}
+
+void general_labels(Builder& b) {
+    HostView& view = b.view;
+    Settings& settings = view.settings;
+    {
+        const LabelMode mode = parse_label_mode(settings.overhead_labels);
+        b.choice("general.label_mode", "Name tags", {menu::kLabelModeNames[0], menu::kLabelModeNames[1], menu::kLabelModeNames[2]}, int(mode),
+                 [&view](int i) { ops::set_label_mode(host_ops(view), LabelMode(i)); });
+        Row& own = b.toggle("general.own_label", menu::kOwnLabel, settings.own_label, [&view](bool on) { ops::set_own_label(host_ops(view), on); });
+        own.desc = menu::kOwnLabelNote;
+        if (mode == LabelMode::off) own.locked = menu::kOwnLabelLocked;
+    }
+    b.values(RowKind::stepper, "general.label_scale", "Name tag size", menu::grid(50, 200, 10), settings.label_scale, percent,
+             [&view](double v) { ops::set_label_scale(host_ops(view), int(std::lround(v))); });
+    b.toggle("general.label_numbers", "HP / MP numbers", settings.label_numbers, [&view](bool on) { ops::set_label_numbers(host_ops(view), on); });
+    comfort_rows(b, ComfortPage::name_tags);
+}
+
+void general_system(Builder& b) {
+    auto& a = b.a;
     State& st = b.st;
     Settings& settings = b.view.settings;
     HostView& view = b.view;
@@ -359,13 +435,14 @@ void general_root(Builder& b) {
             r.desc = status;
         } else {
             Row& r = b.action("general.pal_import", "Import from a PS2 PAL disc...", [&a] { a.import_pal(); });
-            r.desc = status.empty() || failed ? "The official German, Spanish and Italian text from your own European PlayStation 2 disc image (SLES-53405)."
+            r.desc = status.empty() || failed ? "German, Spanish and Italian text from your European PS2 disc (SLES-53405)."
                                               : status;
             if (failed) b.info(status, InfoTone::error);
             else if (const auto outdated = a.languages ? a.languages->outdated_imports() : std::string(); status.empty() && !outdated.empty())
                 b.info(outdated, InfoTone::warn);
         }
     }
+    b.section("Presets and loading");
     {
         const int current = a.preset_index ? a.preset_index() : 2;
         Row& r = b.choice("general.preset", "Preset", {menu::kPresetNames[0], menu::kPresetNames[1], menu::kPresetNames[2]}, current, {});
@@ -374,13 +451,16 @@ void general_root(Builder& b) {
         const auto ask = [&a, &st](int target) {
             const bool modern = target == 1;
             const std::string name = menu::kPresetNames[target];
+            const bool network = a.cheats_online && a.cheats_online();
             auto c = confirm("Apply " + name + "?",
+                             network ? "This changes graphics, the intro and available Play options. Locked settings are kept." :
                              modern ? "Modernized: widescreen, smooth motion, 4x anti-aliasing, a texture pack's 4x textures, 16x anisotropic filtering, "
-                                      "a 4x shadow map, straight to the title and fast loading. Anti-aliasing and the intro apply at the next start."
+                                      "a 4x shadow map, straight to the title, fast loading and the new choices under Play. Anti-aliasing and the "
+                                      "intro apply at the next start."
                                     : "Original: 4:3, 60 fps motion, no anti-aliasing, the game's own textures and shadows, the intro, GameCube load "
-                                      "times, the original EXP and damage rates, and the randomizer off.",
+                                      "times, the original EXP and damage rates, the randomizer off, and everything under Play as on the GameCube.",
                              {"Apply", "Cancel"}, {[&a, modern] { a.apply_preset(modern); }, {}}, 1);
-            if (!modern && a.preset_notes)
+            if ((!modern || network) && a.preset_notes)
                 for (auto line : a.preset_notes()) {
                     line.tone = InfoTone::warn;
                     c->notes.push_back(line);
@@ -400,74 +480,39 @@ void general_root(Builder& b) {
     }
     b.more("general.preset_info", "About the presets",
            "Original: 4:3, 60 fps motion, no anti-aliasing, the game's own textures and shadows, the intro, GameCube load times, the original "
-           "EXP and damage rates, and the randomizer off. Modernized: widescreen, smooth motion, anti-aliasing, a texture pack's 4x textures, "
-           "sharper filtering and shadows, straight to the title, fast loading.");
+           "EXP and damage rates, the randomizer off, and everything under Play as on the GameCube. Modernized: widescreen, smooth motion, "
+           "anti-aliasing, a texture pack's 4x textures, sharper filtering and shadows, straight to the title, fast loading and the new "
+           "choices under Play.");
     if (a.preset_notes)
         for (const auto& line : a.preset_notes()) b.info(line.text, InfoTone::warn);
     {
         const bool fast = a.loading_fast ? a.loading_fast() : settings.fast_loading;
         Row& r = b.choice("general.loading", "Loading", {menu::kLoadingNames[0], menu::kLoadingNames[1]}, fast ? 1 : 0,
                           [&a](int i) { a.set_loading(i == 1); });
-        // (An online world always loads fast, engine::online_cheats: the choice is saved for offline play, as a preset's.)
+        // The displayed choice is the rate of this session.
         const bool world = a.online_room && a.online_room();
-        if (!world) r.badge = "Next stage";
-        r.desc = world  ? "Online always loads fast; this choice is for offline play."
-                 : fast ? "A stage change skips the GameCube's disc reads and loading waits."
-                        : "A stage change takes as long as on the GameCube.";
-        if (a.net_active && a.net_active()) r.locked = "Online, the host's choice applies.";
+        if (!world && !(a.net_active && a.net_active())) r.badge = "Next stage";
+        if (world) r.locked = "Online always loads fast.";
+        r.desc = world  ? "Your offline choice is kept."
+                 : fast ? "Skip the original loading waits."
+                        : "Use the original loading times.";
+        if (a.net_active && a.net_active()) r.locked = "On LAN, the host's choice applies.";
     }
-    b.section("Sound");
-    b.values(RowKind::stepper, "general.volume", "Master volume", menu::grid(0, 100, 5), settings.volume, percent,
-             [&view](double v) { ops::set_volume(host_ops(view), int(std::lround(v))); });
-    // (Under the master volume: the BGM, the sound effects and voices, the movies' sound.)
-    b.values(RowKind::stepper, "general.music_volume", "Music", menu::grid(0, 100, 5), settings.music_volume, percent,
-             [&view](double v) { ops::set_music_volume(host_ops(view), int(std::lround(v))); });
-    b.values(RowKind::stepper, "general.effects_volume", "Effects and voices", menu::grid(0, 100, 5), settings.effects_volume, percent,
-             [&view](double v) { ops::set_effects_volume(host_ops(view), int(std::lround(v))); });
-    b.values(RowKind::stepper, "general.movie_volume", "Movies", menu::grid(0, 100, 5), settings.movie_volume, percent,
-             [&view](double v) { ops::set_movie_volume(host_ops(view), int(std::lround(v))); });
-    b.section("Name tags");
-    {
-        const LabelMode mode = parse_label_mode(settings.overhead_labels);
-        b.choice("general.label_mode", "Name tags", {menu::kLabelModeNames[0], menu::kLabelModeNames[1], menu::kLabelModeNames[2]}, int(mode),
-                 [&view](int i) { ops::set_label_mode(host_ops(view), LabelMode(i)); });
-        Row& own = b.toggle("general.own_label", menu::kOwnLabel, settings.own_label, [&view](bool on) { ops::set_own_label(host_ops(view), on); });
-        own.desc = menu::kOwnLabelNote;
-        if (mode == LabelMode::off) own.locked = menu::kOwnLabelLocked;
-    }
-    b.values(RowKind::stepper, "general.label_scale", "Name tag size", menu::grid(50, 200, 10), settings.label_scale, percent,
-             [&view](double v) { ops::set_label_scale(host_ops(view), int(std::lround(v))); });
-    b.toggle("general.label_numbers", "HP / MP numbers", settings.label_numbers, [&view](bool on) { ops::set_label_numbers(host_ops(view), on); });
-    comfort_rows(b, ComfortPage::name_tags);
-    if (engine::travel::offered()) {
-        b.section("Lobby");
-        comfort_rows(b, ComfortPage::general);
-        if (a.open_travel) {
-            // (The way in without D-pad keys and by touch: F1Actions.)
-            // Grey with its reason while the window can't open; the page is
-            // built again at every draw, so the row follows the game.
-            Row& r = b.action("general.open_travel", kOpenTravel, [&a] { a.open_travel(); });
-            if (const std::string why = a.travel_refusal ? a.travel_refusal() : std::string(); !why.empty()) r.locked = why;
-        }
-    }
-    b.section("Pause");
-    b.toggle("general.pause", "Pause while the menu is open", settings.pause_in_menu, [&view](bool on) { ops::set_pause_in_menu(host_ops(view), on); });
+    b.section("Pause and startup");
+    const bool live = (a.online_room && a.online_room()) || (a.net_active && a.net_active());
+    const char* pause_lock = "Only offline. Opening this menu or leaving the app does not pause a network game.";
+    Row& pause = b.toggle("general.pause", "Pause while the menu is open", !live && settings.pause_in_menu,
+                          [&view](bool on) { ops::set_pause_in_menu(host_ops(view), on); });
+    if (live) pause.locked = pause_lock;
     {
         // ([menu] pause_unfocused on both platforms: default on Android, off on the PC.)
-        Row& r = b.toggle("general.pause_unfocused", "Pause in the background", settings.pause_unfocused,
+        Row& r = b.toggle("general.pause_unfocused", "Pause in the background", !live && settings.pause_unfocused,
                           [&view](bool on) { ops::set_pause_unfocused(host_ops(view), on); });
-        r.desc = st.platform == MenuPlatform::android ? "While notifications, quick settings or another window are in front."
+        if (live) r.locked = pause_lock;
+        else r.desc = st.platform == MenuPlatform::android ? "While notifications, quick settings or another window are in front."
                                                       : "While another window is in front (Alt+Tab) or the game is minimized.";
     }
-    b.section("Start");
     b.toggle("general.skip_intro", "Skip intro", settings.skip_intro, [&view](bool on) { ops::set_skip_intro(host_ops(view), on); }).badge = "Next start";
-    if (a.mods && !a.mods->empty()) {
-        std::size_t on = 0;
-        for (const auto& mod : *a.mods) on += settings.disabled_mods.count(mod.id) ? 0 : 1;
-        b.link("general.mods", "Mods", "mods", std::to_string(a.mods->size()) + " mods, " + std::to_string(on) + " on");
-    }
-    b.link("general.files", "Files", "files");
-    b.link("general.updates", "Updates", "updates");
 }
 
 void general_updates(Builder& b) {
@@ -478,6 +523,7 @@ void general_updates(Builder& b) {
              [&view](bool on) { ops::set_auto_update(host_ops(view), on); })
         .desc = android ? "Check GitHub at startup. Android asks to install at the title screen."
                         : "Check GitHub at startup and install updates when the game closes.";
+    if (const auto text = missing_model_text(view); !text.empty()) b.info(text);
     if (!view.settings.auto_update || view.test_run) return;
     b.info(view.updates.status());
     if (android && view.updates.ready()) {
@@ -550,23 +596,17 @@ void display_root(Builder& b) {
     }
     b.toggle("display.widescreen", "Widescreen", settings.widescreen, [&view](bool on) { ops::set_widescreen(host_ops(view), on); }).desc =
         "3D fills the screen, 2D stays 4:3.";
-    {
-        // (Not locked online: it is this machine's picture only.)
-        Row& r = b.choice("display.next_level", "Next level in the HUD",
-                          {menu::kNextLevelNames[0], menu::kNextLevelNames[1], menu::kNextLevelNames[2]},
-                          int(parse_next_level_mode(settings.next_level)), [&view](int i) { ops::set_next_level(host_ops(view), NextLevelMode(i)); });
-        r.desc = "The EXP each player still needs, under the level. Online: only while you play online.";
-        if (view.next_level.known_missing()) r.locked = menu::kNextLevelLocked;
-    }
-    b.choice("display.weapon_preview", menu::kWeaponPreview, {menu::kWeaponLookNames[0], menu::kWeaponLookNames[1], menu::kWeaponLookNames[2]},
-             int(parse_weapon_look(settings.weapon_preview)), [&view](int i) { ops::set_weapon_preview(host_ops(view), WeaponLook(i)); })
-        .desc = menu::kWeaponPreviewNote;
-    comfort_rows(b, ComfortPage::screen);
+    b.link("display.hud", "HUD", "hud", "Level, weapons, item details and timers");
+    b.link("display.minimap", "Minimap", "minimap", "Size, zoom and markers");
+    b.section("Motion and quality");
     {
         std::vector<double> list(std::begin(menu::kFrameLimitsAndroid), std::end(menu::kFrameLimitsAndroid));
-        b.values(RowKind::choice, "display.frame_limit", "Frame limit", list, settings.fps_limit,
+        Row& rate = b.values(RowKind::choice, "display.frame_limit", "Frame limit", list, settings.fps_limit,
                  [](double v) { return v == 0 ? std::string("Off") : std::to_string(int(std::lround(v))) + " fps"; },
                  [&view](double v) { ops::set_frame_limit(host_ops(view), int(std::lround(v))); });
+        if (settings.fps_limit > 0 && settings.fps_limit < 30 &&
+            ((b.a.online_room && b.a.online_room()) || (b.a.net_active && b.a.net_active()) || (b.a.net_in_lobby && b.a.net_in_lobby())))
+            rate.desc = "The network session uses a 30 fps limit. Your lower limit applies offline.";
     }
     b.toggle("display.smooth_motion", "Smooth motion above 60 fps", settings.smooth_motion, [&view](bool on) { ops::set_smooth_motion(host_ops(view), on); })
         .desc = "Now " + st.live_fps + " fps. The game itself runs at 60 steps per second.";
@@ -596,9 +636,25 @@ void display_root(Builder& b) {
         else b.info("No second screen now");
     }
     b.toggle("display.screen2_overlay", "Panels over the game", settings.screen2_overlay, [&view](bool on) { ops::set_screen2_overlay(host_ops(view), on); })
-        .desc = "The Status and Online panels as a window over the game.";
-    b.link("display.minimap", "Minimap", "minimap");
+        .desc = "The Status, Online and Gestures panels as a window over the game.";
     b.link("display.advanced", "Advanced", "advanced");
+}
+
+void display_hud(Builder& b) {
+    HostView& view = b.view;
+    Settings& settings = view.settings;
+    {
+        // (Not locked online: it is this machine's picture only.)
+        Row& r = b.choice("display.next_level", "Next level in the HUD",
+                          {menu::kNextLevelNames[0], menu::kNextLevelNames[1], menu::kNextLevelNames[2]},
+                          int(parse_next_level_mode(settings.next_level)), [&view](int i) { ops::set_next_level(host_ops(view), NextLevelMode(i)); });
+        r.desc = "Show the EXP needed for the next level.";
+        if (view.next_level.known_missing()) r.locked = menu::kNextLevelLocked;
+    }
+    b.choice("display.weapon_preview", menu::kWeaponPreview, {menu::kWeaponLookNames[0], menu::kWeaponLookNames[1], menu::kWeaponLookNames[2]},
+             int(parse_weapon_look(settings.weapon_preview)), [&view](int i) { ops::set_weapon_preview(host_ops(view), WeaponLook(i)); })
+        .desc = menu::kWeaponPreviewNote;
+    comfort_rows(b, ComfortPage::screen);
 }
 
 void display_minimap(Builder& b) {
@@ -826,9 +882,9 @@ void controls_root(Builder& b) {
         b.choice("controls.nintendo_layout", "Nintendo layout", {menu::kLayoutNames[0], menu::kLayoutNames[1]},
                  settings.nintendo_layout == NintendoLayout::by_position ? 1 : 0,
                  [&view](int i) { ops::set_nintendo_layout(host_ops(view), i ? NintendoLayout::by_position : NintendoLayout::by_label); });
-        Row& menu_row = b.choice("controls.menu_buttons", "Menu buttons", {menu::kMenuButtonNames[0], menu::kMenuButtonNames[1]},
-                                 settings.menu_buttons == MenuButtons::bindings ? 1 : 0,
-                                 [&view](int i) { ops::set_menu_buttons(host_ops(view), i ? MenuButtons::bindings : MenuButtons::layout); });
+        Row& menu_row = b.choice("controls.menu_buttons", "Menu buttons",
+                                 {menu::kMenuButtonNames[0], menu::kMenuButtonNames[1], menu::kMenuButtonNames[2]}, int(settings.menu_buttons),
+                                 [&view](int i) { ops::set_menu_buttons(host_ops(view), MenuButtons(i)); });
         (void)menu_row;
         if (gc_pad || settings.gamecube_layout != GameCubeLayout::original)
             b.choice("controls.gamecube_layout", "GameCube controller", {menu::kGameCubeNames[0], menu::kGameCubeNames[1]},
@@ -845,6 +901,7 @@ void controls_root(Builder& b) {
         static const char* ids[] = {"buttons", "stick", "dpad", "cstick"};
         b.link(std::string("controls.bind.") + ids[group], pad_group_name(PadGroup(group)), std::string("bindings.") + ids[group]);
     }
+    if (b.a.gestures) b.link("controls.gestures", kGesturesTitle, "gestures", "Play one, choose the wheel's eight, its button.");
     Row& reset = b.action("controls.reset", "Default controller layout", {});
     reset.destructive = true;
     reset.confirm = confirm("Reset all controller bindings to the defaults?", "Every button, stick, D-pad and C-stick binding goes back to the default.",
@@ -872,7 +929,9 @@ void controls_bindings(Builder& b, int group) {
     if (family == PadFamily::gamecube && settings.gamecube_layout == GameCubeLayout::original)
         b.info("A GameCube controller plays 1:1 and does not use these bindings.", InfoTone::warn);
     b.info(std::string("Pictures: ") + family_name(family));
-    if (group == int(PadGroup::dpad)) b.info("Left / right cycles equipped weapons, down opens the lobby's fast travel. Chips return to the Device Folder.");
+    if (group == int(PadGroup::dpad)) b.info(kWeaponBindHelp);
+    if (group == int(PadGroup::dpad) || group == int(PadGroup::buttons)) b.info(kBuffBindHelp);
+    if (group == int(PadGroup::buttons)) b.info(kRapidBindHelp);
     static const char* ids[] = {"buttons", "stick", "dpad", "cstick"};
     for (std::size_t k = 0; k < settings.pad.size(); ++k) {
         if (pad_key_group(PadKey(k)) != PadGroup(group)) continue;
@@ -891,6 +950,116 @@ void controls_bindings(Builder& b, int group) {
             r.cells.push_back(cell);
         }
     }
+}
+
+// ---------------------------------------------------------------- Gestures
+
+// F1 > Gestures (gesture_ui.hpp; from Controls and from Online): the gestures
+// with their play rows, the wheel's places, its button and key. The PC's tab
+// has the same (gesture_page.cpp).
+void gestures_page(Builder& b) {
+    HostView& view = b.view;
+    const Settings& settings = view.settings;
+    State& st = b.st;
+    GestureUi* ui = b.a.gestures;
+    if (!ui) {
+        b.page.valid = false;
+        return;
+    }
+    // (Android: a keyboard is the PC's controller.)
+    const bool keyboard = st.platform != MenuPlatform::android;
+    const char* key_name = keyboard && settings.gesture_key != SDL_SCANCODE_UNKNOWN ? SDL_GetScancodeName(settings.gesture_key) : nullptr;
+    const char* pad_clash = gesture_button_clash(view);
+    const char* key_clash = gesture_key_clash(settings);
+    b.info(kGestureIntro, InfoTone::normal);
+    for (const auto& line : gesture_how_to(pad_clash ? GesturePad::off : settings.gesture_pad, key_name && !key_clash ? key_name : "")) b.info(line);
+
+    b.section("Play");
+    // Offline the open menu pauses the game, and the figure would never come to
+    // stand: the menu closes then. Online and in a LAN game it stays open.
+    const bool pauses = b.a.game_paused && b.a.game_paused();
+    for (const GestureButton& button : ui->all) {
+        const GestureRow* gesture = find_gesture(button.id);
+        if (!gesture) continue;
+        const bool stops = button.stops;
+        // (One id for both words of a pair: the rookies'.)
+        Row& r = b.add(RowKind::entry, std::string("gestures.play.") + gesture->rookie.code, button.label);
+        r.run = [&st, ui, id = button.id, pauses] {
+            ui->play = id;
+            if (pauses) request_close(st, "a gesture");
+        };
+        r.locked = button.grey;
+        r.ok_hint = stops ? "Stop" : "Play";
+        r.highlight = button.playing;
+        r.right_tone = InfoTone::ok;
+        if (button.playing) r.right = stops ? "Stop" : "Playing";
+        if (pauses && button.grey.empty()) r.desc = stops ? "Closes the menu; then it stops." : "Closes the menu; then it starts.";
+    }
+
+    b.section("The wheel, clockwise from the top");
+    std::vector<std::string> labels;
+    std::vector<int> ids;
+    for (const GestureButton& button : ui->all) {
+        labels.push_back(button.label);
+        ids.push_back(button.id);
+    }
+    for (std::size_t place = 0; place < settings.gesture_wheel.size(); ++place) {
+        const auto at = std::find(ids.begin(), ids.end(), settings.gesture_wheel[place]);
+        const int current = at == ids.end() ? -1 : int(at - ids.begin());
+        const std::string name = "Place " + std::to_string(place + 1);
+        Row& r = b.choice("gestures.place." + std::to_string(place + 1), name, labels, current,
+                          [&view, place, ids](int i) { ops::set_gesture_place(host_ops(view), place, ids[std::size_t(i)]); });
+        if (current < 0) r.value = "Empty"; // (an id this version does not know)
+        // Left and Right go through the gestures that no place has, so a walk
+        // through the list does not reorder the others; the list (A) offers all
+        // twelve, and one of another place swaps the two.
+        const auto next = [ids, current, wheel = settings.gesture_wheel](int dir) {
+            for (int i = current + dir; i >= 0 && i < int(ids.size()); i += dir)
+                if (std::find(wheel.begin(), wheel.end(), ids[std::size_t(i)]) == wheel.end()) return i;
+            return -1;
+        };
+        r.can_step = [next](int dir) { return next(dir < 0 ? -1 : 1) >= 0; };
+        r.step = [&st, &view, next, place, ids, labels, name](int dir) {
+            const int i = next(dir < 0 ? -1 : 1);
+            if (i < 0) return;
+            ops::set_gesture_place(host_ops(view), place, ids[std::size_t(i)]);
+            Row line;
+            line.label = name;
+            log_change(st, line, labels[std::size_t(i)]);
+        };
+    }
+    b.info("Left and Right show the gestures that are on no place. In the list, one that another place has swaps the two.");
+    Row& reset = b.action("gestures.reset", "Reset the wheel", {});
+    reset.confirm = confirm("Reset the wheel?", "The first eight gestures go back to their places. The button and the key stay as they are.",
+                            {"Reset", "Cancel"}, {[&view] { ops::reset_gesture_wheel(host_ops(view)); }, {}}, 1);
+
+    b.section("Settings");
+    {
+        std::vector<std::string> names(std::begin(menu::kGesturePadNames), std::end(menu::kGesturePadNames));
+        Row& r = b.choice("gestures.pad", "Wheel button", std::move(names), int(settings.gesture_pad),
+                          [&view](int i) { ops::set_gesture_pad(host_ops(view), GesturePad(i)); });
+        r.desc = pad_clash                                   ? gesture_clash_text(pad_clash, false)
+                 : settings.gesture_pad == GesturePad::back ? std::string(gesture_back_note(back_button_toggles_menu(view)))
+                                                            : std::string("The controller's button that opens the wheel.");
+    }
+    if (keyboard) {
+        std::vector<std::string> names(std::begin(menu::kGestureKeyNames), std::end(menu::kGestureKeyNames));
+        int current = -1;
+        for (std::size_t i = 0; i < names.size(); ++i)
+            if (SDL_GetScancodeFromName(names[i].c_str()) == settings.gesture_key) current = int(i); // ("Off": no key)
+        // (A key set in settings.ini outside the list shows as itself.)
+        if (current < 0) {
+            names.push_back(key_name && *key_name ? key_name : "?");
+            current = int(names.size()) - 1;
+        }
+        Row& r = b.choice("gestures.key", "Wheel key", names, current, [&view, names](int i) {
+            ops::set_gesture_key(host_ops(view), SDL_GetScancodeFromName(names[std::size_t(i)].c_str()));
+        });
+        r.desc = key_clash ? gesture_clash_text(key_clash, true) : std::string("The keyboard's key that opens the wheel.");
+    }
+    b.toggle("gestures.show_others", "Show other players' gestures", settings.gesture_show_others,
+             [&view](bool on) { ops::set_gesture_show_others(host_ops(view), on); })
+        .desc = "Off: other players' Digimon just stand there. Players on this machine always show theirs.";
 }
 
 // ---------------------------------------------------------------- Cheats
@@ -919,7 +1088,10 @@ void cheats_root(Builder& b) {
             field = int(std::lround(v));
             if (a.gameplay_changed) a.gameplay_changed();
         });
-        if (off) r.locked = "Online, the host's settings apply.";
+        if (off) {
+            const bool lan = (a.net_active && a.net_active()) || (a.net_in_lobby && a.net_in_lobby());
+            r.locked = lan ? "On LAN, the host's settings apply." : "Online, the server's settings apply.";
+        }
     };
     rate("cheats.exp_rate", "EXP from enemies", settings.exp_rate);
     rate("cheats.damage_dealt", "Damage of your hits", settings.damage_dealt);
@@ -948,7 +1120,8 @@ void cheats_randomizer(Builder& b) {
     const bool off = a.cheats_online && a.cheats_online();
     if (a.randomizer_status) b.infos_of(a.randomizer_status());
     // (Online the PC shows them disabled: the same reason as the rows below.)
-    const std::string lock = off ? "Online, the host's settings apply." : "";
+    const auto* lobby = a.online_lobby ? a.online_lobby() : nullptr;
+    const std::string lock = randomizer_lock(off, lobby && lobby->in_world());
     if (a.randomizer_can_unbind && a.randomizer_can_unbind()) {
         Row& r = b.action("cheats.unbind", "Play this save without the randomizer", {});
         r.locked = lock;
@@ -973,6 +1146,17 @@ void cheats_randomizer(Builder& b) {
                             1);
     }
     b.section("For new games");
+    for (bool full : {false, true}) {
+        auto& preset = b.action(full ? "cheats.full" : "cheats.light", full ? "Randomizer: Full" : "Randomizer: Light",
+                                [&settings, &a, full] {
+                                    if (!settings.rand_seed && a.randomizer_new_seed) a.randomizer_new_seed();
+                                    settings.randomizer_preset(full);
+                                    if (a.gameplay_changed) a.gameplay_changed();
+                                });
+        preset.locked = lock;
+        preset.desc = full ? "Light, plus shuffled dungeon entrances within each area."
+                           : "Loot per place, one enemy family per wave and three new start weapons.";
+    }
     Row& seed = b.add(RowKind::number, "cheats.seed", "Seed");
     seed.text = std::to_string(settings.rand_seed);
     seed.desc = "0 is off.";
@@ -988,8 +1172,12 @@ void cheats_randomizer(Builder& b) {
          a.randomizer_new_seed();
          if (a.gameplay_changed) a.gameplay_changed();
      }).locked = lock;
-    b.toggle("cheats.drops", "Item drops", settings.rand_drops, [&settings, &a](bool on) {
+    b.toggle("cheats.drops", "Loot per place", settings.rand_drops, [&settings, &a](bool on) {
          settings.rand_drops = on;
+         if (a.gameplay_changed) a.gameplay_changed();
+     }).locked = lock;
+    b.toggle("cheats.start_weapon", "Start weapons", settings.rand_start_weapon, [&settings, &a](bool on) {
+         settings.rand_start_weapon = on;
          if (a.gameplay_changed) a.gameplay_changed();
      }).locked = lock;
     b.choice("cheats.enemies", "Enemies", {menu::kEnemyModeNames[0], menu::kEnemyModeNames[1], menu::kEnemyModeNames[2]}, std::clamp(settings.rand_enemies, 0, 2),
@@ -1213,12 +1401,13 @@ void lobby_account(Builder& b, online::OnlineLobby& lobby) {
     const auto& c = lobby.character();
     if (c) {
         if (c->exists) {
-            b.info("Character: " + (c->name.empty() ? std::string("(no name)") : c->name) + ", " + c->digimon + ", level " + std::to_string(c->level),
+            b.info("Character: " + (c->name.empty() ? std::string("(no name)") : c->name) + ", " + c->digimon + ", level " + std::to_string(c->level) +
+                       (lobby.shows_boxes() ? ", box " + std::to_string(lobby.chosen_box()) : std::string()),
                    InfoTone::normal);
             b.info("Played: " + online_play_time(c->play_seconds));
             b.info("Story clears: " + online_clears_text(c->clears));
         } else {
-            b.info("No online character yet: your first online game starts a new one at level 1 (your local save stays as it is).");
+            b.info(lobby.no_character_text());
         }
         b.info(std::string("Difficulty: up to ") + online_difficulty_name(lobby.max_difficulty()) + " (chosen at the Game Start)");
     } else {
@@ -1226,12 +1415,17 @@ void lobby_account(Builder& b, online::OnlineLobby& lobby) {
     }
     const std::string offline = lobby.in_world() ? "Go offline to log out." : "";
     b.action("online.account.password", "Change password", [&lobby] { lobby.go(Screen::change_password); }).locked = wait;
-    Row& reset = b.action("online.account.reset", "Reset online character", [&lobby] { lobby.go(Screen::reset_character); });
-    reset.destructive = true;
-    reset.locked = !wait.empty()            ? wait
-                   : lobby.in_world()       ? std::string("Go offline first.")
-                   : !(c && c->exists)      ? std::string("There is no online character yet.")
-                                            : std::string();
+    if (lobby.shows_boxes()) {
+        b.action("online.account.characters", "Your characters", [&lobby] { lobby.go(Screen::characters); }).locked =
+            !wait.empty() ? wait : lobby.in_world() ? std::string("Go offline first.") : std::string();
+    } else {
+        Row& reset = b.action("online.account.reset", "Reset online character", [&lobby] { lobby.go(Screen::reset_character); });
+        reset.destructive = true;
+        reset.locked = !wait.empty()            ? wait
+                       : lobby.in_world()       ? std::string("Go offline first.")
+                       : !(c && c->exists)      ? std::string("There is no online character yet.")
+                                                : std::string();
+    }
     b.action("online.account.logout", "Log out", [&lobby] { lobby.logout(); }).locked = !wait.empty() ? wait : offline;
     b.action("online.account.logout_all", "Log out everywhere", [&lobby] { lobby.logout_everywhere(); }).locked = !wait.empty() ? wait : offline;
 }
@@ -1269,6 +1463,131 @@ void lobby_reset_character(Builder& b, online::OnlineLobby& lobby, OnlineUiState
     reset.locked = busy_lock(lobby);
 }
 
+// "Your characters" (release 0.4.0): a row for every box, its choices in the dialog that A opens, and what was erased and can still
+// come back. The page opens on the box Play starts.
+void lobby_characters(Builder& b, online::OnlineLobby& lobby) {
+    namespace chars = online::characters_api;
+    State& st = b.st;
+    const std::string wait = busy_lock(lobby);
+    b.section("Your characters");
+    if (!lobby.characters_error().empty()) b.info(lobby.characters_error(), InfoTone::warn);
+    if (!lobby.characters()) return;
+    const auto& list = *lobby.characters();
+    const auto now = chars::unix_now();
+    if (list.paused) b.info("The boxes above 1 are closed at the moment. What is in them stays.", InfoTone::warn);
+    for (const auto& box : list.boxes) {
+        // (An empty box the server does not offer is not shown.)
+        if (box.state == chars::BoxState::empty && box.box > list.max_boxes) continue;
+        const int n = box.box;
+        const std::string number = "Box " + std::to_string(n);
+        const std::string closed = "This box is closed at the moment.";
+        // The box's question: what can be done now, then Cancel. The focus is on Play, without it on Cancel; Erase is red.
+        const auto question = [&](const std::string& title, const std::string& text, const char* play_label) {
+            std::vector<std::string> buttons;
+            std::vector<std::function<void()>> actions;
+            int focus = -1, danger = -1;
+            const auto button = [&](const char* label, std::function<void()> run) {
+                buttons.push_back(label);
+                actions.push_back(std::move(run));
+                return int(buttons.size()) - 1;
+            };
+            for (const auto action : chars::box_actions(box)) {
+                switch (action) {
+                case chars::BoxAction::play: focus = button(play_label, [&lobby, n] { lobby.play_box(n); }); break;
+                case chars::BoxAction::history: button("History", [&lobby, n] { online::open_website(online::WebPage::character, lobby.account(), n); }); break;
+                case chars::BoxAction::give_back: button("Give back", [&lobby, n] { lobby.give_back(n); }); break;
+                case chars::BoxAction::erase: danger = button("Erase", [&lobby, n] { lobby.open_erase(n); }); break;
+                }
+            }
+            const int cancel = button("Cancel", {});
+            return confirm(title, box.locked ? text + "\n" + closed : text, std::move(buttons), std::move(actions), focus < 0 ? cancel : focus, danger);
+        };
+        Row& r = b.add(RowKind::entry, "online.box." + std::to_string(n), number);
+        r.locked = wait;
+        // (The level below the name: on the handheld's lower screen the row would break in the middle of it.)
+        r.extra.push_back({InfoTone::dim, (box.state == chars::BoxState::living ? "Lv " + std::to_string(chars::shown_level(box)) + "   " : std::string()) +
+                                              chars::detail_text(box, now)});
+        switch (box.state) {
+        case chars::BoxState::empty:
+            if (r.locked.empty() && box.locked) r.locked = closed;
+            r.ok_hint = "New character";
+            r.run = [&lobby, n] { lobby.play_box(n); };
+            break;
+        case chars::BoxState::taken:
+            r.label += "   New character";
+            r.ok_hint = box.locked ? "Give back" : "Start, Give back";
+            r.confirm = question(number + ": not started yet",
+                                 box.locked ? "You can start this character later, or give the box back." : "Start your new character, or give the box back.", "Start");
+            break;
+        case chars::BoxState::living:
+            r.label += "   " + chars::form_text(box);
+            r.ok_hint = box.locked ? "History, Erase" : "Play, History, Erase";
+            r.confirm = question(chars::short_text(box), chars::detail_text(box, now) + "\nHistory opens the website.", "Play");
+            break;
+        }
+        if (box.locked && box.state != chars::BoxState::empty) {
+            r.right = "Closed";
+            r.right_tone = InfoTone::warn;
+        } else if (n == lobby.chosen_box() && box.state != chars::BoxState::empty) {
+            r.right = "Chosen";
+            r.right_tone = InfoTone::ok;
+        }
+        if (box.preset != chars::Preset::normal) {
+            r.right = std::string(box.preset == chars::Preset::light ? "R Light" : "R Full") + (r.right.empty() ? "" : "   " + r.right);
+            r.right_tone = InfoTone::violet;
+        }
+    }
+    if (!list.ended.empty()) b.section("Erased");
+    for (const auto& ended : list.ended) {
+        const auto number = ended.character;
+        Row& r = b.action("online.ended." + std::to_string(number), "Bring back " + chars::short_text(ended), [&lobby, number] { lobby.open_bring_back(number); });
+        r.extra.push_back({InfoTone::dim, "Box " + std::to_string(ended.box) + ", until " + chars::date_text(ended.until)});
+        r.locked = !wait.empty() ? wait : lobby.bring_back_lock(ended);
+    }
+    b.info(chars::kPageNote);
+    if (!online::website_note().empty()) b.info(online::website_note());
+    if (st.online_screen != int(Screen::characters)) {
+        st.nav.request_focus("online", "online.box." + std::to_string(lobby.chosen_box()), true);
+        st.reveal = true;
+        st.online_focus_set = true;
+    }
+}
+
+void lobby_erase(Builder& b, online::OnlineLobby& lobby, OnlineUiState& s) {
+    namespace chars = online::characters_api;
+    State& st = b.st;
+    const std::string wait = busy_lock(lobby);
+    const auto& box = lobby.to_erase();
+    b.section(chars::erase_title(box));
+    b.info(chars::erase_text(box), InfoTone::warn);
+    form_secret(b, "online.erase.password", "Password", s.erase_password).next_focus = "online.erase.name";
+    form_text(b, "online.erase.name", chars::erase_field(box), s.erase_name, true).next_focus = "online.erase.keep";
+    b.action("online.erase.keep", "Keep it", [&lobby] { lobby.back(); }).locked = wait;
+    Row& erase = b.action("online.erase.submit", "Erase", [&lobby, &s] {
+        lobby.erase_character(s.erase_password, s.erase_name);
+        if (lobby.busy()) wipe_text(s.erase_password);
+    });
+    erase.destructive = true;
+    erase.locked = wait;
+    if (st.online_screen != int(Screen::erase_character)) {
+        st.nav.request_focus("online", "online.erase.keep", true);
+        st.reveal = true;
+        st.online_focus_set = true;
+    }
+}
+
+void lobby_bring_back(Builder& b, online::OnlineLobby& lobby, OnlineUiState& s) {
+    namespace chars = online::characters_api;
+    const auto& ended = lobby.to_bring_back();
+    b.section(chars::bring_back_title(ended));
+    b.info(chars::bring_back_text(ended));
+    form_secret(b, "online.bring_back.password", "Password", s.bring_back_password).next_focus = "online.bring_back.submit";
+    b.action("online.bring_back.submit", "Bring back", [&lobby, &s] {
+         lobby.bring_back(s.bring_back_password);
+         if (lobby.busy()) wipe_text(s.bring_back_password);
+     }).locked = busy_lock(lobby);
+}
+
 void lobby_home(Builder& b, online::OnlineLobby& lobby) {
     const std::string wait = busy_lock(lobby);
     b.info("Logged in as " + lobby.account(), InfoTone::normal);
@@ -1279,11 +1598,20 @@ void lobby_home(Builder& b, online::OnlineLobby& lobby) {
     Row& play = b.action("online.home.play", lobby.play_label(), [&lobby] { lobby.play(); });
     play.locked = play_lock;
     play.ok_hint = "Play";
+    if (lobby.shows_boxes()) {
+        Row& all = b.action("online.home.characters", "Your characters", [&lobby] { lobby.go(Screen::characters); });
+        all.locked = wait;
+        all.desc = "Play another one, start a new one, erase one or bring one back.";
+    } else if (const auto why = lobby.characters_missing(); !why.empty()) {
+        b.info(why, InfoTone::warn);
+    }
     b.action("online.home.settings", "Settings", [&lobby] { lobby.go(Screen::settings); }).locked = wait;
     b.action("online.home.account", "Account", [&lobby] { lobby.go(Screen::account); }).locked = wait;
     b.action("online.home.logout", "Log out", [&lobby] { lobby.logout(); }).locked = wait;
     b.action("online.home.friends", lobby.friends_label(), [&lobby] { lobby.go(Screen::friends); }).locked = wait;
     b.action("online.home.quests", "Daily and weekly quests", [&lobby] { lobby.go(Screen::quests); }).locked = wait;
+    b.action("online.home.look", "Choose a look", [&lobby] { online::open_website(online::WebPage::look, lobby.account()); }).desc =
+        "Open the website to choose your Discord booster look.";
     b.action("online.home.trade", "Player trade", [&lobby] { online::open_website(online::WebPage::trade, lobby.account()); }).desc =
         "Open the trading page. Leave the world before exchanging items or Bits.";
     // (0.2.6 W9: the website's pages in the system browser.)
@@ -1390,10 +1718,6 @@ void lobby_settings(Builder& b, online::OnlineLobby& lobby, OnlineUiState& s) {
             s.set_visibility = online::api::visibility_index(prefs->default_visibility);
             s.set_camera = prefs->settings.camera_mode;
             s.set_light = prefs->settings.light_mode;
-            s.rand_seed = int(prefs->settings.rand_seed);
-            s.rand_enemies = prefs->settings.rand_enemies;
-            s.rand_zones = prefs->settings.rand_zones ? 1 : 0;
-            s.rand_drops = prefs->settings.rand_drops;
             s.settings_filled = true;
         } else {
             b.info("Loading...");
@@ -1404,18 +1728,7 @@ void lobby_settings(Builder& b, online::OnlineLobby& lobby, OnlineUiState& s) {
     b.choice("online.settings.camera", "Camera", {camera_mode_name(0), camera_mode_name(1)}, std::clamp(s.set_camera, 0, 1),
              [&s](int i) { s.set_camera = i; });
     b.choice("online.settings.light", "Light", {light_mode_name(0), light_mode_name(1)}, std::clamp(s.set_light, 0, 1), [&s](int i) { s.set_light = i; });
-    b.section("Randomizer (in the instances you host)");
-    Row& seed = b.add(RowKind::number, "online.settings.seed", "Seed (0: off)");
-    seed.text = std::to_string(std::max(0, s.rand_seed));
-    seed.min = 0;
-    seed.max = 2147483647.0;
-    seed.max_length = 10;
-    seed.commit = [&s](const std::string& text) { s.rand_seed = int(std::clamp(std::strtoll(text.c_str(), nullptr, 10), 0LL, 2147483647LL)); };
-    b.choice("online.settings.enemies", "Enemies", {online_enemy_mode_name(0), online_enemy_mode_name(1), online_enemy_mode_name(2)},
-             std::clamp(s.rand_enemies, 0, 2), [&s](int i) { s.rand_enemies = i; });
-    b.choice("online.settings.zones", "Loading zones", {online_zone_mode_name(0), online_zone_mode_name(1)}, std::clamp(s.rand_zones, 0, 1),
-             [&s](int i) { s.rand_zones = i; });
-    b.info(kLootShuffleNote);
+    b.info(kOnlineRandomizerNote);
     b.info("Your settings count at home and in every instance you host; as a guest you play with the host's. The difficulty is your "
            "character's: you choose it at the Game Start. Online there are no cheats and no rebalancing, and every "
            "stage loads fast.");
@@ -1424,10 +1737,6 @@ void lobby_settings(Builder& b, online::OnlineLobby& lobby, OnlineUiState& s) {
          prefs.default_visibility = online::api::visibility_key(s.set_visibility);
          prefs.settings.camera_mode = s.set_camera;
          prefs.settings.light_mode = s.set_light;
-         prefs.settings.rand_seed = std::uint32_t(std::max(0, s.rand_seed));
-         prefs.settings.rand_enemies = s.rand_enemies;
-         prefs.settings.rand_zones = s.rand_zones ? engine::randomizer::kZoneRuleCurrent : 0;
-         prefs.settings.rand_drops = s.rand_drops;
          lobby.save_settings(prefs);
          s.settings_filled = false;
      }).locked = !wait.empty() ? wait : !s.settings_filled ? std::string("Wait for the settings to load.") : std::string();
@@ -1549,6 +1858,7 @@ void lobby_playing(Builder& b, online::OnlineLobby& lobby, OnlineUiState& s, con
         host.right = live->is_host ? std::string("you") : live->host_name;
         host.right_tone = live->is_host ? InfoTone::ok : InfoTone::normal;
         below = "online.instance.host";
+        if (!live->run_line.empty()) b.info(live->run_line);
         const int vis = std::clamp(live->visibility, 0, 2);
         if (live->is_host) {
             b.choice("online.instance.visibility", "Visibility", {online_visibility_name(0), online_visibility_name(1), online_visibility_name(2)}, vis,
@@ -1565,6 +1875,8 @@ void lobby_playing(Builder& b, online::OnlineLobby& lobby, OnlineUiState& s, con
             const bool you = m.member == live->member;
             const std::string tags = you && m.owner ? " (you, host)" : you ? " (you)" : m.owner ? " (host)" : "";
             Row& r = b.add(RowKind::entry, "online.member." + std::to_string(m.member), m.name + tags);
+            r.name_style = m.style;
+            r.chat_text = online::look::marked(m.style, m.name, tags);
             r.desc = area_line(m.stage) + (m.level > 0 ? "   Lv " + std::to_string(m.level) : std::string());
             r.right = !m.connected ? "reconnecting" : m.lagging ? "lagging" : "online";
             r.right_tone = !m.connected || m.lagging ? InfoTone::warn : InfoTone::ok;
@@ -1597,10 +1909,14 @@ void lobby_playing(Builder& b, online::OnlineLobby& lobby, OnlineUiState& s, con
             if (!live->story.empty()) b.info(live->story);
         } else if (const auto& c = lobby.character(); c && c->exists) {
             b.info("You play " + (c->name.empty() ? std::string("your online character") : c->name) + " (" + c->digimon + ", level " +
-                   std::to_string(c->level) + "): Play loads it into your lobby. A character made with Create Digimon is not saved online.");
+                   std::to_string(c->level) + (lobby.shows_boxes() ? ", box " + std::to_string(lobby.chosen_box()) : std::string()) + "): Play loads it into your lobby. A character made with Create Digimon is not saved online.");
         } else {
             b.info(std::string("Your online character starts new: Play takes you to Create Digimon (your save on ") + kThisMachine + " is not used).");
         }
+    }
+    if (live && live->active && (live->own_style & online::look::extras)) {
+        b.action("online.look", "Look: " + online::look::label(live->own_style),
+                 [&lobby] { online::open_website(online::WebPage::look, lobby.account()); }).desc = "Change on the website.";
     }
     world_counts(b, lobby);
     if (live && live->leave_prompt) {
@@ -1688,6 +2004,34 @@ void online_lobby_page(Builder& b, online::OnlineLobby& lobby, OnlineUiState& s,
     case Screen::account: lobby_account(b, lobby); break;
     case Screen::change_password: lobby_change_password(b, lobby, s); break;
     case Screen::reset_character: lobby_reset_character(b, lobby, s); break;
+    case Screen::characters: lobby_characters(b, lobby); break;
+    case Screen::new_mode:
+    case Screen::create_character: {
+        const bool confirming = screen == Screen::create_character;
+        b.section("New character in box " + std::to_string(lobby.creation_box()));
+        if (confirming) {
+            const auto& mode = lobby.creation_mode();
+            b.info(mode.label);
+            b.info(mode.description);
+            b.info("This cannot be changed later.", InfoTone::warn);
+            b.action("online.create.back", "Back", [&lobby] { lobby.back(); });
+            b.action("online.create.submit", "Create", [&lobby] { lobby.create_character(); });
+        } else {
+            for (const auto& mode : online::characters_api::kModes) {
+                Row& r = b.action(std::string("online.mode.") + mode.kind, mode.label, [&lobby, p = mode.preset] { lobby.choose_mode(p); });
+                r.extra.push_back({InfoTone::dim, mode.description});
+            }
+            b.action("online.mode.back", "Back", [&lobby] { lobby.back(); });
+        }
+        if (b.st.online_screen != int(screen)) {
+            b.st.nav.request_focus("online", confirming ? "online.create.back" : "online.mode.normal", true);
+            b.st.reveal = true;
+            b.st.online_focus_set = true;
+        }
+        break;
+    }
+    case Screen::erase_character: lobby_erase(b, lobby, s); break;
+    case Screen::bring_back: lobby_bring_back(b, lobby, s); break;
     case Screen::home: lobby_home(b, lobby); break;
     case Screen::settings: lobby_settings(b, lobby, s); break;
     case Screen::quests: lobby_quests(b, lobby); break;
@@ -1733,6 +2077,7 @@ void online_lobby_page(Builder& b, online::OnlineLobby& lobby, OnlineUiState& s,
     // where A accepts: the playing screen's first build may bring one.)
     if (st.online_screen != int(screen)) {
         if (st.online_screen == int(Screen::friends)) wipe_text(s.friend_name);
+        wipe_character_forms(s);
         st.online_screen = int(screen);
         for (std::size_t i = first_row; i < b.page.rows.size() && !st.online_focus_set; ++i)
             if (b.page.rows[i].nav().focusable && b.page.rows[i].id != "online.party_invite" && b.page.rows[i].id != "online.follow") {
@@ -1763,6 +2108,47 @@ void party_invite_row(Builder& b, OnlineUiState& ui, const std::string& id, std:
     });
     r.desc = "Up to four play together; " + name + " answers the invite.";
     if (const std::string* why = ui.party.grey_of(member)) r.locked = *why;
+}
+
+// The same pending question on Online and Party, including /tp without a party.
+// Only its two answers are active. Left / Right selects, A chooses, B goes back.
+void online_rules(Builder& b, OnlineUiState& ui) {
+    State& st = b.st;
+    const auto& f = ui.party;
+    b.page.title = "Randomizer";
+    const auto first = f.follow_text.find('\n');
+    b.info(f.follow_text.substr(0, first), InfoTone::violet);
+    if (first != std::string::npos) b.info(f.follow_text.substr(first + 1), InfoTone::normal);
+    Row& r = b.add(RowKind::cells, "online.rules", "Answer");
+    const bool ready = f.can_answer();
+    const bool opened = ui.rules_focus_at != f.follow_shown_at || st.nav.focus_id != r.id;
+    if (opened || !ready) {
+        ui.rules_focus_at = f.follow_shown_at;
+        st.nav.focus_id = r.id;
+        st.nav.focus = -1;
+        st.nav.cells.erase(r.id); // no remembered Join
+        st.nav.scroll = 0;
+        st.buttons.latch();
+    }
+    // The tap resolves on release. A finger down before the question or
+    // during the guard must never activate the cell under it afterwards.
+    for (auto& t : st.touch)
+        if (t.has_press && t.active && t.pressed.kind == Hit::cell_button &&
+            (opened || t.active->started() < f.follow_shown_at + PartyFacts::kRulesGuard))
+            t.active->take_long();
+    const auto reply = [&st, &ui](bool yes) {
+        ui.party_ask.answer_follow(ui.party, yes);
+        st.buttons.latch();
+    };
+    Cell back, join;
+    back.label = "Back";
+    join.label = "Join";
+    if (!ready) back.locked = join.locked = "Read the rules before joining.";
+    back.run = [reply] { reply(false); };
+    join.run = [reply] { reply(true); };
+    r.cells = {back, join};
+    r.on_back = back.run;
+    r.back_hint = "Back";
 }
 
 // P2: F1 > Online > Party while a world session runs: the open invite (A
@@ -1808,6 +2194,8 @@ void online_party(Builder& b) {
         for (const auto& m : f.rows) {
             const std::string marks = m.leader && m.you ? " (leader, you)" : m.leader ? " (leader)" : m.you ? " (you)" : "";
             Row& r = b.add(RowKind::entry, "party.member." + std::to_string(m.member), m.name + marks);
+            r.name_style = m.style;
+            r.chat_text = online::look::marked(m.style, m.name, marks);
             std::string desc = m.where;
             if (m.level > 0) desc += "   Lv " + std::to_string(m.level);
             if (m.hp_max > 0) desc += "   HP " + std::to_string(m.hp) + " / " + std::to_string(m.hp_max);
@@ -1876,6 +2264,7 @@ void online_party_member(Builder& b, std::uint32_t member) {
         menu_log("menu: page " + st.nav.path() + " (the party member's page closed)");
     };
     b.section(who->name);
+    b.page.rows.back().name_style = who->style;
     b.info(who->where + (who->level > 0 ? "   Lv " + std::to_string(who->level) : std::string()), InfoTone::normal);
     if (who->following) {
         b.info(who->line);
@@ -1935,7 +2324,9 @@ void online_card(Builder& b, std::uint32_t member, bool reasons) {
         menu_log("menu: page " + st.nav.path() + " (the player card closed)");
     };
     b.section(who->name);
+    b.page.rows.back().name_style = who->style;
     if (who->level > 0) b.info("Lv " + std::to_string(who->level) + "   " + area_line(who->stage), InfoTone::normal);
+    if (const auto rules = live->card_rules(who->style); !rules.empty()) b.info(rules);
     if (reasons) {
         b.info("Report " + who->name + " for:", InfoTone::normal);
         // (Offensive chat, reason 5, after the four older reasons here.)
@@ -2145,6 +2536,8 @@ void online_root(Builder& b) {
             b.link("online.party", f.invite ? "Party (invite)" : "Party", "party", desc);
         }
     }
+    // (The same page as under Controls: players look for it here too.)
+    if (a.gestures) b.link("online.gestures", kGesturesTitle, "gestures", "Play one, choose the wheel's eight, hide other players'.");
     const bool net = a.net_active && a.net_active();
     const bool in_lobby = a.net_in_lobby && a.net_in_lobby();
     const bool room = a.online_room && a.online_room();
@@ -2181,14 +2574,14 @@ void online_chat_live(Builder& b, OnlineUiState& ui) {
     if (f.lines.empty()) b.info("No chat lines yet.");
     for (std::size_t i = f.lines.size() > kChatPageLines ? f.lines.size() - kChatPageLines : 0; i < f.lines.size(); ++i) {
         const auto& line = f.lines[i];
-        if (!line.card) {
-            b.info(line.text, InfoTone::normal).chat_text = line.rich;
-            continue;
-        }
-        Row& r = b.add(RowKind::entry, "chat.line." + std::to_string(line.seq), line.text);
+        Row& r = line.card ? b.add(RowKind::entry, "chat.line." + std::to_string(line.seq), line.text) : b.info(line.text, InfoTone::normal);
         r.chat_text = line.rich;
+        r.chat_sender_colour = line.sender_colour;
+        r.chat_name_chars = line.name_chars;
+        if (!line.card) continue;
         r.ok_hint = "Player card";
-        r.run = [&st, &ui, member = line.sender, name = line.sender_name] {
+        r.run = [&st, &ui, member = line.sender, name = line.sender_name, style = line.style] {
+            ui.chat_card_style = style;
             ui.chat_card_member = member;
             ui.chat_card_name = name;
             st.nav.open_page("card");
@@ -2266,6 +2659,7 @@ void online_chat_card(Builder& b, bool reasons) {
     const std::uint32_t member = ui->chat_card_member;
     const std::string name = ui->chat_card_name;
     b.section(name);
+    b.page.rows.back().name_style = ui->chat_card_style;
     if (reasons) {
         b.info("Report " + name + " for:", InfoTone::normal);
         for (const auto& reason : online::chat::kReportReasons)
@@ -2329,6 +2723,8 @@ void online_chat(Builder& b) {
         .desc = "The time of each line in the box.";
     b.toggle("chat.name_colours", "Name colours", settings.chat_name_colours, [&view](bool on) { ops::set_chat_name_colours(host_ops(view), on); })
         .desc = "Staff gold, friends blue, party green.";
+    b.toggle("chat.other_looks", "Looks of other players", settings.other_looks, [&view](bool on) { ops::set_other_looks(host_ops(view), on); })
+        .desc = "Name colours, symbols and lobby effects. The R for Randomizer stays visible.";
     b.toggle("chat.hide_in_scenes", "Hide in scenes", settings.chat_hide_in_scenes,
              [&view](bool on) { ops::set_chat_hide_in_scenes(host_ops(view), on); })
         .desc = "No box during movies and story scenes.";
@@ -2383,6 +2779,13 @@ void developer_root(Builder& b) {
 }
 
 const char* sub_title(const std::string& id) {
+    if (id == "play") return kPlaySection;
+    if (id == "system") return "System";
+    if (id == "updates") return "Updates";
+    if (id == "audio") return "Audio";
+    if (id == "labels") return "Names";
+    if (id == "hud") return "HUD";
+    if (id == "minimap") return "Minimap";
     if (id == "card") return "Where the save lives";
     if (id == "cloud") return "Cloud backup";
     if (id == "import") return "Import a GameCube save";
@@ -2395,6 +2798,7 @@ const char* sub_title(const std::string& id) {
     if (id == "randomizer") return "Randomizer";
     if (id == "connection") return "Connection";
     if (id == "chat") return "Chat";
+    if (id == "gestures") return kGesturesTitle;
     if (id == "party") return "Party";
     if (id == "lan") return lan::kTitle;
     if (id == "bindings.buttons") return "Buttons";
@@ -2498,12 +2902,17 @@ void build_page(State& st, HostView& view, Page& page) {
         else page.valid = false;
     } else if (root == "general") {
         if (sub.empty()) general_root(b);
+        else if (sub == "play") general_play(b);
+        else if (sub == "audio") general_audio(b);
+        else if (sub == "labels") general_labels(b);
+        else if (sub == "system") general_system(b);
         else if (sub == "mods") general_mods(b);
         else if (sub == "files") general_files(b);
         else if (sub == "updates") general_updates(b);
         else page.valid = false;
     } else if (root == "display") {
         if (sub.empty()) display_root(b);
+        else if (sub == "hud") display_hud(b);
         else if (sub == "minimap") display_minimap(b);
         else if (sub == "advanced" && sub2.empty()) display_advanced(b);
         else if (sub == "advanced" && sub2 == "performance") display_performance(b);
@@ -2519,6 +2928,7 @@ void build_page(State& st, HostView& view, Page& page) {
         else if (sub == "bindings.stick") controls_bindings(b, 1);
         else if (sub == "bindings.dpad") controls_bindings(b, 2);
         else if (sub == "bindings.cstick") controls_bindings(b, 3);
+        else if (sub == "gestures") gestures_page(b);
         else page.valid = false;
     } else if (root == "cheats") {
         if (sub.empty()) cheats_root(b);
@@ -2533,6 +2943,11 @@ void build_page(State& st, HostView& view, Page& page) {
     } else if (root == "lexicon") {
         lexicon_page(b, sub);
     } else if (root == "online") {
+        if ((sub.empty() || sub == "party") && b.a.online_ui && b.a.online_ui->party.asking_rules() &&
+            st.nav.modal.kind == ModalKind::none) {
+            online_rules(b, *b.a.online_ui);
+            return;
+        }
         // (A UI test run's "card NAME": the member's card page, built now.)
         if (sub.empty() && online_card_request(b)) {
             build_page(st, view, page);
@@ -2543,6 +2958,7 @@ void build_page(State& st, HostView& view, Page& page) {
         else if (sub == "chat" && sub2.empty()) online_chat(b);
         else if (sub == "chat" && (sub2 == "phrases" || sub2 == "emotes")) online_chat_phrases(b, sub2 == "emotes");
         else if (sub == "chat" && sub2 == "card") online_chat_card(b, stack.size() > 3 && stack[3] == "report");
+        else if (sub == "gestures") gestures_page(b);
         else if (sub == "lan") online_lan(b);
         else if (sub == "party" && sub2.empty()) online_party(b);
         else if (sub == "party" && sub2.rfind("m.", 0) == 0) online_party_member(b, std::uint32_t(std::strtoul(sub2.c_str() + 2, nullptr, 10)));

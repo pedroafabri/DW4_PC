@@ -7,12 +7,15 @@
 // character, retries after 429 and network errors (a lost answer's save again
 // first when a newer one waits), the recovery of an unsent
 // save at the next room entry.
+#include "online_character_fakes.hpp"
+
 #include "online/achievement_api.hpp"
 #include "online/character.hpp"
 #include "online/cloud_save.hpp"
 #include "online/json.hpp"
 
 #include "dw4/card_store.hpp"
+#include "dw4/engine/extra_forms.hpp"
 #include "dw4/save_data.hpp"
 
 #include <chrono>
@@ -25,83 +28,7 @@
 #include <vector>
 
 namespace {
-using namespace dw4::game::online;
-int checks{};
-void check(bool condition, const std::string& message) {
-    ++checks;
-    if (!condition) throw std::runtime_error(message);
-}
-
-CharacterRecord make_record(std::uint32_t unique, int level, const char* name = "Tamer") {
-    dw4::save::Record r;
-    r.blank = false;
-    r.used = true;
-    r.unique = unique;
-    r.digimon = "p_dorumon";
-    r.name = dw4::save::name_to_card(name);
-    r.level = level;
-    r.hp = r.max_hp = 100 + level;
-    r.devices.fill(-1);
-    r.disks.fill(-1);
-    r.bank.fill(-1);
-    r.power_socket.fill(-1);
-    r.power_pocket.fill(-1);
-    r.main_slot = r.sub_slot = -1;
-    r.main_pocket.fill(-1);
-    r.base_level.fill(1);
-    CharacterRecord out{};
-    const auto bytes = dw4::save::encode(r);
-    std::copy(bytes.begin(), bytes.end(), out.begin());
-    return out;
-}
-
-HttpResponse answer(int status, std::string body) {
-    HttpResponse r;
-    r.status = status;
-    r.body = std::move(body);
-    return r;
-}
-
-// `game_save`: the newest save as a server of 0.3.2 names it, by the record its game sent (0: a 0.3.1 server, no such fields).
-std::string character_json(int revision, const CharacterRecord& record, long long play, int reward_base = 0, const std::string& base_digest = {},
-                           int game_save = 0, const std::string& game_digest = {}) {
-    return "{\"revision\":" + std::to_string(revision) + ",\"record\":\"" + base64_encode(record) + "\",\"playSeconds\":" + std::to_string(play) +
-           (reward_base ? ",\"rewardBase\":" + std::to_string(reward_base) : "") +
-           (reward_base ? ",\"rewardBaseDigest\":" + (base_digest.empty() ? std::string("null") : "\"" + base_digest + "\"") : "") +
-           (game_save ? ",\"gameSave\":" + std::to_string(game_save) + ",\"gameSaveDigest\":\"" + game_digest + "\"" : "") +
-           ",\"flagged\":false,\"summary\":{}}";
-}
-
-struct FakeHttp {
-    std::deque<std::pair<std::uint64_t, HttpRequest>> sent;
-    std::uint64_t next = 1;
-    std::uint64_t submit(HttpRequest request) {
-        sent.emplace_back(next, std::move(request));
-        return next++;
-    }
-    std::pair<std::uint64_t, HttpRequest> take() {
-        check(!sent.empty(), "a request was sent");
-        auto r = std::move(sent.front());
-        sent.pop_front();
-        return r;
-    }
-};
-
-std::string header(const HttpRequest& r, const std::string& name) {
-    for (const auto& [k, v] : r.headers)
-        if (k == name) return v;
-    return {};
-}
-
-CharacterRecord body_record(const HttpRequest& r) {
-    const auto v = json::parse(r.body);
-    check(v.has_value(), "the PUT body is JSON");
-    const auto bytes = base64_decode((*v)["record"].str().value_or(""));
-    check(bytes && bytes->size() == dw4::save::kRecordSize, "the PUT carries a 3316-byte record");
-    CharacterRecord out{};
-    std::copy(bytes->begin(), bytes->end(), out.begin());
-    return out;
-}
+using namespace dw4::test;
 
 // What the game says it holds for the PUT's If-Match ("": not named).
 std::string base_digest(const HttpRequest& r) {
@@ -118,15 +45,6 @@ Ids body_staff_ops(const HttpRequest& r) {
     Ids out;
     for (const auto& item : (*v)["staffOps"].items) out.push_back(std::uint32_t(item.i64().value_or(0)));
     return out;
-}
-
-std::filesystem::path fresh_folder(const char* name) {
-    const auto folder = std::filesystem::temp_directory_path() /
-                        ("dw4_online_character_" + std::string(name) + "_" +
-                         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::filesystem::remove_all(folder);
-    std::filesystem::create_directories(folder);
-    return folder;
 }
 
 void base64_round_trip() {
@@ -155,8 +73,8 @@ void requests() {
     check(create.method == "PUT" && create.path == "/online-character", "PUT /online-character");
     check(header(create, "If-None-Match") == "*" && header(create, "If-Match").empty(), "a create sends If-None-Match: *");
     const std::string held(64, 'a');
-    check(base_digest(character_api::put_request(record, 7, 130, ctx, {}, held)) == held, "an update names what the game holds");
-    check(create.body.find("baseDigest") == std::string::npos && character_api::put_request(record, 0, 130, ctx, {}, held).body.find("baseDigest") ==
+    check(base_digest(character_api::put_request(record, 7, 130, ctx, {}, {}, held)) == held, "an update names what the game holds");
+    check(create.body.find("baseDigest") == std::string::npos && character_api::put_request(record, 0, 130, ctx, {}, {}, held).body.find("baseDigest") ==
               std::string::npos, "a create is based on nothing");
     const auto update = character_api::put_request(record, 7, 130, ctx);
     check(update.body.find("baseDigest") == std::string::npos, "not known: not named");
@@ -229,12 +147,24 @@ void card_layout() {
     check(record_of_box(damaged, 2) == b, "the second copy");
     auto local = *records;
     local[0].extra = dw4::save::ExtraForm{false, 9, 111};
+    local[0].flags[dw4::engine::extra_forms::normal_finished_flag] = 1; // (an offline save has her by its own story)
     const auto file = dw4::save::write_file({}, local);
     std::copy(file.begin(), file.end(), gci.begin() + dw4::save::kGciEntrySize);
-    check(!record_of_box(gci, 0), "Offline form progress cannot be sent as an online character, even in a normal form");
-    // Play asks where the account's character is (0.3.2 did not find one with
-    // the extra form's progress and opened Create / Call Digimon instead).
-    check(character_box(gci, 0) == 0 && character_box(gci, 3) == 0, "a character with the extra form's progress is there");
+    check(!record_of_box(gci, 0) && !record_of_box(gci, 0, true) && record_of_box(gci, 1),
+          "Offline form progress cannot be sent as an online character, even in a normal form or by an account that has the form");
+    check(!character_box(gci, 0), "Play skips a save that uses the offline unlock");
+    // All four positions must work with a server grant. The in-memory card
+    // may also have an earlier character when the player opens a different box.
+    for (int i = 0; i < int(dw4::save::kRecordsPerCopy); ++i) {
+        auto granted = b;
+        granted.extra = dw4::save::ExtraForm{false, 9, 111};
+        granted.extra->skill.fill(1);
+        const auto single = card_with_record(nullptr, granted, i, false, 0);
+        const auto several = card_with_record(&only, granted, i, true, 0);
+        check(character_box(single, 0) == i && character_box(single, 3) == i, "Play finds the form in every position");
+        check(character_box(several, i) == i && record_of_box(several, i, true) == granted,
+              "Play prefers the selected character with extra progress");
+    }
     check(character_box(both, 0) == 0 && character_box(both, 1) == 2 && character_box(both, 3) == 0, "the first used box, asked from the online character's on");
     const auto none = dw4::save::write_file({}, {});
     auto unused = gci;
@@ -327,6 +257,11 @@ void extra_form_saves() {
     const auto loaded = card.read();
     check(loaded && record_of_box(*loaded, 0, true) == local && !record_of_box(*loaded, 0),
           "the card restores the active level, original row, HP, MP and extra stats");
+    for (int i = 0; i < int(save::kRecordsPerCopy); ++i) {
+        const auto active_card = card_with_record(nullptr, local, i, false, 0);
+        check(character_box(active_card, i) == i && character_box(active_card, 0) == i,
+              "Play finds the active extra form in each card position");
+    }
     sync.auto_save(local, Why::stage_change);
     check(http.sent.empty(), "an identical extra form save is skipped");
 

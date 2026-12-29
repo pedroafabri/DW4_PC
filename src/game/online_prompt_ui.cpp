@@ -1,6 +1,8 @@
 #include "online_prompt_ui.hpp"
 
 #include "button_prompts.hpp"
+#include "look_draw.hpp"
+#include "online/live_look.hpp"
 
 #include "dw4/pad.hpp"
 #include "presence_data.hpp"
@@ -63,7 +65,10 @@ std::string prompt_row_text(const w::OptionRow& row, std::string_view arrival_st
     return text;
 }
 
-void draw_arrival_prompt(const online::PromptView& p, bool keyboard) {
+void draw_arrival_prompt(const online::Session& session, bool keyboard, bool other_looks) {
+    if (!session.prompt()) return;
+    const auto& p = *session.prompt();
+    const auto style = [&](const w::OptionRow& row) { return online::look::host_style(session, row, other_looks); };
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     // The gate form stands where the gate's list was (the upper middle of the
     // picture); the loading-screen form in the middle of the loading screen.
@@ -77,7 +82,9 @@ void draw_arrival_prompt(const online::PromptView& p, bool keyboard) {
     ImGui::TextUnformatted(header_of(p.stage).c_str());
     if (p.rtt_ms >= 0) {
         const std::string ping = "Your ping: " + std::to_string(p.rtt_ms) + " ms";
-        ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 24.0f, 560.0f));
+        const float right = display.x * 0.88f - ImGui::CalcTextSize(ping.c_str()).x;
+        const float left = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + 24.0f;
+        if (right >= left) ImGui::SameLine(std::clamp(560.0f, left, right));
         ImGui::TextUnformatted(ping.c_str());
     }
     if (!p.notice.empty()) ImGui::TextColored(gold, "%s", p.notice.c_str());
@@ -85,9 +92,16 @@ void draw_arrival_prompt(const online::PromptView& p, bool keyboard) {
     if (p.in_step()) {
         // Round 026's JT4 (join design 1.3): the row's second step in the same window; the session wrote its lines.
         const ImVec4 text = ImGui::GetStyleColorVec4(ImGuiCol_Text);
-        ImGui::TextUnformatted(p.step_header.c_str());
+        // The second step names the host twice; allow a long name and the R
+        // to use another line on small screens.
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + display.x * 0.88f);
+        {
+            online::look::Name name(std::size_t(p.step) < p.rows.size() ? style(p.rows[std::size_t(p.step)]) : 0u);
+            ImGui::TextUnformatted(p.step_header.c_str());
+        }
         ImGui::TextColored(p.go_to_choosable ? text : grey, "%s %s", p.step_cursor == 0 ? ">" : " ", p.go_to.c_str());
         if (!p.enter_at.empty()) ImGui::TextColored(text, "%s %s", p.step_cursor == 1 ? ">" : " ", p.enter_at.c_str());
+        ImGui::PopTextWrapPos();
         ImGui::Separator();
         prompt_text(keyboard ? "Enter: Choose   Backspace: Back" : "{A} Choose   {B} Back");
         ImGui::End();
@@ -100,7 +114,14 @@ void draw_arrival_prompt(const online::PromptView& p, bool keyboard) {
             const ImVec4 colour = greyed ? grey : ImGui::GetStyleColorVec4(ImGuiCol_Text);
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::TextColored(colour, "%s %s", i == p.cursor ? ">" : " ", prompt_row_text(r, p.stage).c_str());
+            ImGui::TextColored(colour, "%s", i == p.cursor ? ">" : " ");
+            ImGui::SameLine(0, ImGui::CalcTextSize(" ").x);
+            {
+                online::look::Name name(style(r));
+                const auto text = prompt_row_text(r, p.stage);
+                if (greyed) ImGui::TextColored(grey, "%s", text.c_str());
+                else ImGui::TextUnformatted(text.c_str());
+            }
             ImGui::TableNextColumn();
             ImGui::TextColored(colour, "%u/4", unsigned(r.players));
             ImGui::TableNextColumn();
@@ -129,7 +150,13 @@ void draw_arrival_prompt(const online::PromptView& p, bool keyboard) {
         ImGui::Separator();
         for (const auto& m : r.members) {
             const auto* form = form_by_species(m.species);
-            ImGui::Text("  %s  Lv %u  %s", m.name.c_str(), unsigned(m.level), form ? form->name : "");
+            // Only the host has a member id in this list.
+            {
+                online::look::Name name(m.name == r.host_name ? style(r) : 0u);
+                ImGui::Text("  %s", m.name.c_str());
+            }
+            ImGui::SameLine();
+            ImGui::Text("Lv %u  %s", unsigned(m.level), form ? form->name : "");
         }
         ImGui::Text("  %s%s", difficulty_name(r.difficulty), (r.settings & w::OptionRow::randomizer) ? ", Randomizer" : "");
     }
@@ -145,7 +172,14 @@ void draw_arrival_prompt(const online::PromptView& p, bool keyboard) {
     ImGui::End();
 }
 
-std::string follow_prompt_text(const online::Session::FollowPrompt& p) { return "Follow " + p.name + " to " + header_of(p.stage) + "?"; }
+std::string follow_prompt_text(const online::Session::FollowPrompt& p) {
+    if (!p.rules) return "Follow " + p.name + " to " + header_of(p.stage) + "?";
+    std::string text = p.name + " plays in the Randomizer";
+    if (p.options & engine::randomizer::option::loot_places) text += "\nLoot varies by place. Its strength stays the same.";
+    if (p.options & engine::randomizer::option::enemies_wave) text += "\nEnemies change with each wave.";
+    if (p.options & engine::randomizer::option::entrances_areas) text += "\nEntrances lead to other dungeons in this area.";
+    return text + "\n\nYou keep your loot. Your story stays where it is.\nTimes and achievements go to the Randomizer lists.";
+}
 
 int draw_follow_prompt(const online::Session::FollowPrompt& p, bool keyboard, double now) {
     const ImVec2 display = ImGui::GetIO().DisplaySize;
@@ -156,21 +190,33 @@ int draw_follow_prompt(const online::Session::FollowPrompt& p, bool keyboard, do
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
     const std::string title = follow_prompt_text(p);
-    ImGui::TextUnformatted(title.c_str());
+    const float width = std::min(display.x * 0.88f, std::max(ImGui::CalcTextSize(title.c_str()).x, ImGui::GetFontSize() * 14.0f));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+    if (p.rules) {
+        const auto start = title.find('\n');
+        ImGui::TextColored(ImVec4(0.82f, 0.65f, 1.0f, 1.0f), "%s", title.substr(0, start).c_str());
+        ImGui::Separator();
+        ImGui::TextUnformatted(title.c_str() + start + 1);
+    } else ImGui::TextUnformatted(title.c_str());
+    ImGui::PopTextWrapPos();
     ImGui::Separator();
-    const float width = std::max(ImGui::CalcTextSize(title.c_str()).x, ImGui::GetFontSize() * 14.0f);
     int pressed = 0;
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
     static constexpr const char* kRows[] = {"Follow", "Stay"};
-    for (int i = 0; i < 2; ++i) {
+    static constexpr const char* kRules[] = {"Join", "Back"};
+    ImGui::BeginDisabled(p.rules && now - p.shown_at < 0.5);
+    for (int row = 0; row < 2; ++row) {
+        const int i = p.rules ? 1 - row : row;
         const bool here = p.cursor == i;
         ImGui::PushStyleColor(ImGuiCol_Button, here ? ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered) : ImVec4(0, 0, 0, 0));
-        if (ImGui::Button((std::string(here ? "> " : "  ") + kRows[i] + "##follow" + std::to_string(i)).c_str(), ImVec2(width, 0))) pressed = i + 1;
+        if (ImGui::Button((std::string(here ? "> " : "  ") + (p.rules ? kRules[i] : kRows[i]) + "##follow" + std::to_string(i)).c_str(), ImVec2(width, 0))) pressed = i + 1;
         ImGui::PopStyleColor();
     }
+    ImGui::EndDisabled();
     ImGui::PopStyleVar();
-    ImGui::ProgressBar(float(std::clamp((p.until - now) / std::max(1.0, p.seconds), 0.0, 1.0)), ImVec2(width, 3), "");
-    prompt_text(keyboard ? "Enter: Choose   Backspace: Stay" : "{A} Choose   {B} Stay");
+    if (!p.rules) ImGui::ProgressBar(float(std::clamp((p.until - now) / std::max(1.0, p.seconds), 0.0, 1.0)), ImVec2(width, 3), "");
+    if (p.rules) prompt_text(keyboard ? "Enter: Choose   Backspace: Back" : "{A} Choose   {B} Back");
+    else prompt_text(keyboard ? "Enter: Choose   Backspace: Stay" : "{A} Choose   {B} Stay");
     ImGui::End();
     return pressed;
 }

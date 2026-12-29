@@ -444,6 +444,13 @@ player's quick panel flag).
   menu's Saves > *Import a GameCube save* page),
   `DW4_MIGRATE_FROM=<GCI root>` (with `--save-file`) copies that root's
   `Card A` / `Card B` saves in as a first start copies `saves/GC/USA`.
+- `DW4_PLAY_RULES=0..127` sets the play rules of the next stage load (the bits of
+  `dw4/engine/play_rule.hpp`: 1 the new fight rules, 2 the fast game menus, 4
+  the services at Security Holes, 8 no digivolution film, 16 bank overflow,
+  32 banking Bits on departure, 64 lobby digivolution). A test run without it
+  plays the original (0), whatever settings.ini says. Online the shared rules
+  are fixed at 87 and form equipment sets are disabled. `DW4_AIM_HELP=1` sets the aim help's bit in
+  the players' pads, `DW4_AREA_QUESTION=1` leaves an exit's question out.
 - `DW4_FAST_LOADING=1` loads with the fast loading option (`--loading
   original|fast` overrides it), `DW4_TRACE_LOADTIME=1` prints for every stage
   load the frames to the stage start and to player 1's control and the real
@@ -501,6 +508,19 @@ player's quick panel flag).
   `DW4_NO_RESET_NOTIFICATION=1` (any run) asks for an ordinary context.
 - `DW4_TEST_MINIMIZED=FROM-TO` (test runs only) treats the window as
   minimised for those presents: the scene is not drawn then, all else goes on.
+- `DW4_GESTURE=ID[:FRAME[:SLOT]],...` (test runs only) asks for a gesture
+  as the wheel does, without a device: ID 1 to 12 (`src/game/gesture_table.cpp`),
+  FRAME the frame it is asked for (300 without one), SLOT the player's slot
+  0 to 3 (this machine's own player without one). Each entry asks once, and
+  the usual rules hold: the figure has to stand, the lobby's gestures need a
+  lobby, a gesture that plays and stays is stopped by asking for it again. The
+  run prints the answer and a line when a gesture starts and ends
+  (`[312] gesture 2 (Wave) starts, slot 0`, online with the step of the visit,
+  `, tick 940`, the same on every machine; other members' too); a run with a
+  menu script prints these lines too, and when the wheel opens and closes. A
+  run with it must have the same fingerprints as the run without. An online
+  instance does not refuse it. `DW4_GESTURE=watch` asks for nothing and only
+  prints the lines.
 
 ### Dev presentation tools
 
@@ -568,9 +588,13 @@ Randomized games are not the original game (`Cheats::original()`), so they
 count as their own category wherever that matters. The save bond is described
 in [SAVES.md](SAVES.md#randomizer-bond-pc-option).
 
-Test runs: `DW4_RANDOMIZER=seed[,enemies[,zones[,drops]]]` (a bare seed turns
-everything on; `zones` is the rule number: 1 the round 48 table, 2 the current
-one, which a bare seed takes); `DW4_CARD_DIR` places `randomizer.ini` in the
+For rules 2, test with `DW4_RANDOMIZER=4242,light` or
+`DW4_RANDOMIZER=4242,full`. A seed must be in 1 to 2147483647.
+`DW4_RANDOMIZER=seed[,enemies[,zones[,drops]]]` keeps the legacy rules 1
+for reproducible tests. A bare seed enables each-enemy draws, the current
+entrance rule and the old whole-table shuffle. The numeric `zones` field
+selects 1 for the round 48 entrance table or 2 for the current one.
+`DW4_CARD_DIR` places `randomizer.ini` in the
 GCI root as `--card-dir` does. `DW4_RANDOMIZER_SWEEP=1` makes every enemy
 generator of the stage spawn its wave in turn and logs one `sweep` line per
 generator (models, problems such as a missing hit script, a sound without a
@@ -582,6 +606,50 @@ that the generator's own does not (no hit script, hovering above the swing, a
 smaller climb or a deeper drop of its land cylinder; wider bodies and a missing
 entry sequence are noted). `DW4_RANDOMIZER_SWEEP=near` is the sweep with player 1
 beside each wave, so that the camera has it in view.
+
+Rules 2 change the kind of a drop while keeping the equipment group,
+grade and all original rolls for colour and Mods. The per-place table and
+20 sample seeds are in `tests/randomizer_rules2.txt`. A released table
+belongs to its rules number. Preserve it when adding a later rule.
+The `randomizer_loot` test reads the actual generator lists with
+`DW4_TEST_DATA`, weighs them for each player count and difficulty,
+and reports the value of 10,000 seeds and the frequency of each weapon
+skill. Its totals describe generator weights, not a particular player's
+route. It also checks each roll against the original with the same fight
+random numbers.
+
+For Cores the busiest three places of each area draw three different
+kinds. The next three draw from a fresh deck, followed by any remaining
+places. This keeps a seed from favouring one price across the largest
+sources. Quest dungeons, the fortress and boss rooms draw independently.
+The other seven equipment groups and the start weapons use separate
+draws. Rules 1 never consult this table.
+
+The pre-release comparison used seeds 1 through 10,000 and all three
+difficulties together, from 63,506 equipment lists in 243 files. Each
+range is the total selling price relative to the original game.
+
+| Players | Before grouping the Core draws | Rules 2 |
+|---|---|---|
+| 1 | 95.7–103.7% | 96.7–102.8% |
+| 2 | 94.9–104.0% | 96.1–103.6% |
+| 3 | 95.1–104.0% | 96.2–103.4% |
+| 4 | 95.9–103.5% | 96.8–102.7% |
+
+One seed used to fall below 95% with two players. All sampled totals now
+fall within 95–105%. A single difficulty can vary more, from 94.0% to
+105.3% in this sample. The measured shares by weapon skill were Blunt
+21.02%, Slash 20.89%, Stab 21.09%, Bash 20.96%, Shot 8.04% and Crush
+8.00%. Shot and Crush have only heavy lines. The largest relative
+difference from even draws within the light and heavy groups was 0.82%
+for a skill. In 81,920 paired equipment rolls every colour, rank and
++value was identical. These checks cover loot rolls and generator
+weights, independent of how often players visit each area.
+
+For a quick join check use `dw4_tick_state_tests DATA --randomizer`.
+The guest rebuilds a Full host's stage without the host's character
+options and compares 300 steps. A checkpoint cannot supply another
+world even when its options would be legal in some other game.
 
 `DW4_TRACE_ENEMIES=1` (test runs, `enemy_watch.hpp`) looks every generated enemy
 up in the scene after each step and prints one `watch` line per life: how many
@@ -720,6 +788,21 @@ switch on. ctest `comfort_*` holds the rules.
   players also to a keeper's sign (`i_stpnl06`, `sign_box_stands`). The cells are
   read once per press. `weapon_element` repeats the element rule of `recalc_player`
   (`combat.cpp`) for each weapon's own rank: a change there belongs here too.
+
+**Play rules** (0.4.0; `dw4/engine/play_rule.hpp`): what the update changes in
+the simulation hangs on one byte, `Cheats::play_rules`. A stage load latches it
+(`Engine::play_rules()`), so a change in the menu waits for the next stage, a
+save state and its replay keep theirs (snapshot 49; an older state plays the
+original), and everybody in a stage has the same one: online always the four
+bits of `kOnline`, on LAN the host's (`SessionStart::play_rules`). With the byte
+0 the original rules apply. The film's bit is never shared online: the own
+choice (the personal lobby options) counts only while its player is alone. The
+aim help is each player's own and part of their pad (`pad_button::aim`);
+`Engine::step` takes the bit out before anything reads the buttons, or no check
+for one button alone would hold any more, and keeps it for the step
+(`Engine::aim_help(slot)`). The settings, both menus, the presets, the first
+start after the update and the locks stand in one table, `kPlayRows`
+(`play_options.hpp`); ctest `play_rules` and `menu_ops` hold the contract.
 
 **Results after a boss** (0.3.2; `run_tracker.hpp` counts, `hud_results.hpp`
 shows; `DW4_RESULTS=1`): the panel is a port HUD part like the others, but it
@@ -969,6 +1052,82 @@ console menu's `online/party`) take `page_party`: a party of three the
 player leads (one member offline), an open invite and an invite sent;
 `page_card` greys kim's *Invite to party* with a reason.
 
+### Gestures
+
+Twelve body motions a player may ask his Digimon for ("Wave", "Dance"),
+from the wheel, F1 > Gestures, the second screen's Gestures tab or, online,
+the chat (`/wave`, `/gesture wave`). All of them are put together from the
+clips every player form already has. A gesture is a picture only: in the
+simulation the Digimon stands, and nothing of a gesture is in a save, a
+snapshot, a tick state, a hash or a sealed input. The game itself ends one,
+by leaving the standing sequence (a step, a hit, a talk). Fight Pose is the
+form's battle stance (`wait` of the `p_` package), but for 19 pairs of form
+and weapon class that clip is the towns' stand (`m_`) as well: there it is the
+guard (`GestureRow::other_classes`; `gesture_pose` compares the clips).
+
+| File in `src/game` | What it does |
+| --- | --- |
+| `gesture_table` | the rows: clips, rhythm, blends, the labels and the chat's words; an id is never used again |
+| `gesture_pose` | from a row and a moment to a figure's bones, on the form's own clip database (never the engine's) |
+| `gestures` | the running engine's players: who shows what since when, when it ends, the poses for the picture |
+| `gesture_link.hpp` | between `gestures` and the other machines of an online instance or a LAN game, in the order of the main loop |
+| `online/session_gestures.cpp` | the session's part: what goes to the relay and when, what is kept of the others (SEAMLESS.md 12.2) |
+| `gesture_wheel`, `gesture_wheel_draw` | the wheel: its logic without a device or a window, and its drawing; `host_view.cpp` reads the devices |
+| `gesture_ui`, `gesture_page` | the buttons all pages show; the PC's F1 tab and the second screen's tab (the console menu: `console_pages.cpp`) |
+| `ghost_figures` | the forms' packages, read once for both, and the lobby's figures of other members |
+| `online/gesture_name` | the lobby: a gesture as a made-up clip name in PRESENCE2, so the server needs no change |
+
+The picture takes the poses as `Engine::render`'s `PictureOverrides`, a
+parameter the engine does not keep. The main loop (`game_main.cpp`) reads the
+wheel before anything else takes the pads and keeps the wheel's player
+neutral (never through the menu's pause or `pad_latch`), calls
+`Gestures::after_step` after every single step, and fills the buttons and
+asks for the poses once a pass, after the steps and before the picture. A
+loaded state, another engine and the start or end of a session clear them.
+While the wheel's key has it open, the window holds the mouse pointer
+(`hold_gesture_mouse`, never in a test run).
+
+The settings are `[gestures]` in `settings.ini`: `key`, `pad`,
+`show_others`, `wheel` (eight ids, clockwise from the top), `key1` to
+`key8` and `hint_seen`. Without a device: `DW4_GESTURE` above, and
+`DW4_SCREEN2_OVERLAY=1 DW4_SCREEN2_TAB=gestures` for the second screen's tab.
+Tests: `gesture_pose`, `gestures`, `gesture_wheel`, `gesture_name` and
+`online_gestures`.
+
+The members of an instance see each other's gestures through
+`Gestures::take_outgoing` and `apply_remote`; `gesture_link.hpp` ties them to
+the online session (GESTURE and GESTURE_OF since protocol 63) or to the LAN session
+(message 9 since LAN protocol 53, `kGesture`, slot u8 | op u8 | gesture u8 | step
+u64). A LAN message carries the player's slot like an input, because the host
+passes a guest's on to the other guests; it believes a guest its own slot
+only. No step waits for a gesture: a message that comes late starts its
+gesture in the middle, one that never comes shows nothing, and no fingerprint
+knows of either. With `DW4_ONLINE_TRACE` an online session prints
+`gesture ...` for what it sends and `gesture_of ...` for what it hears.
+
+### Online appearance
+
+The wire sends LOOK_OF (0xA3, member and style as two little-endian u32 values)
+and ENTRANCE_OF (0xA4, member as u32). The style uses the masks in
+data/online/looks.json. The two high flags for the gesture grant and the
+first-choice hint belong only to the local member. Both messages are
+informational. A WELCOME clears styles and queued entrances. Chat lines keep
+the public style as it stood when the line arrived.
+
+LobbyLooks appends a single depth-tested streamed mesh before rendering.
+The own position and the visible remote figures are independent of labels.
+The renderer can skip the mesh completely. It never writes to the engine,
+input, saves or snapshots. The gesture loader opens s_ only for Show-off and
+Power Up. It samples scene rotations by bone name, discards scene travel
+and keeps the base form's bone lengths. Big Finish uses the existing p_ clips.
+
+The tests online_wire, online_session, chat, labels, ghosts, gestures,
+gesture_pose, gesture_name, menu_ops and online_website cover these paths.
+For manual comparison use two local clients in stagML11. Turn off name
+tags on the second one, move both across the steps and repeat with
+[hud] other_looks disabled on only one client. An arrival should play once.
+A warp must cut the trail. Compare the net fingerprints again in a field.
+
 ### Discord Rich Presence
 
 The program talks to the Discord app over its local pipe (`discord-ipc-0..9`)
@@ -1131,9 +1290,25 @@ the engine (`observe_counts` in `game_main.cpp`).
   start" only when the first floor began with a fresh dungeon (none of the
   flags 100-299 set). The first side quest's time is the clock on its screen.
   A monster of `/spawn`, crates, turrets and poison count for nobody.
+- **The best times** (`src/game/best_times.*`): `RunResult::ranked` says
+  whether a result's time may be one: from the start, never outside the
+  dungeon, no closed `AchievementGate` in any step (cheats, rebalancing, a save
+  state, a bot) and no staff operation applied to anybody in the stage since
+  its first step (`RunStep::staff_ops`). The number of players is the most at
+  once. A time is a counter of the profile with the rule "lowest",
+  `run.<dungeon>.<difficulty>.<players>.v<rules>[.random]` in milliseconds, cut
+  to the tenth that is shown; every version since 0.2.9 writes such a line
+  back unread. `kRunRules` is the number of the rules the fights had: **a
+  release that changes the fights counts it up**, so its list begins empty and
+  the older times stay in the file. The keys never go to the server.
+- **Another member's own row** (`RunTotals`): `own_totals` is what this machine
+  can tell of a result, `take_totals` puts another member's into it;
+  `RunTracker::update` and `HudResults::refresh` show it. Nothing sends them yet.
 
 A test run prints each change of the lexicon as `[frame] lexicon KEY VALUE`,
-with `DW4_TRACE_EVENTS=1` also every result.
+with `DW4_TRACE_EVENTS=1` also every result; a new best time prints its line.
+In a build with `DW4_ONLINE_DEV`, `DW4_TEST_BEST_TIMES=1` lets a scripted walk
+with cheats set one. `dw4_best_times_tests` needs no game data.
 `dw4_run_tracker_tests` and `dw4_run_step_tests` need no game data,
 `dw4_enemy_counts_tests` hits a real enemy through the game's own scripts and
 `dw4_boss_counts_tests` every boss once (`dw4_boss_counts_tests DATA dng308b3`:
@@ -1394,6 +1569,9 @@ contract's id. The server's side works on the same bytes. Not shared:
   message types, limits, reserved user names, the settings hash and the golden
   bytes of every message. ctest `online_wire` holds the game's code to it, the
   server's `WireGoldenTests` the relay's; a vector only one side knows fails.
+- `characters.json`: the requests, answers and refusals of the up to four online
+  characters' addresses, by hand. ctest `online_characters`, and a test of the
+  server.
 - `achievements.json`, `areas.json`, `chat_charset.txt`, `lexicon.json`,
   `lexicon_stats.json`, `record_golden.json`, `spawn_monsters.txt`,
   `staff_golden.txt`, `story_golden.json` and `story_sets.json`: tables and

@@ -148,6 +148,18 @@ LAN needs 0.3.2 on every device.
 **Release 0.3.3** uses game 0.56.2, versionCode 560200, arm64-v8a, with the
 protocols of 0.3.2. It is optional and needs nothing from the server.
 
+**Release 0.4.0** uses game 0.57.0, versionCode 570000, arm64-v8a, online
+protocol 63 and LAN protocol 53. It requires an update on every device
+for online or LAN play.
+
+**Release 0.5.0** uses game 0.58.0, versionCode 580000, arm64-v8a, online
+protocol 64 and LAN protocol 54. Install it over 0.4.0 or directly over
+0.3.3 to keep your saves and settings. Update the server and every device
+for online play, and every device in a LAN game. The [Randomizer modes](PLAYER_GUIDE.md#choosing-a-randomizer-mode)
+and [Discord booster looks](PLAYER_GUIDE.md#discord-booster-looks) work
+on Android too. The [console menu](CONSOLE_MENU.md#randomizer-settings)
+has the same offline presets as the PC menu.
+
 ## Decisions this port follows
 
 - The Thor's lower screen shows online panels (instance list, friends, lobby
@@ -202,7 +214,7 @@ ABIs: `arm64-v8a` (the Thor) and `x86_64` (the emulator), `c++_static`.
 | `cmake/android.cmake` | The Android path of the root `CMakeLists.txt`: SDL3 shared, the PC's target `dw4_game` as `libmain.so`, the floating-point flags |
 | `src/game/app_paths.hpp` | `app_root()` and `private_root()`: the game's folders on each platform |
 | `src/game/platform_android.cpp` | Android only: stdout and stderr into logcat (tag `DW4`) |
-| `src/game/screen2.hpp`, `src/game/screen2.cpp` | The second screen's panels (Status, Online, Menu) for both platforms: the lower screen's form, the PC's overlay, F1 > Settings > Second screen ("Phase E") |
+| `src/game/screen2.hpp`, `src/game/screen2.cpp` | The second screen's panels (Status, Online, Chat, Gestures, Menu) for both platforms: the lower screen's form, the PC's overlay, F1 > Settings > Second screen ("Phase E") |
 | `src/game/screen2_android.cpp`, `android/app/src/main/java/org/dw4pc/game/LowerScreen.java` | Android only: the second display's Presentation, its EGL surface, the second ImGui context and its touch |
 | `src/android/probe_main.cpp` | Phase A's device probe (`-DDW4_ANDROID_PROBE=ON` builds it as `libmain.so` instead of the game) |
 | `android/` | Gradle wrapper project: `settings.gradle`, `build.gradle`, `app/build.gradle`, manifest, resources, `DW4Activity.java` |
@@ -304,7 +316,9 @@ Gradle properties for the native build (all optional): `-Pdw4.abis=arm64-v8a`
 game prints at start), `-Pdw4.pinsFile=<file>` (`DW4_ONLINE_PINS_FILE`; by
 default the root CMakeLists.txt reads `local/online_pins.txt` of the
 checkout), `-Pdw4.requirePins=true` (`DW4_ONLINE_REQUIRE_PINS`: every APK for
-players), `-Pdw4.onlineDev=true` (`DW4_ONLINE_DEV`: test builds only,
+players), `-Pdw4.embedForm=false` (`DW4_EMBED_KUZUHAMON`: no model inside
+libmain.so; the game reads the APK's asset `kuzuhamon.dw4form`, RELEASE.md
+section 1a), `-Pdw4.onlineDev=true` (`DW4_ONLINE_DEV`: test builds only,
 "Online and LAN play since protocol 51"). `buildToolsVersion` is pinned to
 34.0.0 (AGP 8.7.3's default) and lint's release checks are off
 (`checkReleaseBuilds false`: `com.android.tools.lint:lint-gradle:31.7.3` is
@@ -1843,7 +1857,7 @@ closes), with these differences:
 | `[menu] pause_unfocused` | true (written only once it differs from the platform's default; the PC's default is false): the game pauses while another window is in front |
 | `[gamepad] gc_adapter` | not used (WinUSB, the PC's GameCube adapter reader) |
 | `[screen2] mode` | auto (the default): the panels on a second display when there is one; off (phase E) |
-| `[screen2] tab`, `overlay` | the second screen's tab (status, the default; online; menu) and the overlay window (false), as on the PC |
+| `[screen2] tab`, `overlay` | the second screen's tab (status, the default; online; chat; gestures; menu) and the overlay window (false), as on the PC |
 
 ### Phase C leftovers on the player's side (lane C2, 14.11.2026)
 
@@ -2289,7 +2303,11 @@ checklist below is open.
 
 - **On the AYN Thor's lower screen** (any second display Android offers for
   presentations): three tabs, at the display's scale (the Thor's 369 dpi:
-  231 %; the emulator's 330 dpi: 206 %):
+  231 %; the emulator's 330 dpi: 206 %). Two more came later and lie before
+  the Menu: Chat, while a world session runs, and Gestures, the wheel's
+  eight as large buttons ([CONSOLE_MENU.md](CONSOLE_MENU.md) "The Gestures
+  page"). A tap on one of those plays the gesture and neither opens a menu
+  nor pauses the game. The first three:
   - **Status**: the area ("Death Valley: Humid Cave"), the difficulty and
     every joined player's name, form, level, HP and MP bars (the game's own
     HP / MP; the decision's "HP/SP"), EXP to the next level and bits; in an
@@ -2421,7 +2439,7 @@ checklist below is open.
   screen)`).
 
 Test switches (presentation only, listed in `online_presentation_env`):
-`DW4_SCREEN2_OVERLAY=1`, `DW4_SCREEN2_TAB=status|online|menu`,
+`DW4_SCREEN2_OVERLAY=1`, `DW4_SCREEN2_TAB=status|online|chat|gestures|menu`,
 `DW4_SCREEN2_MENU=1` (DW4_OPEN_MENU's menu on the lower screen),
 `DW4_MENU_SECTION=Screen2` (F1 scrolled to the section),
 `DW4_TEST_CONTEXT_LOSS=FRAME[,FRAME...]` (any platform, test runs: at those

@@ -7,6 +7,7 @@
 // RESUME, the barrier timeout of a solo group, the 1 -> 2 pads and the room
 // story (STORY / STORY_ACK, the barrier merge, the dropped set).
 #include "online_fake_hub.hpp"
+#include "online/live_look.hpp"
 
 #include <algorithm>
 #include <array>
@@ -869,6 +870,108 @@ void away_without_figure() {
     const auto after = older.hub.presence_frames;
     older.run(1);
     check(older.hub.presence_frames == after && after <= frames + 3 && older.hub.presence2_frames == 0, "PRESENCE: nothing more once hidden");
+}
+
+// A gesture in the lobby (docs/SEAMLESS.md 12.1): PRESENCE2 names it in the
+// clip's place, the same name in every packet of it; only in a hub stage and
+// only to a hub that takes PRESENCE2.
+void presence2_gestures() {
+    World world;
+    world.hub.presence_v2 = true;
+    auto& a = world.add("kim", 1);
+    auto& b = world.add("lee", 2);
+    b.engine.figure_x = 30.0f;
+    b.engine.figure_clip_loops = false; // (a one-shot clip: its flag must not reach the made-up name)
+    // B's packets from here on: the clips, each once while it stays the same.
+    std::size_t from = 0;
+    int packets = 0;
+    std::string stage; // (of the last one)
+    bool away = false; // (of the last one)
+    const auto clips = [&] {
+        std::vector<std::string> out;
+        packets = 0;
+        for (std::size_t k = from; k < world.hub.presence2_seen.size(); ++k) {
+            const auto& p = world.hub.presence2_seen[k];
+            if (p.member != 2 || p.stage.empty()) continue;
+            ++packets;
+            stage = p.stage;
+            away = (p.flags & w::Presence::away) != 0;
+            const bool named = parse_gesture_name(p.clip).has_value();
+            check(((p.flags & w::Presence::loop) != 0) == named, "the loop flag: set for a gesture's name, the clip's own else");
+            if (out.empty() || out.back() != p.clip) out.push_back(p.clip);
+        }
+        return out;
+    };
+    const auto show = [&](const dw4::game::GestureShown& gesture, double seconds) {
+        from = world.hub.presence2_seen.size();
+        b.engine.figure_gesture = gesture;
+        world.run(seconds);
+        return clips();
+    };
+    world.run(2);
+    check(clips() == std::vector<std::string>{"waitD"}, "no gesture: the clip");
+
+    // A start: named once, at its step's time, and kept.
+    const double begun = world.now;
+    auto seen = show({3, false, 1}, 3);
+    check(seen.size() == 1 || (seen.size() == 2 && seen[0] == "waitD"), "one name for the whole gesture (" + std::to_string(seen.size()) + ")");
+    const auto start = parse_gesture_name(seen.back());
+    check(start && start->id == 3 && !start->up, "the gesture's name: " + seen.back());
+    const double late = double(start->at_ms) - begun * 1000.0;
+    check(late > -60 && late < 30, "its time is the step's (" + std::to_string(late) + " ms)");
+    check(packets >= 12 && packets <= 18, "five a second as for one that stands (" + std::to_string(packets) + " in 3 s)");
+    auto tags = a.session->remote_tags(world.now);
+    check(tags.size() == 1 && tags[0].gesture == 3 && tags[0].gesture_up < 0 && tags[0].clip.empty() && tags[0].loop, "A sees B's gesture");
+    // (Drawn 0.16 s behind, and the way over the hub.)
+    check(tags[0].gesture_frame > 155 && tags[0].gesture_frame < 180, "as old as it is (" + std::to_string(tags[0].gesture_frame) + " frames)");
+
+    // The same gesture again, its get-up, its end: a name each, the end the clip again.
+    seen = show({3, false, 2}, 1);
+    const auto again = parse_gesture_name(seen.back());
+    check(again && again->id == 3 && !again->up && again->at_ms != start->at_ms && seen.size() <= 2, "a second start has its own time");
+    seen = show({3, true, 2}, 1);
+    const auto up = parse_gesture_name(seen.back());
+    check(up && up->id == 3 && up->up && std::int32_t(up->at_ms - again->at_ms) > 900 && seen.size() <= 2, "it gets up: named with that time");
+    tags = a.session->remote_tags(world.now);
+    check(tags.size() == 1 && tags[0].gesture == 3 && tags[0].gesture_up > 40 && std::abs(tags[0].gesture_frame - 60) < 5,
+          "A sees since when, and how old it was");
+    seen = show({}, 1);
+    check(seen.back() == "waitD" && seen.size() <= 2, "over: the clip again");
+    tags = a.session->remote_tags(world.now);
+    check(tags.size() == 1 && tags[0].gesture == 0 && tags[0].clip == "waitD", "A sees B stand");
+
+    // The AFK mark and a gesture share the packet: neither takes the other away, and the mark is no new start.
+    seen = show({9, false, 3}, 1);
+    const auto resting = seen.back();
+    b.session->set_away(true);
+    seen = show({9, false, 3}, 1);
+    check(seen == std::vector<std::string>{resting} && away, "away in a gesture: the same name, with the mark");
+    tags = a.session->remote_tags(world.now);
+    check(tags.size() == 1 && tags[0].gesture == 9 && tags[0].away, "A sees both");
+    b.session->set_away(false);
+    seen = show({9, false, 3}, 1);
+    tags = a.session->remote_tags(world.now);
+    check(seen == std::vector<std::string>{resting} && !away && tags.size() == 1 && tags[0].gesture == 9 && !tags[0].away, "back: the gesture goes on");
+    seen = show({}, 1);
+    check(seen.back() == "waitD", "and ends");
+
+    // Outside a hub stage the members of the instance hear of it another way: the clip goes out.
+    bool exit = true;
+    b.input = [&exit](const fake::Client& c) -> std::uint32_t { return exit && c.engine.frame_ >= 20 ? fake::kExitButton : 0u; };
+    check(world.run_until(20, [&] { return b.engine.stage() == "stag0101" && b.session->mode() == Mode::solo; }), "B plays a field alone");
+    exit = false;
+    world.run(1);
+    seen = show({2, false, 3}, 1);
+    check(seen == std::vector<std::string>{"waitD"} && stage == "stag0101", "no gesture's name from a field");
+
+    // An older hub: PRESENCE, with no word of it.
+    World old;
+    auto& c = old.add("kim", 1);
+    old.add("lee", 2).engine.figure_gesture = {3, false, 1};
+    old.run(3);
+    check(old.hub.presence_frames > 10 && old.hub.presence2_frames == 0 && old.hub.unknown_frames == 0, "an older hub: PRESENCE only");
+    tags = c.session->remote_tags(old.now);
+    check(tags.size() == 1 && tags[0].gesture == 0 && tags[0].clip.empty(), "nothing of a gesture in it");
 }
 
 void co_arrival() {
@@ -1808,6 +1911,304 @@ void key(fake::Client& c, std::uint32_t button, double now) {
     c.session->prompt_input(0, now);
 }
 
+// Protocol 64. Use both actual arrival paths. Only the test relay provides rows;
+// no calls to the session's internal decision or question handlers.
+fake::Client& run_prompt(World& world, bool gate, bool ask = true) {
+    auto o = prompt_rows();
+    auto& host = o.rows[0];
+    host.settings = w::OptionRow::randomizer;
+    if (ask) host.settings |= w::OptionRow::ask_rules;
+    host.rules = 2;
+    host.options = gate ? 9u : 25u; // Light / Full, without the character's start weapon
+    world.hub.prompt = o;
+    world.hub.hold_choices = true;
+    auto& c = at_gate(world, "lee", 2, [gate](SessionConfig& cfg) {
+        cfg.protocol = 64;
+        cfg.gate_form = gate;
+    });
+    c.input = press_a_at(c.session->tick() + 30);
+    check(world.run_until(5, [&] { return c.session->prompt().has_value(); }), "run: arrival prompt");
+    check(c.session->prompt()->form == (gate ? PromptForm::gate : PromptForm::loading), "run: correct arrival path");
+    key(c, dw4::pad_button::a, world.now);
+    check(c.session->prompt() && c.session->prompt()->in_step(), "run: opened Kim's row");
+    return c;
+}
+
+// The same LOOK_OF and MEMBER_INFO drive the arrival list and the open
+// player card. A change of appearance cannot move the cursor or accept a row.
+void live_member_looks() {
+    for (bool gate : {false, true}) {
+        World world;
+        auto& c = run_prompt(world, gate);
+        auto& s = *c.session;
+        auto row = s.prompt()->rows.front();
+        const auto info = [&](std::uint8_t flags) {
+            world.hub.send(2, w::Type::member_info, w::encode(w::MemberInfo{row.host, row.host_name, 5, flags}), world.now);
+        };
+        const auto show = [&](std::uint32_t bits) {
+            world.hub.send(2, w::Type::look_of, w::encode(w::LookOf{row.host, bits}), world.now);
+            world.run(.1);
+        };
+        const auto card = [&](bool others) { return look::card_style(s, row.host, row.host_name, others); };
+        info(w::MemberInfo::friend_);
+        show(0x53u);
+        check(look::host_style(s, row, true) == card(true) && look::name_ink(card(true)) == 0x6EB4FFFFu &&
+                  look::marks(card(true)) == 2, "the host and card show a friend's blue name, star and R");
+        check(look::host_style(s, row, false) == card(false) && !look::symbol(card(false)) &&
+                  (card(false) & look::randomizer) && look::name_ink(card(false)) == 0x6EB4FFFFu,
+              "hiding looks keeps the friend colour and R on both screens");
+        check(!look::card_style(s, row.host, "another", true), "a reused id cannot dress a different player's old card");
+        row.state = w::RowState::host_away;
+        check(look::host_style(s, row, true) == card(false), "a reconnecting host has no decoration");
+        row.state = w::RowState::joinable;
+        info(w::MemberInfo::friend_ | w::MemberInfo::party);
+        show(1);
+        check(look::host_style(s, row, true) == card(true) && look::name_ink(card(true)) == 0x7DE67DFFu &&
+                  look::marks(card(true)) == 1, "an expired look keeps the party's green and R");
+        row.relation = w::OptionRow::friends_in;
+        info(0);
+        show(0x14u);
+        check(look::host_style(s, row, true) == card(true) && look::symbol(card(true)) == 2 &&
+                  look::name_ink(card(true)) == 0x60C0A8FFu && !(card(true) & look::randomizer),
+              "a friend in the instance and its world rules do not change the host's own renewed look");
+        check(s.prompt() && s.prompt()->step == 0 && s.prompt()->cursor == 0 && world.hub.choices.empty(),
+              "look updates leave the open prompt alone");
+    }
+}
+
+void run_consent_arrival() {
+    constexpr auto a = dw4::pad_button::a, b = dw4::pad_button::b, down = dw4::pad_button::down;
+    for (bool gate : {false, true}) {
+        for (bool travel : {false, true}) {
+            World world;
+            auto& c = run_prompt(world, gate);
+            auto& s = *c.session;
+            const auto inst = s.inst(), visit = s.visit();
+            if (!travel) key(c, down, world.now);
+            key(c, a, world.now);
+            const auto* q = s.follow_prompt();
+            check(q && q->arrival && q->travel == travel && q->wid == 7 && q->host == 9 && q->name == "Kim" &&
+                      q->rules == 2 && q->options == (gate ? 9u : 25u) && q->cursor == 1, "run: ask about the selected row, default Back");
+            check(!s.follow_click(true, world.now + 0.49), "run: no early click");
+            s.prompt_input(a, world.now);
+            world.run(0.7);
+            s.prompt_input(a, world.now);
+            check(s.follow_prompt() && !s.follow_prompt()->released && world.hub.choices.empty(), "run: the held A cannot agree");
+            s.prompt_input(0, world.now);
+            key(c, a, world.now);
+            world.run(0.1);
+            check(!s.follow_prompt() && s.prompt() && s.prompt()->in_step() && world.hub.choices.empty(),
+                  "run: default Back goes back to the row without CHOICE");
+            key(c, a, world.now);
+            world.run(0.6);
+            s.prompt_input(0, world.now);
+            key(c, down, world.now);
+            key(c, b, world.now);
+            check(!s.follow_prompt() && s.prompt() && s.prompt()->in_step(), "run: B goes back even while Join is selected");
+            key(c, a, world.now);
+            world.run(0.6);
+            check(s.follow_prompt() && s.follow_prompt()->cursor == 1 && world.hub.choices.empty(), "run: a fresh question after Back");
+            if (travel) {
+                s.prompt_input(0, world.now);
+                key(c, down, world.now);
+                check(s.follow_prompt() && s.follow_prompt()->cursor == 0, "run: Down chooses Join");
+                key(c, a, world.now);
+            } else {
+                check(s.follow_click(true, world.now), "run: click Join");
+            }
+            check(!s.follow_click(true, world.now), "run: the same click cannot be repeated");
+            world.run(0.2);
+            check(world.hub.choices.size() == 1 && world.hub.party_ops.empty(), "run: exactly one CHOICE, no PARTY_OP");
+            const auto& choice = world.hub.choices.front();
+            check(choice.wid == 7 && choice.flags == w::PromptChoice::rules_accepted &&
+                      choice.choice == (travel ? w::ChoiceKind::travel : w::ChoiceKind::join), "run: consent belongs to the chosen route");
+            check(gate ? !world.hub.plans.empty() && choice.plan == world.hub.plans.front().plan && choice.inst == 0 && choice.visit == 0
+                       : choice.plan == 0 && choice.inst == inst && choice.visit == visit, "run: only for that plan or held barrier");
+            check(!s.follow_prompt() && !s.prompt(), "run: both questions cleared");
+        }
+        World world;
+        auto& c = run_prompt(world, gate, false);
+        key(c, a, world.now);
+        world.run(0.1);
+        check(!c.session->follow_prompt() && world.hub.choices.size() == 1 && world.hub.choices[0].flags == 0 &&
+                  world.hub.choices[0].choice == w::ChoiceKind::travel, "run: already accepted on this login, no new grant");
+    }
+}
+
+void run_consent_refresh() {
+    enum class Change { reorder, other_host, other_run, full, unreachable, removed, no_rows, menu_closed };
+    for (auto change : {Change::reorder, Change::other_host, Change::other_run, Change::full, Change::unreachable, Change::removed,
+                        Change::no_rows, Change::menu_closed}) {
+        World world;
+        const bool gate = change != Change::no_rows;
+        auto& c = run_prompt(world, gate);
+        auto& s = *c.session;
+        key(c, dw4::pad_button::a, world.now);
+        check(s.follow_prompt() && s.follow_prompt()->travel, "run refresh: Go to Kim waits for an answer");
+        const auto opened = s.follow_prompt()->shown_at;
+        world.run(0.6);
+        if (change == Change::menu_closed) {
+            c.engine.gate_menu = false;
+            world.run(0.2);
+            check(!s.follow_prompt() && !s.prompt() && world.hub.choices.size() == 1 &&
+                      world.hub.choices[0].choice == w::ChoiceKind::back && world.hub.choices[0].flags == 0,
+                  "run refresh: closing the underlying menu withdraws the plan even inside the question");
+            continue;
+        }
+        auto o = *world.hub.prompt;
+        o.flags = w::Options::refresh;
+        o.stage = "stag0101";
+        if (gate) o.plan = world.hub.plans.back().plan;
+        else {
+            o.inst = s.inst();
+            o.visit = s.visit();
+        }
+        switch (change) {
+        case Change::reorder: std::swap(o.rows[0], o.rows[1]); break;
+        case Change::other_host: ++o.rows[0].host; break;
+        case Change::other_run: o.rows[0].options = 25; break;
+        case Change::full:
+            o.rows[0].state = w::RowState::full;
+            o.rows[0].players = o.rows[0].taken = 4;
+            o.rows[0].travel = w::TravelState::busy; // generally choosable, but not a full row
+            break;
+        case Change::unreachable: o.rows[0].travel = w::TravelState::hub; break;
+        case Change::removed: o.rows.erase(o.rows.begin()); break;
+        case Change::no_rows:
+            o.preselected = w::Options::kNewInstance;
+            o.flags |= w::Options::nothing;
+            o.rows.clear();
+            break;
+        case Change::menu_closed: break;
+        }
+        world.hub.send(2, w::Type::options, w::encode(o), world.now);
+        world.run(0.2);
+        if (change == Change::reorder) {
+            check(s.follow_prompt() && s.follow_prompt()->shown_at == opened && s.prompt() && s.prompt()->cursor == 1,
+                  "run refresh: the same host and rules keep the original question");
+            check(s.follow_click(true, world.now), "run refresh: moved row remains selectable");
+            world.run(0.1);
+            check(world.hub.choices.size() == 1 && world.hub.choices[0].wid == 7 &&
+                      world.hub.choices[0].flags == w::PromptChoice::rules_accepted, "run refresh: only Kim, not the new first row");
+        } else {
+            check(!s.follow_prompt() && !s.follow_click(true, world.now),
+                  "run refresh: stale question discarded, change " + std::to_string(int(change)));
+            if (change == Change::no_rows) {
+                check(!s.prompt() && world.hub.choices.size() == 1 && world.hub.choices[0].choice == w::ChoiceKind::new_instance &&
+                          world.hub.choices[0].flags == 0, "run refresh: empty loading prompt resolves once without any grant");
+            } else {
+                check(s.prompt() && world.hub.choices.empty(), "run refresh: still at the gate without a grant");
+            }
+        }
+    }
+}
+
+// The FOLLOW request names a party member, the separate rules question names
+// the host of that member's world. /tp has a question but no follow request.
+void run_consent_follow() {
+    using O = w::FollowOp;
+    using K = w::PartyOpKind;
+    using R = w::FollowReason;
+    constexpr auto state = std::uint8_t(w::FollowState::rules);
+    World world;
+    auto& c = at_gate(world, "lee", 2, [](SessionConfig& cfg) { cfg.protocol = 64; });
+    c.engine.gate_menu = false;
+    auto& s = *c.session;
+    s.set_follow_popup(false); // suppress ordinary party offers, never a required rules question
+    const auto receive = [&](const w::Follow& m) {
+        world.hub.send(2, w::Type::follow, w::encode(m), world.now);
+        world.run(0.1);
+    };
+    const auto& ops = world.hub.party_ops;
+    const w::Follow status{O::status, 45, 10, 0, 0, state, R::none, 120, "Rin", "stag0101"};
+    const w::Follow ask{O::ask, 45, 9, 7, 96, state, R::none, 0, "Kim", "stag0101", 2, 25};
+    receive(ask);
+    check(!s.follow_prompt() && ops.empty(), "run follow: no question for a stale request");
+    receive(status);
+    check(s.follow_request() && s.follow_request()->cancellable() && s.follow_line().find("Randomizer") != std::string::npos,
+          "run follow: the request is waiting for consent");
+    auto bad = ask;
+    bad.options |= 256; // a private starting weapon is not a world option
+    receive(bad);
+    bad = ask;
+    bad.visit = 0;
+    receive(bad);
+    check(s.connected() && !s.follow_prompt() && ops.empty(), "run follow: invalid rules or missing question id ignored");
+    receive(ask);
+    const auto* q = s.follow_prompt();
+    check(q && !q->arrival && q->request == 45 && q->id == 96 && q->host == 9 && q->wid == 7 &&
+              q->name == "Kim" && q->options == 25 && q->rules == 2 && q->cursor == 1, "run follow: host, rules and Back");
+    const auto shown = q->shown_at;
+    check(!s.follow_click(true, world.now), "run follow: first click guarded");
+    world.run(0.6);
+    s.prompt_input(0, world.now);
+    key(c, dw4::pad_button::down, world.now);
+    receive(ask);
+    check(s.follow_prompt() && s.follow_prompt()->shown_at == shown && s.follow_prompt()->cursor == 0,
+          "run follow: the relay's repeated question does not reset the clock or selection");
+    key(c, dw4::pad_button::b, world.now);
+    world.run(0.1);
+    check(!s.follow_prompt() && ops.size() == 1 && ops.back().second == w::PartyOp{K::rules_no, 96, ""} &&
+              c.engine.homes == 0, "run follow: B replies No to the question, not to the request");
+    receive(ask);
+    check(!s.follow_prompt() && ops.size() == 1, "an ASK in flight after No does not reopen the popup");
+    receive({O::end, 45, 10, 0, 0, 0, R::stayed, 0, "Rin", "stag0101"});
+    check(!s.follow_request() && !Session::follow_end_text(R::stayed, "Rin", false).empty(), "run follow: stayed, no request left");
+
+    auto next = status;
+    auto second = ask;
+    next.id = second.id = 46;
+    second.visit = 97;
+    receive(next);
+    receive(second);
+    receive({O::end, 45, 10, 0, 0, 0, R::stayed, 0, "Rin", "stag0101"});
+    receive(ask);
+    check(s.follow_prompt() && s.follow_prompt()->id == 97, "run follow: stale END and ASK cannot replace the later question");
+    world.run(0.6);
+    check(s.follow_click(true, world.now), "run follow: accept the later question");
+    world.run(0.1);
+    check(ops.size() == 2 && ops.back().second == w::PartyOp{K::rules_yes, 97, ""} && c.engine.homes == 0,
+          "run follow: a Yes does not leave the lobby before the relay's DEPART");
+    receive({O::end, 46, 10, 0, 0, 0, R::moved_on, 0, "Rin", "stag0101"});
+
+    next.id = second.id = 47;
+    second.visit = 98;
+    receive(next);
+    receive(second);
+    world.run(0.6);
+    receive({O::end, 47, 10, 0, 0, 0, R::timed_out, 0, "Rin", "stag0101"});
+    check(!s.follow_prompt() && !s.follow_click(true, world.now) && ops.size() == 2,
+          "run follow: a matching END dismisses the pending question without answering");
+
+    const w::Follow tp{O::ask, 0, 9, 8, 201, state, R::none, 0, "Kim", "stag0101", 2, 9};
+    receive(tp);
+    check(!s.follow_request() && s.follow_prompt() && s.follow_prompt()->options == 9 && s.follow_prompt()->id == 201,
+          "run tp: a Light question without a party request");
+    world.run(0.6);
+    auto changed = tp;
+    changed.inst = 12;
+    changed.visit = 202;
+    receive(changed);
+    check(s.follow_prompt() && s.follow_prompt()->id == 202 && s.follow_prompt()->cursor == 1 && !s.follow_click(true, world.now),
+          "run tp: a new target gets a fresh guard and defaults to Back");
+    world.run(0.6);
+    s.prompt_input(0, world.now);
+    key(c, dw4::pad_button::right, world.now);
+    key(c, dw4::pad_button::a, world.now);
+    world.run(0.1);
+    check(ops.size() == 3 && ops.back().second == w::PartyOp{K::rules_yes, 202, ""} && c.engine.homes == 0 &&
+              world.hub.choices.empty(), "run tp: answer only the new question, no local teleport or gate choice");
+
+    changed.visit = 203;
+    receive(changed);
+    world.hub.drop(2);
+    world.run(0.3);
+    s.attach(world.hub.connect(2, "lee"), world.now, "t-lee-2");
+    world.run(0.6);
+    check(s.connected() && !s.follow_prompt() && !s.follow_click(true, world.now) && ops.size() == 3,
+          "run tp: an old popup cannot consent on a new connection");
+}
+
 void prompt_gate_form() {
     {
         // Nothing to choose: the press goes out one round trip later; the BARRIER names the plan.
@@ -2403,7 +2804,7 @@ void world_session() {
     World world;
     world.hub.co_arrival_hold = 3.0;
     world.hub.suggested_delay = 6;
-    w::Settings host_settings{1, 1, 0, 0, 4242, 1, 1, 0};
+    w::Settings host_settings{1, 1, 0, 1, {4242, 2, 9}};
     world.hub.shape_ok = [&](std::uint32_t member, w::BarrierOk& ok) {
         if (ok.decision == w::Decision::dissolve) {
             ok.owner = member;
@@ -2508,7 +2909,7 @@ int value(const std::map<std::int32_t, std::uint8_t>& values, std::int32_t key) 
 // with B's own story (the hub's room story: flag 20, key 1) by the replace.
 // `level`: the level cap of its BARRIER_OKs, for a player of `own_level`.
 fake::Client& guest_of_nine(World& world, std::uint32_t id = 2, const std::function<void(SessionConfig&)>& tweak = {},
-                            const dw4::engine::GuestLevel& level = {}, int own_level = 3) {
+                            const dw4::engine::GuestLevel& level = {}, int own_level = 3, w::Settings settings = {}) {
     dw4::engine::RoomStory host;
     host.flags[19] = 1;
     host.folder[4] = 1;
@@ -2517,13 +2918,14 @@ fake::Client& guest_of_nine(World& world, std::uint32_t id = 2, const std::funct
     world.hub.room_story.flags[20] = 1;
     world.hub.room_story.folder[1] = 1;
     world.hub.room_story.revision = 3;
-    world.hub.shape_ok = [host, level](std::uint32_t member, w::BarrierOk& ok) {
+    world.hub.shape_ok = [host, level, settings](std::uint32_t member, w::BarrierOk& ok) {
         if (ok.decision == w::Decision::dissolve) {
             ok.owner = member;
             ok.story_mode = w::StoryMode::replace;
             return;
         }
         ok.guest_level = level;
+        ok.settings = settings;
         ok.wid = 7;
         ok.host = 9;
         ok.owner = 9;
@@ -2644,10 +3046,24 @@ void chat_session() {
               world.hub.chat_sends[0].second.text == "hello room" && world.hub.chat_sends[0].second.target.empty(),
           "CHAT_SEND say with the cleaned line");
     const auto req0 = world.hub.chat_sends[0].second.req;
+    world.hub.send(2, w::Type::look_of, w::encode(w::LookOf{2, 0x153}), world.now);
+    world.hub.send(2, w::Type::look_of, w::encode(w::LookOf{1, 0x3D3}), world.now);
+    world.hub.send(2, w::Type::entrance_of, w::encode(w::EntranceOf{2}), world.now);
     world.hub.send(2, w::Type::chat, w::encode(w::Chat{w::ChatChannel::room, w::Chat::own, 2, "lee", "", "hello room"}), world.now);
+    world.hub.send(2, w::Type::look_of, {1, 2, 3}, world.now);
+    world.hub.send(2, w::Type::entrance_of, {1}, world.now);
     answer(req0, w::ChatResultCode::done);
     world.run(6.0);
     check(chat_count(s, "lee: hello room") == 1 && chat_count(s, chat::kNotSent) == 0, "the echo in the log, answered");
+    check(s.extra_gestures() && s.own_style() == 0x153 && s.style(1) == 0xD3, "look bits are private and a malformed style is harmless");
+    check(s.take_entrances() == std::vector<std::uint32_t>{2} && s.take_entrances().empty(), "an entrance is consumed once");
+    world.hub.send(2, w::Type::look_of, w::encode(w::LookOf{2, 1}), world.now);
+    world.run(.2);
+    check(!s.extra_gestures() && s.own_style() == 1, "an expired look keeps the mode mark");
+    bool preserved = false;
+    for (const auto& line : s.chat_log().lines())
+        if (line.text == "hello room" && line.style == 0x53) preserved = true;
+    check(preserved, "a change leaves the old chat line alone");
     // A whisper nobody can get: "kim is not available.".
     check(s.chat_enter("/w Kim psst", world.now), "a whisper");
     world.run(0.2);
@@ -3191,17 +3607,20 @@ void restart_at_home() {
 // replace, no own settings); a guest's way home is the DISSOLVE the relay
 // would give: the own settings and the own story in place of the host's.
 void fallback_in_world() {
+    const w::Settings full{1, 1, 0, 1, {4242, 2, 25}};
     {
         World world;
         world.hub.co_arrival_hold = 0.3;
         world.hub.suggested_delay = 6;
-        auto& b = guest_of_nine(world);
+        auto& b = guest_of_nine(world, 2, {}, {}, 3, full);
+        check(b.session->mixed_world(), "normal guest in a Full world");
         world.hub.answer_barriers = false;
         b.engine.own_settings_set_back = false;
         const int replaces = b.engine.story_replaces;
         b.input = press_in({{"stag0101", b.session->tick() + 30}}, fake::kExitButton);
         check(world.run_until(5, [&] { return b.session->mode() == Mode::parked; }), "B parked at its field exit");
         check(world.run_until(10, [&] { return b.engine.stage() == "stag0102" && b.session->mode() == Mode::solo; }), "B's own NEW after the timeout");
+        check(b.session->mixed_world() && b.engine.last_barrier_settings == full, "local NEW keeps the host's Full rules and seed");
         check(b.session->wid() == 7 && b.session->host() == 9 && b.session->in_instance() && !b.session->is_host() &&
                   b.session->visit_owner() == std::make_pair(std::uint32_t(9), std::uint8_t(1)) && !b.session->holds_own_story(),
               "still a guest in 9's instance");
@@ -3214,13 +3633,15 @@ void fallback_in_world() {
         World world;
         world.hub.co_arrival_hold = 0.3;
         world.hub.suggested_delay = 6;
-        auto& b = guest_of_nine(world);
+        auto& b = guest_of_nine(world, 2, {}, {}, 3, full);
+        check(b.session->mixed_world(), "normal guest in a Full world");
         world.hub.answer_barriers = false;
         b.engine.own_settings_set_back = false;
         const int replaces = b.engine.story_replaces;
         b.engine.home(b.session->present()); // (the gate disc: a departure into stagML11)
         check(world.run_until(5, [&] { return b.session->mode() == Mode::parked; }), "B parked at its barrier home");
         check(world.run_until(10, [&] { return b.engine.stage() == "stagml11" && b.session->mode() == Mode::solo; }), "B home after the timeout");
+        check(!b.session->mixed_world() && !b.engine.last_barrier_settings.run.active(), "timeout home leaves the host rules behind");
         check(b.session->wid() == 0 && b.session->host() == 0 && b.session->holds_own_story(), "home, on the own story");
         check(b.engine.story_replaces == replaces + 1 && b.engine.own_settings_set_back && value(b.engine.story.flags, 19) == 0 &&
                   value(b.engine.story.flags, 20) == 1 && value(b.engine.story.folder, 4) == 0,
@@ -6368,6 +6789,9 @@ void staff_session() {
         auto& a = world.add("kim", 1);
         check(world.run_until(5, [&] { return a.session->mode() == Mode::solo && a.session->hub(); }), "kim is in the title's hub group");
         world.run(0.5);
+        world.hub.send_staff_load(1, 804, 21, world.now);
+        world.run(0.5);
+        check(a.engine.spawn_reads.empty() && world.hub.staff_loads.empty(), "no reads in the lobby");
         world.hub.send_staff_op(1, 40, 6, {0, 0, 0, 0}, world.now);
         world.run(0.5);
         check(a.engine.staff_calls.empty() && dones(world.hub, 40).empty(), "an op in a UI stage waits, unanswered");
@@ -6453,6 +6877,22 @@ void staff_session() {
         auto& b = guest_of_nine(world);
         world.run(2.0);
         check(b.session->mode() == Mode::solo && !b.session->hub(), "lee leads a field group alone");
+        using dw4::engine::SpawnRead;
+        world.hub.send_staff_load(2, 805, 21, world.now, true);
+        world.run(0.5);
+        check(b.engine.spawn_reads.empty() && world.hub.staff_loads.empty(), "no reads across stage visits");
+        b.engine.spawn_read = SpawnRead::pending;
+        const auto load = world.hub.send_staff_load(2, 806, 22, world.now);
+        world.run(0.5);
+        check(!b.engine.spawn_reads.empty() && b.engine.spawn_reads.front() == 22 && world.hub.staff_loads.empty(), "the read is still pending");
+        b.engine.spawn_read = SpawnRead::ready;
+        world.run(0.5);
+        check(world.hub.staff_loads == std::vector<w::StaffLoaded>{{load.inst, load.visit, load.id, 0}}, "one report of a completed read");
+        b.engine.spawn_read = SpawnRead::failed;
+        world.hub.send_staff_load(2, 807, 23, world.now);
+        world.run(0.5);
+        check(world.hub.staff_loads.size() == 2 && world.hub.staff_loads.back() == w::StaffLoaded{load.inst, load.visit, 807, 2} &&
+              b.engine.staff_calls.empty(), "a failed read is reported without a staff action");
         world.hub.send_staff_op(2, 51, 6, {0, 0, 0, 0}, world.now);
         world.run(0.5);
         check(b.engine.staff_calls.empty() && only(world.hub, 51, "lee", {51, moved, 0, 0}),
@@ -6633,6 +7073,7 @@ int main(int argc, char** argv) {
         presence2_session();
         presence2_smooth();
         presence2_walk();
+        presence2_gestures();
         presence2_departure();
         std::cout << "the AFK mark\n";
         away_mark();
@@ -6674,6 +7115,11 @@ int main(int argc, char** argv) {
         world_session();
         std::cout << "world: the members in the slots (name tags)\n";
         slot_names();
+        std::cout << "world: consent to Randomizer rules\n";
+        live_member_looks();
+        run_consent_arrival();
+        run_consent_refresh();
+        run_consent_follow();
         std::cout << "world: the arrival prompt, gate form\n";
         prompt_gate_form();
         std::cout << "world: the arrival prompt's second step (JT4)\n";

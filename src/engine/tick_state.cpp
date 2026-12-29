@@ -30,7 +30,7 @@ void serialize(StateArchive& a, BonusRates& v);       // save_state.cpp
 void serialize(StateArchive& a, GuestLevel& v);       // save_state.cpp
 void serialize(StateArchive& a, StaffState& v);       // save_state.cpp (0.2.6)
 void serialize(StateArchive& a, PersonalSession& v);  // save_state.cpp
-void serialize_system(StateArchive& a, GameSystem& v, bool extra); // save_state.cpp
+void serialize_system(StateArchive& a, GameSystem& v, bool extra, bool online); // save_state.cpp
 
 namespace {
 
@@ -45,7 +45,8 @@ namespace {
 // (ModelRam::staff_spawned), two bytes per model RAM; and the level sync: the
 // order in the online rules, and per player slot its cap, its own maxima and
 // its own technique list.
-constexpr std::uint32_t kTickLayout = 4;
+// Snapshot 50 starts a new tick series. Its run and reserved length are in the shared Cheats archive.
+constexpr std::uint32_t kTickLayout = 1;
 constexpr std::uint32_t kMagic = 0x54345744; // "DW4T"
 
 // Section tags (fixed order).
@@ -479,7 +480,11 @@ void Engine::tick_engine(TickArchive& a, std::optional<std::uint8_t> authorized_
     a.io(loader_teardown_);
     a.io(loader_common_);
     a.io(loader_fast_);
-    a.io(cheats_);
+    a.io(play_rules_);
+    // Keep an invalid or private character run out of the live engine
+    // even if the caller inspects it after a checkpoint was rejected.
+    auto incoming_cheats = cheats_;
+    a.io(incoming_cheats);
     a.io(flags_);
     a.io(counters_);
     a.io(common_queue_);
@@ -500,6 +505,11 @@ void Engine::tick_engine(TickArchive& a, std::optional<std::uint8_t> authorized_
         const auto mask = authorized_kuzuhamon.value_or(online_.kuzuhamon);
         if (rules.enabled != online_.enabled || rules.kuzuhamon != mask || (rules.kuzuhamon & ~rules.present))
             throw TickStateError("engine", "unapproved extra Digimon permissions");
+        const auto& run = incoming_cheats.randomizer;
+        if (rules.enabled && (run != cheats_.randomizer ||
+                              randomizer::check_world(run.rules, run.seed, run.options) != randomizer::OptionFault::none))
+            throw TickStateError("engine", "invalid randomizer world in online tick state");
+        cheats_ = incoming_cheats;
         online_ = std::move(incoming);
     }
     a.io(online_.bonus); // protocol 59, snapshot 48
@@ -911,6 +921,13 @@ void Engine::rerun(const TopologyEntry& e) {
     case TopologyEntry::window_copy:
         if (!make_window_copy(e.text, e.a, e.b)) throw TickStateError("topology", "the window copy " + e.text + " has no RAM");
         break;
+    case TopologyEntry::spawn_donor:
+        // Only the fixed table can select a package. A journal entry from
+        // another member is never interpreted as an asset path.
+        if (e.a < 0 || e.a >= int(kSpawnModels.size()) || e.text != kSpawnModels[std::size_t(e.a)] ||
+            !e.text2.empty() || e.b != 0 || !needs_spawn_donor(e.a) || !load_spawn_donor(e.a))
+            throw TickStateError("topology", "invalid staff donor");
+        break;
     case TopologyEntry::line_copies:
         if (auto* texts = get<TextCtlManager>()) texts->replay_copies(*this, e.b, e.a, e.text, e.text2);
         break;
@@ -980,7 +997,7 @@ std::vector<std::uint8_t> Engine::save_tick_state(TickForm form) {
     section(kSystem, [&](TickArchive& a) {
         auto* sys = get<GameSystem>();
         a.io(sys->registered_);
-        serialize_system(a, *sys, extra_forms_enabled());
+        serialize_system(a, *sys, extra_forms_enabled(), online_.enabled);
     });
     section(kMessenger, [&](TickArchive& a) { messenger_.tick_state(a); });
     section(kDemo, [&](TickArchive& a) { demo_.tick_state(a); });
@@ -1076,7 +1093,7 @@ void Engine::apply_tick_state(std::span<const std::uint8_t> bytes, std::optional
         // A malformed checkpoint must never leave a rejected form in RAM.
         auto incoming = *sys;
         a.io(incoming.registered_);
-        serialize_system(a, incoming, extra_forms_enabled());
+        serialize_system(a, incoming, extra_forms_enabled(), online_.enabled);
         if (!playable_forms::admissible(incoming, online_.kuzuhamon))
             throw TickStateError("system", "unapproved extra Digimon progression");
         *sys = std::move(incoming);

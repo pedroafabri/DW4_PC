@@ -4,6 +4,7 @@
 // windows shared by the status pages.
 
 #include "dw4/engine/managers.hpp"
+#include "dw4/engine/quick_menus.hpp"
 #include "playable_forms.hpp"
 
 #include <algorithm>
@@ -49,6 +50,18 @@ struct SubWindowManager::Window {
     // that shows weapons itself overrides it (make_weapon_row) and tests its
     // own state there; it reads through the const player_slot and find_child
     // and changes nothing.
+    virtual std::optional<ItemDevice> described_device(const Engine& engine) const {
+        if (!running || state >= 2) return {};
+        for (auto child = children.rbegin(); child != children.rend(); ++child)
+            if (auto device = (*child)->described_device(engine)) return device;
+        return {};
+    }
+    virtual int techniques_player() const {
+        if (!running || state >= 2) return -1;
+        for (auto child = children.rbegin(); child != children.rend(); ++child)
+            if (const int slot = (*child)->techniques_player(); slot >= 0) return slot;
+        return -1;
+    }
     virtual std::optional<WeaponRow> weapon_row(const Engine& engine) const {
         if (state >= 2) return std::nullopt;
         for (auto child = children.rbegin(); child != children.rend(); ++child)
@@ -276,6 +289,12 @@ struct SubWindowManager::Window {
                                    : (stick & pad_direction::negative_x) || (buttons & pad_button::left);
         const bool vertical = (pad.left_directions.held & (pad_direction::positive_y | pad_direction::negative_y)) != 0;
         if (!pressed || vertical) return false;
+        if (quick_menus::enabled(engine) && pages > 1 && (right ? page == pages - 1 : page == 0)) {
+            page = right ? 0 : pages - 1;
+            model(engine, "i_stcursorleft", 0, right ? "SQ_HIDE" : "SQ_SELECT");
+            model(engine, "i_stcursorright", 0, right ? "SQ_SELECT" : "SQ_HIDE");
+            return true;
+        }
         if (right) {
             if (page >= pages - 1) return false;
             ++page;
@@ -355,6 +374,15 @@ struct Select : Window {
     Vec3f position{};
     bool no_cancel{};
     std::vector<std::uint8_t> enabled;
+    // The same page and line, but marking a favorite can change the sale
+    // permission in either direction. Refresh the actual cursor too.
+    void refresh_enabled(Engine& engine, const std::vector<std::uint8_t>& rows) {
+        enabled = rows;
+        const Messenger::PortOnly port_only(engine.messenger());
+        Packet p;
+        p.bools = enabled;
+        engine.messenger().send(engine, "SELECTCTRL", cursor, player, "ENABLELINES", p);
+    }
     virtual void open(Engine& engine) = 0;
     void update(Engine& engine) override {
         auto& messenger = engine.messenger();
@@ -503,6 +531,7 @@ struct DeviceList : Window {
     // equipped; a chip, an equipped or an unidentified device answers
     // CURSOR_NG. The parent reads quick when the list waits in sub 2.
     bool quick_equip{};
+    static constexpr int kAutoEquip = GameSystem::kFolderDevices; // outside the valid folder indices
     int quick = -1;
     // Port (docs/ROUND_WEAPON_NOTES.md; off for every list of the original
     // but the bank's deposit): greys a folder weapon that may not leave the
@@ -605,15 +634,17 @@ struct DeviceList : Window {
         }
     }
     bool turn(Engine& engine, bool right) { return turn_list_page(engine, page, pages, right); }
-    // START > Folder only. Read the owner's ordinary pad so LAN, online
-    // and replay all mark the same copy, including after a page turn.
+    // Read the owner's pad so LAN, online and replay mark the same copy,
+    // including after a page turn. The bank's deposit shows the folder.
     bool take_favorite(Engine& engine) {
         const auto& pad = engine.pads()[std::size_t(engine.pad_reader_slot(player, player))];
         if (!(pad.buttons.trigger & pad_button::x)) return false;
         auto* p = player_slot(engine);
         const int at = hovered();
-        if (!p || bank || selection < 0 || selection >= 12 || at < 0 || at >= int(p->devices.size())) return false;
-        auto& d = p->devices[std::size_t(at)];
+        if (!p || selection < 0 || selection >= 12 || at < 0) return false;
+        auto& items = bank ? p->bank_devices : p->devices;
+        if (at >= int(items.size())) return false;
+        auto& d = items[std::size_t(at)];
         d.favorite = !d.favorite;
         textset(engine, "STWINFONT16", lines[selection], d.favorite ? "F" : " ");
         return true;
@@ -621,16 +652,17 @@ struct DeviceList : Window {
     // Port (quick_equip): Y on the idle cursor's line.
     void take_quick(Engine& engine, const Select& select) {
         const auto& pad = engine.pads()[std::size_t(engine.pad_reader_slot(player, player))]; // (as turn)
-        if (!(pad.buttons.trigger & pad_button::y)) return;
+        const bool automatic = pad.buttons.trigger == pad_button::z;
+        if (!automatic && !(pad.buttons.trigger & pad_button::y)) return;
         const auto* devices = folder(engine);
         const int at = hovered();
         const ItemDevice* d = devices && at >= 0 && at < int(devices->size()) ? &(*devices)[std::size_t(at)] : nullptr;
         // (Sends of the port alone: the original reads no Y here.)
         const Messenger::PortOnly port_only(engine.messenger());
         Packet p;
-        if (d && d->type >= 0 && d->type <= 2 && !d->flag && !unknown(*d)) {
+        if (d && (automatic || (d->type >= 0 && d->type <= 2 && !d->flag && !unknown(*d)))) {
             engine.messenger().send(engine, "SELECTCTRL", select.cursor, player, "DECIDE", p);
-            if (!p.bools.empty() && p.bools[0]) quick = at;
+            if (!p.bools.empty() && p.bools[0]) quick = automatic ? kAutoEquip : at;
             return;
         }
         p.strings.emplace_back("CURSOR_NG");
@@ -699,8 +731,21 @@ struct DeviceList : Window {
                     Packet idle;
                     engine.messenger().send(engine, "SELECTCTRL", select->cursor, player, "ISFO2TOP", idle);
                     if (idle.bools.empty() || idle.bools[0]) return;
+                    const bool at_bank = (bank || keep_weapon) && quick_menus::enabled(engine);
+                    if ((quick_equip || at_bank) && take_favorite(engine)) return;
+                    if (bank && at_bank) {
+                        const auto& pad = engine.pads()[std::size_t(engine.pad_reader_slot(player, player))];
+                        if (pad.buttons.trigger & pad_button::y) {
+                            if (auto* p = player_slot(engine)) {
+                                quick_menus::sort_bank(*p);
+                                page_lines(engine);
+                                select->refresh_enabled(engine, decide);
+                                fill(engine, true, true);
+                            }
+                            return;
+                        }
+                    }
                     if (quick_equip) {
-                        if (take_favorite(engine)) return;
                         take_quick(engine, *select);
                         if (quick >= 0) return;
                     }
@@ -739,6 +784,17 @@ struct DeviceList : Window {
             add_select(engine, last_line);
             next_state(1);
         }
+    }
+    // fill() has updated the description only when the cursor has settled.
+    // In particular a cancelled cursor on page two is not page one's last row.
+    std::optional<ItemDevice> described_device(const Engine& engine) const override {
+        if (!running || state != 1 || sub != 1 || selection < 0 || selection >= 12 || selection != last) return {};
+        const auto* items = folder(engine);
+        const int at = 12 * page + selection;
+        if (!items || at < 0 || std::size_t(at) >= items->size()) return {};
+        const auto& d = (*items)[std::size_t(at)];
+        if (d.type < 0 || d.type > 3 || d.record < 0 || unknown(d) || (d.type == 3 && d.record == 185)) return {};
+        return d;
     }
     // The weapon under the cursor (subwnd.cpp).
     std::optional<WeaponRow> weapon_row(const Engine& engine) const override;

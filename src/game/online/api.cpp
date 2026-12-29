@@ -96,9 +96,10 @@ int visibility_index(const std::string& name) {
 const char* visibility_key(int index) { return index == 1 ? "friends" : index == 2 ? "private" : "public"; }
 
 namespace {
-std::string entry_body(int box, int protocol, std::uint64_t data_hash, const std::string& client_version) {
+std::string entry_body(int box, std::int64_t character, int protocol, std::uint64_t data_hash, const std::string& client_version) {
     std::string body = "{";
     if (box > 0) body += "\"box\":" + std::to_string(box) + ",";
+    if (character > 0) body += "\"character\":" + std::to_string(character) + ",";
     return body + "\"protocol\":" + std::to_string(protocol) + ",\"dataHash\":" + std::to_string(data_hash) +
            ",\"clientVersion\":" + json::quote(client_version) + "}";
 }
@@ -120,11 +121,11 @@ OnlinePrefs prefs_of(const json::Value& prefs, const json::Value& settings) {
 }
 } // namespace
 
-HttpRequest world_enter_request(int box, int protocol, std::uint64_t data_hash, const std::string& client_version) {
-    return post("/world/enter", entry_body(box, protocol, data_hash, client_version));
+HttpRequest world_enter_request(int box, int protocol, std::uint64_t data_hash, const std::string& client_version, std::int64_t character) {
+    return post("/world/enter", entry_body(box, character, protocol, data_hash, client_version));
 }
-HttpRequest world_ticket_request(int protocol, std::uint64_t data_hash, const std::string& client_version) {
-    return post("/world/ticket", entry_body(0, protocol, data_hash, client_version));
+HttpRequest world_ticket_request(int protocol, std::uint64_t data_hash, const std::string& client_version, int box, std::int64_t character) {
+    return post("/world/ticket", entry_body(box, character, protocol, data_hash, client_version));
 }
 HttpRequest world_leave_request() { return post("/world/leave", ""); }
 HttpRequest world_counts_request() {
@@ -209,7 +210,15 @@ std::optional<WorldEntry> parse_world_entry(const HttpResponse& response) {
     e.role = (*v)["role"].str().value_or("player");
     e.relay_role = (*v)["relayRole"].str().value_or("member");
     if (const auto box = (*v)["box"].i64(); box && *box >= 1 && *box <= 4) e.box = int(*box);
+    e.character = std::max<std::int64_t>(0, (*v)["character"].i64().value_or(0));
     e.prefs = prefs_of((*v)["prefs"], (*v)["settings"]);
+    const auto& run = (*v)["characterRun"];
+    if (e.protocol >= 64 || run.kind == json::Value::Kind::object) {
+        auto seed = run["seed"].u64(), rules = run["rules"].u64(), options = run["options"].u64();
+        if (!seed || *seed > 0x7fffffffu || !rules || *rules > 255 || !options || *options > 0xffffffffu) return std::nullopt;
+        e.run = {std::uint32_t(*seed), std::uint8_t(*rules), std::uint32_t(*options)};
+        if (!wire::valid_run(e.run, true) || (e.run.active() && !e.character)) return std::nullopt;
+    }
     return e;
 }
 
@@ -293,6 +302,10 @@ std::optional<OnlinePrefs> parse_online_prefs(const HttpResponse& response) {
     return prefs_of(*v, *v);
 }
 
+bool opened(const WorldEntry& entry, int box, std::int64_t character) {
+    return entry.box == box && (!character || entry.character == character);
+}
+
 std::optional<std::string> parse_ticket(const HttpResponse& response) {
     const auto v = body_of(response);
     if (!v) return std::nullopt;
@@ -300,6 +313,10 @@ std::optional<std::string> parse_ticket(const HttpResponse& response) {
     if (!t || t->empty()) t = (*v)["ticket"].str();
     if (!t || t->empty()) return std::nullopt;
     return t;
+}
+
+std::string other_protocol_text(int protocol) {
+    return "The server runs another version of the game's online protocol (this game's is " + std::to_string(protocol) + "): the game or the server needs an update.";
 }
 
 std::string problem_text(const HttpResponse& response) {

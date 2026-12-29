@@ -43,12 +43,13 @@ class LexiconPictures;
 class LexiconTexts;
 class RunTracker;
 struct ModInfo;
+struct GestureUi;
 struct OnlineUiState;
 struct RoomLive;
 struct TexturePackPanel;
 
 // A line of text a page shows as it is, in a tone.
-enum class InfoTone : std::uint8_t { normal, dim, warn, error, ok };
+enum class InfoTone : std::uint8_t { normal, dim, warn, error, ok, violet };
 struct InfoLine {
     InfoTone tone = InfoTone::dim;
     std::string text;
@@ -75,6 +76,13 @@ struct F1Actions {
     std::function<std::vector<InfoLine>()> preset_notes;          // the randomizer's coloured lines under the preset
     std::function<bool()> loading_fast;                           // as shown (LAN: the host's; an online world: the offline choice)
     std::function<void(bool fast)> set_loading;                   // [gameplay] loading, from the next stage change (a session keeps its own)
+    // The Play rows (play_options.hpp): what a row shows, why it is locked
+    // (null: it is not), its choice, and the play rules of the running stage
+    // (engine::Engine::play_rules).
+    std::function<bool(const PlayRow& row)> play_shown;
+    std::function<const char*(const PlayRow& row)> play_lock;
+    std::function<void(const PlayRow& row, bool on)> set_play;
+    std::function<std::uint8_t()> play_rules;
     std::function<bool()> net_active;                             // a direct session runs
     std::function<bool()> online_room;                            // a world (room) session runs
     // Lobby fast travel's second way in (dw4/engine/lobby_travel.hpp): the
@@ -152,6 +160,8 @@ struct F1Actions {
     std::function<online::OnlineLobby*()> online_lobby;
     OnlineUiState* online_ui = nullptr;
     std::function<const RoomLive*()> room_live;
+    // The gestures (gesture_ui.hpp): this pass's buttons and what they ask for.
+    GestureUi* gestures = nullptr;
     // The LAN page (lan_page.hpp): its form and requests (game_main carries
     // them out), this pass's facts (the session, the locks, a running game).
     lan::LanPage* lan = nullptr;

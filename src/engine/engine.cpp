@@ -1,3 +1,4 @@
+#include "dw4/engine/trip_bank.hpp"
 #include "dw4/engine/engine.hpp"
 #include "dw4/sim_math.hpp"
 #include "dw4/sim_format.hpp"
@@ -255,6 +256,18 @@ std::size_t Messenger::dispatch(Engine& engine, std::string_view category, std::
     // member's own copies, its slot, or nobody (SEAMLESS.md 5.3; never offline).
     std::string scoped_name;
     if (engine.scene_scope() >= 0 && !engine.scope_message(category, name, index, command, packet, scoped_name)) return 0;
+    // A donor installed by /spawn does not add a free target for a
+    // sleeping generator or for a stage script (including index -2).
+    if (name && category == "MODELCTRL" && engine.spawn_donor(*name) &&
+        (command == "SEARCH" || command == "GENERATE" || command == "GENERATE_NDSP" || command == "FIND_SPACE") &&
+        !engine.staff_caller()) {
+        if (command == "SEARCH") {
+            packet.bools.push_back(false);
+            packet.ints.push_back(0);
+            if (model) objects_.append(false);
+        }
+        return 0;
+    }
     if (command == "SEARCH") {
         // 0x80305AE0..0x80305C40: a bool (any row) and the count answer.
         const auto n = count(category, name, index);
@@ -674,6 +687,11 @@ void Engine::set_display_text(std::shared_ptr<const i18n::GameTextCatalog> catal
 
 void Engine::request_stage(std::string name) {
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    // Before the barrier takes a copy of the slot, including departures
+    // requested by travel or a redirect instead of a stage script.
+    if (!name.empty() && lobby_rule(play_rule::kStowBits) && !hub_stage(name))
+        if (auto* sys = get<GameSystem>())
+            for (int i = 0; i < 4; ++i) trip_bank::depart(*this, sys->players[std::size_t(i)], i);
     pending_stage_ = std::move(name);
 }
 
@@ -689,6 +707,8 @@ std::string Engine::loader_state() const {
 
 void Engine::attach_scene_root(Node* root) {
     if (!root) return;
+    if (spawn_registering_)
+        if (auto* layers = get<LayerManager>(); layers && layers->adopt(root)) return;
     if (std::find(global_root_.children.begin(), global_root_.children.end(), root) != global_root_.children.end()) return;
     global_root_.children.push_back(root);
 }
@@ -777,6 +797,12 @@ void Engine::begin_stage_load(const StageSnapshot* restoring) {
     lua_infos_.clear();
     common_queue_.clear();
     randomizer_pool_.clear();
+    spawn_cache_.reset();
+    spawn_donors_.clear();
+    spawn_scripts_loaded_.clear();
+    spawn_scripts_.clear();
+    registered_infos_.clear();
+    registered_parts_.clear();
     randomizer_donors_.clear();
     donor_infos_.clear();
     donor_starters_.clear();
@@ -814,6 +840,19 @@ void Engine::begin_stage_load(const StageSnapshot* restoring) {
     // cheats are in place by now).
     loader_fast_ = cheats_.fast_loading;
     if (loader_fast_ && std::getenv("DW4_TRACE_LOADER")) log("loader: fast loading");
+    play_rules_ = cheats_.play_rules;
+    if (!restoring) {
+        if (auto* sys = get<GameSystem>()) {
+            const bool home = hub_stage(next);
+            for (int i = 0; i < 4; ++i) {
+                auto& player = sys->players[std::size_t(i)];
+                player.hp_rest = player.mp_rest = 0;
+                if (home) trip_bank::home(player);
+                else if (player.stow_if_redirected) trip_bank::depart(*this, player, i);
+            }
+        }
+        grant_story_forms();
+    }
     // What survives into this stage, for save states.
     StageSnapshot snapshot;
     snapshot.stage = next;
@@ -866,8 +905,8 @@ void Engine::restore(const StageSnapshot& snapshot, std::uint8_t authorized_kuzu
             (snapshot.system && !playable_forms::admissible(*static_cast<const GameSystem*>(snapshot.system.get()),
                                                            snapshot.online.kuzuhamon)))
             throw std::runtime_error("Unapproved extra Digimon in online snapshot.");
-    } else if (snapshot.extra_forms_enabled && (!extra_forms_enabled_ || online_.enabled)) {
-        throw std::runtime_error("This state requires the extra Digimon pack in an offline game.");
+    } else if (snapshot.extra_forms_enabled && online_.enabled) {
+        throw std::runtime_error("An offline state with the extra Digimon form cannot run online.");
     }
     // The load step's managers run here too (6.12: every entry into the
     // simulation under the MXCSR the engine expects; a no-op by default).
@@ -908,6 +947,7 @@ void Engine::restore(const StageSnapshot& snapshot, std::uint8_t authorized_kuzu
         sys->registered_ = false;
     }
     if (online_.enabled) sync_online_forms();
+    else check_story_forms();
     if (auto* sound = get<SoundManager>()) sound->restore(*this, snapshot.sound);
     // The managers run on until the loader's state 0 clears beSystem +0x2C,
     // some fields after the change.
@@ -946,6 +986,13 @@ std::uint64_t Engine::fingerprint() {
     mix_value(loader_skip_);
     mix_value(loader_file_.booked);
     mix_value(stage_active_);
+    // LAN and online peers must agree on the new rules before a wave or
+    // item exposes a difference. Old replays keep their old fingerprint.
+    if (const auto& run = cheats_.randomizer; run.rules == randomizer::kRulesPlaces) {
+        mix_value(run.seed);
+        mix_value(run.rules);
+        mix_value(run.options);
+    }
     for (const auto& [key, value] : flags_) {
         mix_value(key);
         mix_value(value);
@@ -1024,6 +1071,12 @@ bool Engine::load_common_now(const std::string& logical_path) {
 // manager that took it).
 void Engine::register_info(const ObjectView& info) {
     static const bool trace = std::getenv("DW4_TRACE_INFOS") != nullptr;
+    // Keep the identifiers, not a second copy of the loaded documents.
+    // The stage's deferred list is gone by the time a staff command runs.
+    if (online_.enabled) {
+        registered_infos_.emplace(info.type(), std::string(info.str(2)));
+        if (info.type() == "igSceneInfo") registered_parts_.emplace(info.document(), info.reference());
+    }
     // 8028A7DC offers the info to every module's +0x6C (802F251C) until one
     // takes it; a module takes only infos whose meta is exactly its own
     // (+0x80 == the info's +0x58). No module has the plain igInfo meta (its
@@ -1988,11 +2041,26 @@ const std::map<std::uint64_t, std::int64_t>& clock_file() {
 }
 } // namespace
 
-void Engine::step(const std::array<PadSample, 4>& samples, bool legacy_controls, bool travel, bool repairs) {
+bool Engine::skip_film() const {
+    if (online_.enabled) return own_skip_film_ && std::popcount(unsigned(online_.present)) == 1;
+    return (play_rules_ & play_rule::kSkipFilm) != 0;
+}
+
+void Engine::step(const std::array<PadSample, 4>& pads, bool legacy_controls, bool travel, bool repairs) {
     const detail::MxcsrGuard mxcsr;
     legacy_controls_ = legacy_controls && !online_.enabled;
     travel_allowed_ = travel;
     repairs_ = repairs;
+    // The aim help's bit is no button: it goes into the step's flags and out of
+    // the samples before anything reads them (a chord check, the console reset,
+    // the pads a barrier keeps).
+    std::array<PadSample, 4> samples = pads;
+    for (int slot = 0; slot < 4; ++slot) {
+        auto& pad = samples[std::size_t(slot)];
+        const bool plays = online_.enabled ? ((online_.present & ~online_.leaving) >> slot & 1) != 0 : pad.connected;
+        aim_help_[std::size_t(slot)] = plays && (pad.buttons & pad_button::aim) != 0;
+        pad.buttons &= ~pad_button::aim;
+    }
     if (!online_.enabled) {
         step_impl(samples);
         return;
@@ -2214,7 +2282,7 @@ bool Engine::main_lobby() const {
     return stage == "stagml02" || stage == "stagml11" || stage == "stagml12" || stage == "stagml13";
 }
 
-TraversalContext Engine::frame_context(std::vector<DrawItem>* out, FrameCamera& camera, Vec4f& clear_color) {
+TraversalContext Engine::frame_context(std::vector<DrawItem>* out, FrameCamera& camera, Vec4f& clear_color, const PictureOverrides* overrides) {
     clear_color = {0, 0, 0, 1};
     if (auto* bk = get<BkColorManager>()) clear_color = bk->color();
     if (auto* cam = get<CameraManager>()) cam->frame_camera(*this, camera);
@@ -2233,10 +2301,36 @@ TraversalContext Engine::frame_context(std::vector<DrawItem>* out, FrameCamera& 
     context.output = out;
     context.frame = frame_;
     if (auto* models = get<ModelCtrlManager>()) models->install_actor_hook(*this, context);
-    if (auto* actions = get<ActionManager>())
+    if (auto* actions = get<ActionManager>()) {
         context.actor_pose = [this, actions](const Node& actor, bool traversed) {
             return traversed ? actions->pose_for(actor, time_) : actions->peek_pose(actor, time_);
         };
+        if (overrides) {
+            // A picture with poses of its own (PictureOverrides): the actors
+            // of those players' models, resolved once for this pass. Every
+            // detail level is one of them, and so is the actor the shadow
+            // proxy copies its pose from (copy_model asks with the player's
+            // own actor). Only the peek path takes them. A pose made for
+            // another skeleton than the model's present one (its form or
+            // its stage changed since) is left out.
+            std::vector<std::pair<const Node*, const ActorPose*>> given;
+            if (const auto* sys = get<GameSystem>())
+                for (int slot = 0; slot < 4; ++slot) {
+                    const auto* pose = overrides->poses[std::size_t(slot)];
+                    const auto* ram = pose ? actions->find(sys->players[std::size_t(slot)].digimon, slot) : nullptr;
+                    if (!ram || !ram->database || pose->skeleton != &ram->database->skeleton()) continue;
+                    for (const auto* actor : ram->actors)
+                        if (actor) given.emplace_back(actor, pose);
+                }
+            if (!given.empty())
+                context.actor_pose = [simulated = std::move(context.actor_pose), given = std::move(given)](const Node& actor, bool traversed) {
+                    if (!traversed)
+                        for (const auto& [node, pose] : given)
+                            if (node == &actor) return pose;
+                    return simulated(actor, traversed);
+                };
+        }
+    }
     Mat4 inverse_view;
     if (invert(camera.view, inverse_view)) context.camera_position = {inverse_view(3, 0), inverse_view(3, 1), inverse_view(3, 2)};
     return context;
@@ -2322,7 +2416,15 @@ void Engine::watch_items(std::vector<DrawItem>& out, FrameCamera& camera, bool c
     traverse(&global_root_, context);
 }
 
-void Engine::render(std::vector<DrawItem>& out, FrameCamera& camera, Vec4f& clear_color, ShadowFrame* shadow) {
+// What this picture leaves out: this machine's own rules (picture_hidden_roots)
+// and what the host hides (PictureOverrides::hidden).
+void Engine::hide_in_picture(TraversalContext& context, const PictureOverrides* overrides) {
+    picture_hidden_roots(picture_hidden_);
+    if (overrides) picture_hidden_.insert(picture_hidden_.end(), overrides->hidden.begin(), overrides->hidden.end());
+    if (!picture_hidden_.empty()) context.picture_hidden = &picture_hidden_;
+}
+
+void Engine::render(std::vector<DrawItem>& out, FrameCamera& camera, Vec4f& clear_color, ShadowFrame* shadow, const PictureOverrides* overrides) {
     const detail::MxcsrGuard mxcsr;
     out.clear();
     // VISetBlack (0x803162E0): a rebooting console shows black.
@@ -2340,7 +2442,7 @@ void Engine::render(std::vector<DrawItem>& out, FrameCamera& camera, Vec4f& clea
         // step's view of this camera, set by the host).
         if (union_frame_ != frame_ || union_time_ != time_) traverse_union();
         PassTimer timer{traversal_ns[3], traversal_count[3]};
-        TraversalContext context = frame_context(&out, camera, clear_color);
+        TraversalContext context = frame_context(&out, camera, clear_color, overrides);
         FrameCamera local = context.cull_camera;
         if (auto* cameras = get<CameraManager>()) cameras->frame_camera(*this, local, picture_slot());
         context.cull_camera = local;
@@ -2351,8 +2453,7 @@ void Engine::render(std::vector<DrawItem>& out, FrameCamera& camera, Vec4f& clea
         if (invert(camera.view, inverse_view)) context.camera_position = {inverse_view(3, 0), inverse_view(3, 1), inverse_view(3, 2)};
         // A multi-member instance: other members' item name lines and exit
         // prompts are not this machine's (picture_hidden_roots).
-        picture_hidden_roots(picture_hidden_);
-        if (!picture_hidden_.empty()) context.picture_hidden = &picture_hidden_;
+        hide_in_picture(context, overrides);
         // The floor map centred on this machine's member (picture_map_shifts).
         picture_map_shifts(picture_shifts_);
         if (!picture_shifts_.empty()) context.picture_shifts = &picture_shifts_;
@@ -2364,18 +2465,19 @@ void Engine::render(std::vector<DrawItem>& out, FrameCamera& camera, Vec4f& clea
         }
         return;
     }
-    if (online_.enabled && scoped_picture_filter()) {
+    if ((online_.enabled && scoped_picture_filter()) || overrides) {
         // A member's own window or scene with the shared camera (a solo
         // instance, SEAMLESS.md 5.3): the step's simulation traversal as
         // traverse_scene() runs it, then this machine's picture without the
         // other members' window copies and the layers its own window hides,
-        // which changes nothing (every node on its peek path).
+        // which changes nothing (every node on its peek path). The same way
+        // for a picture with overrides (a gesture shows; also offline): the
+        // simulation pass never gets to see them.
         traverse_scene();
         PassTimer timer{traversal_ns[3], traversal_count[3]};
-        TraversalContext context = frame_context(&out, camera, clear_color);
+        TraversalContext context = frame_context(&out, camera, clear_color, overrides);
         context.simulate = false;
-        picture_hidden_roots(picture_hidden_);
-        if (!picture_hidden_.empty()) context.picture_hidden = &picture_hidden_;
+        hide_in_picture(context, overrides);
         traverse(&global_root_, context);
         std::stable_partition(out.begin(), out.end(), [](const DrawItem& item) { return !item.state.blend_enabled; });
         if (shadow) {

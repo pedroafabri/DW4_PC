@@ -1,13 +1,29 @@
-# The console F1 menu (Android)
+# In-game Options and the console F1 menu
 
 Android's F1 menu in console style: the categories as large entries on the
 left, a list of large rows on the right, everything reachable with the D-pad
 and A / B (L1 / R1 change the category, Left / Right change a value), touch
-with large targets, taps on release, drags and flings. The same settings as
-the PC's F1 menu through the same apply layer; a different presentation, one
-source of truth. The PC's F1 menu is unchanged (the proof: P0 / P1 below); on
-the PC the console menu shows only in a test run with
-`DW4_MENU_STYLE=console`.
+with large targets, taps on release, drags and flings. All three views share the same settings and apply layer.
+
+Status > Options uses the game's original folder, cursor, arrows and
+message window, as Fast Travel does. The US title has three quick settings
+on its second Option page. Both windows run on the original input path.
+A change sends a port event. Only its local owner applies it through
+`game_options_host.hpp`. The text manager expands the shared row keys
+to local values only when laying out the game's own glyphs. The snapshot
+and the replay keep the original keys.
+
+The `pause_loadout` test covers the seven Status pages, two simultaneous
+online windows and the fingerprints with different display languages.
+The `online_title` test covers the title's second page and the return to
+the camera and light values.
+
+On Android the full menu groups Play, Audio, Names and System under General.
+Display links to HUD and Minimap. On PC the Settings tab shows one category
+at a time. Test runs can still select the full console menu on PC with
+`DW4_MENU_STYLE=console`. The script `tools/menu/scripts/options.txt` opens
+a former focus target with `DW4_MENU_PAGE=general#general.fight_rules`
+and `DW4_OPEN_MENU=1` to check the navigation after regrouping.
 
 ## Files
 
@@ -22,6 +38,7 @@ the PC the console menu shows only in a test run with
 | `src/game/console_builder.hpp` | What the page files share: the builder a page function adds its rows with |
 | `src/game/console_lexicon.cpp` | The Lexicon's pages ("The Lexicon" below); `src/game/f1_lexicon.cpp` is the PC's tab with the same content |
 | `src/game/lexicon_view.hpp/.cpp`, `lexicon_texts.hpp/.cpp` | What both menus say of the Digimon Lexicon, its order, the notices' queue (no ImGui, no engine); the introduction cards from the player's disc |
+| `src/game/gesture_ui.hpp/.cpp` | What the gestures' buttons show and why one does nothing now (both menus, the lower screen's tab, the wheel); `gesture_page.cpp` is the PC's tab and the lower screen's buttons ("The Gestures page" below) |
 | `src/game/lan_page.hpp/.cpp` | The LAN page's model (both menus): the form, the address and port rules, the locks, the question before a running game ends, the requests game_main carries out, each phase's lines ("The LAN page" below) |
 | `src/game/console_glyphs.hpp/.cpp` | The hint bar's button pictures (`console_face`), their own texture cache (`draw_prompt`), `back_toggles_menu` |
 | `src/game/menu_script.hpp/.cpp`, `menu_script_parse.cpp` | The menu script and its virtual SDL gamepad |
@@ -55,14 +72,29 @@ menu* shows the PC's F1 menu for one opening.
 | Category | Rows |
 |---|---|
 | Saves | 4 save states as cells *Save* / *Load*. Saving refused for every slot (the title, before the first stage) shows its reason once above the slots and locks only the *Save* cells; *Load* works there too (locked only online or on an empty slot). An occupied slot's Save and every Load ask first; a load shows the card "Loading state N..." for a pass (the replay holds the game's thread for seconds), then runs and closes F1. Saves opens on the state slot used last. *Where the save lives ›* (Android: the cards in the player's words; the files, the store's choice and the Dolphin note folded under *Technical details*), *Cloud backup ›* (locked with "Cloud backup is not available in this build." only in a build without an HTTPS transport (`online::cloud_refusal`, `online::https_transport()`: Android's app has one since det51-transport, docs/ANDROID.md "The online transport"; nothing is sent then, its pages are not reachable); account (a plain field: no suggestions, autocorrection or capitals), password on the system keyboard, *Remember me* (where the build can keep a login, `online::tokens_remembered()`: DPAPI on Windows, the Android Keystore on Android), *Log in*; logged in: *Refresh*, the latest backup, *Download into my save* (confirm), *Earlier revisions ›* with *Download* / *Make latest* (confirm), *Upload this save* (confirm), *Log out*, *Forget this login* (confirm; only where logins are kept); a request's answer also as a notice), *Import a GameCube save ›* (`save_import_page.hpp`: *Choose a file...* opens the system's picker, on Android the documents UI with every file, its `content://` URI read through `SDL_IOFromFile`; the file's container, detail and save time, one row per box with *Leave out* / *Into box 1..4* (the used boxes into the same boxes at first), *Into the save of* slot A / B, *Import the chosen boxes* and *Replace the whole save* (both confirm with *Cancel* focused; locked during a LAN game, the first also while no box is chosen or two go into the same box); the result as a line on the page; the PC's import code, `import_save`). With the PC's rules "Files: <the state folder>" stands here; Android has it under General > Files |
-| General | Language, Import from a PS2 PAL disc... (docs/L10N_PS2.md 8: the progress or the last outcome under it; Cancel while it reads), Preset (Original / Modernized after a confirm; Custom only shown, both arrows lit from it), About the presets, Loading, Master volume, Music, Effects and voices, Movies (the sound groups' volumes, `[audio] music` / `effects` / `movies`), Name tags (Auto / All players / Off), My own name tag (`[hud] own_label`; locked with "Name tags are off." while they are), Name tag size, HP / MP numbers, Arrows to team mates (`[hud] team_arrows`), Lobby fast travel (`[gameplay] lobby_travel`), Open fast travel (closes F1 and opens the window for player 1; grey with its reason while it can't: a LAN game, outside the lobby, the Commander Room, switched off, an open window, a scene or a busy player, the consoles' corridor), Pause while the menu is open, Pause in the background (both platforms, `[menu] pause_unfocused`: on by default on Android, off on the PC), Skip intro, *Mods ›*, *Files ›* (paths wider than a line broken after a `/` or `\`) |
-| Display | Menu size, Widescreen, Next level in the HUD (Off / Online / Everywhere; locked when the game font lacks a letter of the line), Weapon preview (Off / Weapon / In hand; `[hud] weapon_preview`), Charge bar in the HUD (`[hud] charge_bar`), Weapon window when switching (`[hud] weapon_window`), Icons in status and shops (`[hud] stat_icons`), Show my value next to an item's needs (`[hud] item_needs`), Results after a boss (`[hud] results`), Frame limit (Off / 30 / 60 / 120 fps), Smooth motion, Anti-aliasing (Android, after a change: "Applies after you close and reopen the app."), Lower screen (Automatic / Off), the second screen's state, Panels over the game, *Advanced ›* (VSync, *Performance ›*: the frame times as a line graph, taken at 2 Hz) |
+| General | Language, Import from a PS2 PAL disc... (docs/L10N_PS2.md 8: the progress or the last outcome under it; Cancel while it reads), Preset (Original / Modernized after a confirm; Custom only shown, both arrows lit from it), About the presets, Loading, the *Play* rows of `kPlayRows` (0.4.0, `play_options.hpp`: Fight rules, Game menus, Services at Security Holes, Aim help for shots, Digivolution film, Area changes, Gear per Digimon (offline and LAN only), Full bag, Bank Bits on departure, Digivolve in the lobby, Easy special attacks, Emergency heal. Shared rules show their fixed values online and the host’s choices on LAN), Master volume, Music, Effects and voices, Movies (the sound groups' volumes, `[audio] music` / `effects` / `movies`), Name tags (Auto / All players / Off), My own name tag (`[hud] own_label`; locked with "Name tags are off." while they are), Name tag size, HP / MP numbers, Arrows to team mates (`[hud] team_arrows`), Lobby fast travel (`[gameplay] lobby_travel`), Open fast travel (closes F1 and opens the window for player 1; grey with its reason while it can't: a LAN game, outside the lobby, the Commander Room, switched off, an open window, a scene or a busy player, the consoles' corridor), Pause while the menu is open, Pause in the background (both platforms, `[menu] pause_unfocused`: on by default on Android, off on the PC), Skip intro, *Mods ›*, *Files ›* (paths wider than a line broken after a `/` or `\`) |
+| Display | Menu size, Widescreen, Next level in the HUD (Off / Online / Everywhere; locked when the game font lacks a letter of the line), Weapon preview (Off / Weapon / In hand; `[hud] weapon_preview`), Charge bar in the HUD (`[hud] charge_bar`), Weapon window when switching (`[hud] weapon_window`), Icons in status and shops (`[hud] stat_icons`), Show my value next to an item's needs (`[hud] item_needs`), Sell price in item descriptions (`[hud] item_values`), status and technique details (`status_time`, `status_time_others`, `technique_values`), Results after a boss (`[hud] results`), Frame limit (Off / 30 / 60 / 120 fps), Smooth motion, Anti-aliasing (Android, after a change: "Applies after you close and reopen the app."), Lower screen (Automatic / Off), the second screen's state, Panels over the game, *Advanced ›* (VSync, *Performance ›*: the frame times as a line graph, taken at 2 Hz) |
 | Graphics | Texture quality, the pack's state, *Pack warnings ›*, Texture filtering, Sharpening, Shadow quality, Texture memory, *Advanced ›* (Mip LOD bias, Texture pack folder (Android: where packs go, as a line; no path field), Reload texture pack) |
-| Controls | The players' controllers, Button prompts with a preview (each GameCube control with its picture: "L {L2}"), AYN Thor controller style (as on the PC: with a Thor's pad or a chosen style), Nintendo layout, Menu buttons (the menus' Confirm / Back pictures below), GameCube controller (with a GameCube pad), *Buttons / Main stick / D-pad / C-stick ›* (three slots per input: A or a tap captures, X ({DEL}) or a long press clears), Default controller layout (confirm) |
-| Cheats | God mode, Infinite MP, One-hit defeats (this session), EXP / damage rates (steppers 10 .. 1000 %), *Randomizer ›* (Seed on the number keyboard, New seed, Item drops, Enemies, Loading zones, the save's bond: locked online, as the PC's buttons are disabled), *Player N ›* (refill, levels, bits) |
-| Achievements | Achievements, Unlock notices, the count and play time, *About achievements*, *Results ›* (`console_results.cpp`: the results after a boss since the program started, newest first; a row opens its table, whose columns the page draws itself through `Row::side`), one link per category (entries with the date or the progress; hidden ones without their name, those only the online account can unlock dimmed at the end) |
+| Controls | The players' controllers, Button prompts with a preview (each GameCube control with its picture: "L {L2}"), AYN Thor controller style (as on the PC: with a Thor's pad or a chosen style), Nintendo layout, Menu buttons (the menus' Confirm / Back pictures below), GameCube controller (with a GameCube pad), *Buttons / Main stick / D-pad / C-stick ›* (three slots per input: A or a tap captures, X ({DEL}) or a long press clears), *Gestures ›* ("The Gestures page" below), Default controller layout (confirm) |
+| Cheats | God mode, Infinite MP, One-hit defeats (this session), EXP / damage rates (steppers 10 .. 1000 %), *Randomizer ›* (the current save or host's rules, offline save choices, Light and Full presets, Seed on the number keyboard, New seed, Loot per place, Start weapons, Enemies, Loading zones), *Player N ›* (refill, levels, bits) |
+| Achievements | Achievements, Unlock notices, the count and play time, *About achievements*, *Results ›* (`console_results.cpp`: the results after a boss since the program started, newest first; a row opens its table, whose columns the page draws itself through `Row::side`; below them the best times on this device, `best_times.hpp`, an entry each, so that the cursor goes down the list), one link per category (entries with the date or the progress; hidden ones without their name, those only the online account can unlock dimmed at the end) |
 | Lexicon | The kinds of enemies met: the list with its order, an entry per kind ("The Lexicon" below) |
-| Online | Network indicator; *Ask to follow the party leader* (0.2.10); offline *LAN game ›* (its page, "The LAN page" below); while a LAN game waits or runs (from the page or `--host` / `--join`) the LAN page itself (*Cancel*, *Leave the LAN game* with its question); else the PC's account and world screens of the lobby, one screen at a time ("The Online page" below): in a build without an HTTPS transport (the `dw4_det` test program) only the online gate's text "Online play is not available in this build (it has no HTTPS transport)." (`kNoTransportRefusal`) and "Offline play is not affected."; *Connection ›* while a world session runs |
+| Online | Network indicator; *Ask to follow the party leader* (0.2.10); *Gestures ›* (the same page as under Controls); offline *LAN game ›* (its page, "The LAN page" below); while a LAN game waits or runs (from the page or `--host` / `--join`) the LAN page itself (*Cancel*, *Leave the LAN game* with its question); else the PC's account and world screens of the lobby, one screen at a time ("The Online page" below): in a build without an HTTPS transport (the `dw4_det` test program) only the online gate's text "Online play is not available in this build (it has no HTTPS transport)." (`kNoTransportRefusal`) and "Offline play is not affected."; *Connection ›* while a world session runs |
+
+### Randomizer settings
+
+Use **Cheats > Randomizer** before starting an offline game. *Randomizer:
+Light* and *Randomizer: Full* keep the current seed, or generate one when
+it is 0. *New seed* draws another. Enter 0 to turn the Randomizer off for
+new games. The [player guide](PLAYER_GUIDE.md#choosing-a-randomizer-mode)
+lists what each setting changes.
+
+Changing the settings for new games leaves the current save alone. To
+change that save too, use *Bind the settings below to this save* or
+*Play this save without the randomizer*. The console menu asks for
+confirmation and starts on *Cancel*. The offline controls are locked
+during LAN and online play. LAN uses the host's settings. Online, choose
+the character's mode when creating it in an empty box.
 
 ## The Lexicon
 
@@ -134,9 +166,16 @@ sidebar's). The PC's items and the page's rows:
 | The recovery code: the code, *Copy*, the warning, *I saved it* | the same (the code as a line; *Copy*; B waits for *I saved it*) |
 | Forgot the password: name, code, new password twice, *Set the new password* | the same rows |
 | Account: name, e-mail, since, the login's memory, the online character (character, played, clears, difficulty), *Change password*, *Reset online character*, *Log out*, *Log out everywhere* | the same lines and rows (locked with the PC's reasons: "Go offline first.", "Go offline to log out.") |
+| Where the server offers several boxes, *Your characters* appears on Home beside *Play* and on Account in place of *Reset online character* | The same rows, with *Your characters* directly below *Play* on Home |
+| *Your characters* shows *R Light* or *R Full* for Randomizer characters and the contents of each box ("Agumon Lv 34", name, play time, last played), *Play* / *History (website)* / *Erase*; not started yet: *Start* / *Give back*; empty: *New character*; below *Erased*: what can come back, until when, *Bring back* | one row per box, `online.box.<n>`; the page opens on the box *Play* starts. A opens the box's choices as a dialog (*Play*, *History*, *Erase*, *Cancel*; the red one never has the focus; a closed box has no *Play* or *Start*, says so and starts on *Cancel*); a row per erased character, locked with the reason ("Box 2 is taken: ...") |
+| *New character* in an empty box, including the first one, opens *Normal*, *Randomizer: Light*, *Randomizer: Full* and *Back* | The same choices with a description below each. *Normal* has focus first. |
+| Confirm the box and mode with *Back* or *Create*. The mode stays with that character. | *Back* has focus first. *Create* reserves the box. A reserved box offers *Start* and *Give back* on the character list. |
+| Erase: what goes and what stays, the password, the character's name typed, *Keep it*, *Erase* | the same rows (`online.erase.*`); **the focus is on *Keep it***, B leads back, OK on a keyboard goes to the next row and never erases |
+| Bring back: the character, until when, the password, *Bring back* | the same rows (`online.bring_back.*`) |
 | Change password, Reset online character (password, *Reset*) | the same rows (*Reset* red) |
-| Home: "Logged in as", *Play: <form> Lv n (Box 1)*, *Settings*, *Account*, *Log out*, *Open my profile*, *Leaderboards* (0.2.6: the website's `/u/{name}` and `/leaderboards` in the system browser, `online/website.hpp`; the line under them names the address, also when no browser opened), "Online now", the text | the same rows (Play locked with the lobby's reason); *Open my profile* and *Leaderboards* also on the Playing screen under "You" (F1) |
-| Online settings: new instance's visibility, camera, light, randomizer (seed, enemies, loading zones), the notes, *Save* | choices and the seed on the number keyboard (0 to 2147483647); *Save* |
+| Home: "Logged in as", *Play: <form> Lv n (Box n)*, *Settings*, *Account*, *Log out*, *Open my profile*, *Leaderboards* (0.2.6: the website's `/u/{name}` and `/leaderboards` in the system browser, `online/website.hpp`; the line under them names the address, also when no browser opened), "Online now", the text | the same rows (Play locked with the lobby's reason); *Open my profile* and *Leaderboards* also on the Playing screen under "You" (F1) |
+| Online settings for a new instance cover visibility, camera and light. A note explains the host's Randomizer rules. | The same choices, note and *Save* button |
+| *Choose a look (website)* on Home. During play, boosters see their current look under *You* and can choose *Change on the website*. | *Choose a look* on Home and the current *Look* row during play both open the website. *Online > Chat > Looks of other players* hides other players' colours, symbols and lobby effects when switched off. Their purple R stays visible. |
 | "Start online?" with *Start online* / *Cancel*; Starting | the same rows (B cancels) |
 | Playing: round I1b's *Go along* box (an offer's row: A goes along; the own waiting row: A cancels; greyed with its reason; B: that offer's notices off and the menu closes) | the box first, one row per offer (its state on the right, the hint "Go along" / "Cancel"; B "Close" does what the PC's B does) |
 | ... the box's focus: F1 or View within a notice's first half second: the cursor below the box; later: on the newest offer's row; while the own request waits: on its row | the same rows take the focus (`focus_go`, `focus_below_go`: the Host row in an instance, the *You're at home* row at home, where A does nothing; also below 0.2.6's party invite; a new screen never puts the focus on the invite) |
@@ -147,7 +186,8 @@ sidebar's). The PC's items and the page's rows:
 | 0.2.10: *Join* on every party member who is out in a field or dungeon, greyed with the reason (you're already there, others play in your instance, ...), *Cancel* while your request for that member runs; the running request's line with *Cancel* at the top of the Online tab | A on that member's row opens `online/party/m.<member>` for everyone, its first row *Join* (the menu closes) or *Cancel*, below it the leader's *Promote* and *Remove*; the running request's row at the top of the Online page (A: *Cancel*) |
 | You: the character's save state and the story (in a game), else the character's summary; "Online now" | the same lines |
 | *Play* (back to the game), *Go offline* (its question); B + X + START's "Go offline?" with *Go offline* / *Stay* | *Play*, *Go offline* (the same question as a confirm); B + X + START's question as a line with *Go offline* (focused) and *Stay* |
-| The arrival prompt (19.5.3) | not in F1 on either platform: the overlay over the game (`online_prompt_ui.cpp`), the same code on Android, read from the own pad |
+| The arrival prompt marks Randomizer hosts in the instance list. | The same prompt appears over the game on both platforms. Use the local controller. |
+| Before joining a Randomizer host, read the host's rules and choose *Back* or *Join*. The question can also appear when following a player. | In the Online menu only the two answers are active. *Back* has focus each time. Left and Right select, A chooses, B goes back. Held buttons and touches from before the question cannot accept it. The answers unlock after half a second. |
 | A direct session, its lobby, a command line world without the screens, *Connection* | as before |
 
 A UI test run's script (`--online-ui`, `online_ui_script.hpp`) drives the
@@ -268,7 +308,32 @@ Thor's family); `{MENU}` shows the Back key there (`Face::back_key`, a
 stand-in picture until the owner confirms the Thor's printing). Other pads
 and the PC are unchanged.
 
+## The Gestures page
+
+`gestures_page` in `console_pages.cpp`, from Controls (`controls/gestures`)
+and from Online (`online/gestures`); the links and the page show while
+`F1Actions::gestures` is set. The PC's F1 > Gestures (`gesture_page.cpp`)
+has the same through the same ops, plus the direct keys.
+
+| Row | What |
+|---|---|
+| `gestures.play.<code>` | One per gesture (the code is the rookies' chat word, so `gestures.play.breakdance` also for a digivolution's Somersault). A asks for it (`GestureUi::play`; game_main carries it out), or stops one that plays and stays (`GestureButton::stops`; not while it gets up already); the state stands on the right. Locked with `GestureButton::grey` ("Only in the lobby", "Wait a moment", "Only while you play"). While the open menu pauses the game (`F1Actions::game_paused`) it also closes the menu, and the row says so: the figure cannot come to stand in a paused game |
+| `gestures.place.1` to `.8` | The wheel's places. A lists twelve standard gestures and, while playing online, the three [booster gestures](PLAYER_GUIDE.md#discord-booster-looks). Choosing a gesture already on the wheel swaps the two places. Left and Right cycle through unused gestures. |
+| `gestures.reset` | *Reset the wheel* (confirm): the places only |
+| `gestures.pad`, `gestures.key` | The wheel's button and key (the key not under Android's rules). The text under the row names the game control that has the same one and wins (for the button only while player 1's controller plays through the bindings) |
+| `gestures.show_others` | *Show other players' gestures* |
+
+While playing online, *Show-off*, *Power Up* and *Big Finish* require
+Discord booster access, even if a place on the wheel already holds one of
+them. The *No look* choice leaves these gestures available to boosters.
+Kuzuhamon Maid Mode has no gestures. The *Show other players' gestures*
+switch works independently of *Looks of other players*.
+
 ## The lower screen
+
+The tabs are Status, Online, Chat (while a world session runs), Gestures
+(while `Screen2Status::gestures` is set) and Menu. A tap on a Gestures button
+only sets `GestureUi::play`: no menu opens and nothing pauses.
 
 `Screen2Menu::own_chrome`: the Menu panel shows only the console menu (its
 own header with *Close menu*, no panel scrollbar or drag; on a sub-page the
@@ -309,13 +374,14 @@ Nothing typed is logged.
 | `DW4_MENU_DIALOG=picker:<row>\|confirm:<row>\|text:<row>\|capture:<row>\|keys:<row>` | a modal for a picture (`keys`: the chat's on-screen keyboard of Online > Chat's Write, CH4) |
 | `DW4_MENU_INPUT=pad\|touch` | the input mode |
 | `DW4_MENU_PAD=thor\|xbox_one\|xbox360\|ps5\|ps4\|switch_pro\|generic` | the virtual pad (also without a script) |
-| `DW4_MENU_LOWER=1` | the PC window stands for the lower screen's Menu panel |
+| `DW4_MENU_LOWER=1` | the PC window stands for the lower screen's Menu panel; with `DW4_SCREEN2_TAB=status\|online\|...` it shows the lower screen's panels while the menu is closed, and their buttons open it (0.5.0) |
 | `DW4_MENU_DEVELOPER=1` | the Developer category |
 | `DW4_MENU_TRACE=1` | `menu: focus ...`, `menu: scroll <page> <u>` (where the list settled), `menu: touch down` / `up ...`, `menu: game pad after close: ...` |
 | `DW4_MENU_LAYOUT_LOG=1` | `menu-layout:` rows, `menu-hit:` touch targets, `menu-hint:` the hint bar, `menu-overflow:` a text higher than its row (none may come) |
-| `--menu-script FILE`, `DW4_MENU_SCRIPT=FILE` | the menu script (menu_script.hpp); on the PC only with `--smoke-test`; the run must draw (`--screenshot FILE`: a smoke run without it draws nothing and never builds the menu, on Android too); `waitlog MS TEXT` waits for a log line (the LAN page's) |
+| `--menu-script FILE`, `DW4_MENU_SCRIPT=FILE` | the menu script (menu_script.hpp); on the PC only with `--smoke-test`; the run must draw (`--screenshot FILE`: a smoke run without it draws nothing and never builds the menu, on Android too); `waitlog MS TEXT` waits for a log line (the LAN page's), `expect nolog TEXT` checks that none came, `cstick RX RY [hold N \| stay]` tilts the right stick (the gesture wheel's aim) |
 | `DW4_PROFILE=FILE` | the made-up profile whose Lexicon the pages show (`tools/menu/input/lexicon_profile.txt`, `lexicon_profile_late.txt`; only read as long as `DW4_ACHIEVEMENTS` is not set) |
 | `DW4_MENU_SECTION=kind.NN` | the PC F1 *Lexicon* tab's entry of that kind (with `DW4_MENU_TAB=Lexicon`) |
+| `DW4_MENU_SECTION=best` | the PC F1 *Achievements* tab's best times in view (with `DW4_MENU_TAB=Achievements DW4_MENU_EXPAND=1`) |
 | `DW4_MENU_SECTION=LAN` | the PC F1 Online tab's *LAN game* header open and in view (with `DW4_MENU_TAB=Online`) |
 
 Log lines: `menu: <Category> > <Row> = <Value>`, `menu: <Category> > <Row>:
@@ -367,7 +433,8 @@ stage input in `tools/menu/input`; `DW4_DATA` names the game data) and
   *Next*); d11 the Lexicon on the lower screen.
 - R1, the results after a boss (`tools/menu/scripts/r1_results.txt` with
   `DW4_MENU_PAGE=achievements DW4_RESULTS_PREVIEW=four`, a development build):
-  the list, each invented result's table by the pad, and the way back; again
+  the list, each invented result's table by the pad, the best times below it,
+  and the way back; again
   with `DW4_MENU_LOWER=1 DW4_WINDOW=1240x1080 DW4_MENU_LAYOUT_LOG=1`, whose log
   `menu_layout_check.py` reads (long names wrap there).
 - I1, the GC save import (`tools/menu/scripts/i1_import.txt` with
@@ -378,6 +445,12 @@ stage input in `tools/menu/input`; `DW4_DATA` names the game data) and
   `content://` URI: I2 (`tools/menu/scripts/i2_import_picker.txt`) on the
   Android emulator, whose driver picks the file in the documents UI while the
   script waits (docs/ANDROID.md "The comfort round").
+- G1, the gesture wheel in a running game (`tools/menu/scripts/g1_wheel.txt`,
+  the menu closed): held, aimed by the right stick and let go; tapped, stepped
+  by the D-pad, played by A and closed by B; held and let go without an aim
+  (nothing plays); a gesture that stays ends when its player walks. The run's
+  log has the wheel's and the gestures' lines (docs/DEVELOPMENT.md,
+  `DW4_GESTURE`).
 - The Online page against a loopback test server (the UI scripts
   `console_screens`, `console_card` and `console_goalong` of the server's
   project, DW4_MENU_STYLE=console with Android's rules): the screens by the

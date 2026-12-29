@@ -117,6 +117,11 @@ void bonus_rates() {
 // ---------------------------------------------------------------------------
 // A host of level 30 in slot 0, margin 10 percent, the item caps for every guest.
 constexpr GuestLevel kOrder{33, 30, 0, GuestLevel::gear_for_all};
+// Version 49 adds the play byte and, for each slot, two recovery
+// remainders, the deposit, two flags and 17 sets of 15 references.
+// 50: 9 bytes for the run replace 10, plus the 4-byte timed run length.
+constexpr std::size_t kRunBytes = 3;
+constexpr std::size_t kRuleBytes = 1 + 4 * (2 + 4 + 2 + 17 * 15 * (4 + 1));
 constexpr std::size_t kOrderBytes = 6;                 // in a snapshot, behind the event rates
 constexpr std::size_t kCapBytes = 4 * 4 + 4;           // per player slot: four numbers and the (empty) own technique list
 
@@ -160,7 +165,7 @@ GameSystem::PlayerSlot sample_player(const char* digimon, int level) {
 }
 
 void snapshot_bytes() {
-    check(snapshot_version() == 48 && tick_state_version() == 48004, "snapshot version 48, the tick state's with it");
+    check(snapshot_version() == 50 && tick_state_version() == 50001, "snapshot version 50, the tick state's with it");
     StageSnapshot s;
     s.stage = "dng101b1";
     s.frame = 4711;
@@ -251,8 +256,8 @@ void snapshot_bytes() {
         // one more without classic_xdata. Its blue is today's for weapons,
         // bound to the level.
         const auto v47 = encode_snapshot_as(s, 47);
-        // (48 also has the level sync: the order and every slot's cap.)
-        check(v46.size() + 8 == v47.size() && v47.size() + 16 + 1 + kOrderBytes + 4 * kCapBytes == bytes.size() &&
+        // (48 also has the level sync: the order and every slot's cap. 49 also has the trip and equipment data.)
+        check(v46.size() + 8 == v47.size() && v47.size() + 16 + 1 + kOrderBytes + 4 * kCapBytes + kRuleBytes + kRunBytes == bytes.size() &&
                   decode_snapshot(v47).online.bonus == BonusRates{},
               "a 47 state without an event");
         // A 47 state (0.2.9, 0.2.10) replays its purchases at the X-Data
@@ -346,9 +351,34 @@ void snapshot_bytes() {
         check(encode_snapshot(from44) == encode_snapshot(expect), "a version 44 snapshot re-encodes with no boxes, the old list and the old prices");
         check(decode_snapshot(encode_snapshot(from44)).classic_keeper, "saved again, a 44 state's old list stays");
     }
-    for (std::uint32_t version = 43; version < snapshot_version(); ++version)
+    for (std::uint32_t version = 43; version < 48; ++version)
         check(decode_snapshot(encode_snapshot_as(s, version)).classic_xdata,
               "a version " + std::to_string(version) + " snapshot has the X-Data shop's old prices");
+    // A version 48 state loads with original rules, empty sets and no pending deposit.
+    {
+        auto ruled = s;
+        ruled.cheats.play_rules = play_rule::kAll;
+        const auto v48 = encode_snapshot_as(ruled, 48);
+        const auto from48 = decode_snapshot(v48);
+        const auto* system48 = static_cast<const GameSystem*>(from48.system.get());
+        check(v48.size() + kRuleBytes + kRunBytes == bytes.size() && from48.cheats.play_rules == 0 && !from48.classic_xdata &&
+                  system48 && std::all_of(system48->players.begin(), system48->players.end(), [](const auto& p) {
+                      return p.hp_rest == 0 && p.mp_rest == 0 && p.stowed_bits == 0 && !p.stow_if_redirected && !p.form_sets_on &&
+                             p.form_sets == gear::FormSets{};
+                  }),
+              "a version 48 snapshot has no new play rules or form data");
+        check(encode_snapshot(ruled).size() == bytes.size() && decode_snapshot(encode_snapshot(ruled)).cheats.play_rules == play_rule::kAll,
+              "one byte of a 49 state");
+        auto relabelled48 = v48;
+        relabelled48[0] = 49;
+        bool refused48 = false;
+        try {
+            (void)decode_snapshot(relabelled48);
+        } catch (const std::exception&) {
+            refused48 = true;
+        }
+        check(refused48, "a 48 state under the number 49 is refused");
+    }
     // A version 43 state (before round I1b's integration: no minimum at the end) still loads, with the minimum 0.
     auto v43 = v44;
     v43[0] = 43;
@@ -645,8 +675,7 @@ void rules_cheats_and_resets() {
     Engine engine{dw4::MountedResources{}};
     engine.cheats().god = true;
     engine.cheats().exp_rate = 300;
-    engine.cheats().rand_seed = 77;
-    engine.cheats().rand_enemies = 1;
+    engine.cheats().randomizer = dw4::engine::randomizer::legacy_run(77, false, 1, 0);
     OnlineRules rules;
     rules.enabled = true;
     rules.present = 1;
@@ -654,7 +683,7 @@ void rules_cheats_and_resets() {
     engine.set_online(rules);
     check(!engine.cheats().god && engine.cheats().exp_rate == 100, "online: no cheats, no rebalancing");
     check(engine.cheats().fast_loading, "online: always fast loading, whatever was set before");
-    check(engine.cheats().rand_seed == 77 && engine.cheats().rand_enemies == 1, "online: the room's randomizer stays");
+    check(engine.cheats().randomizer.seed == 77 && engine.cheats().randomizer.enemies() == 1, "online: the room's randomizer stays");
     check(!engine.console_reset().enabled(), "online: no console reset");
     const auto hash = engine.net_fingerprint();
     engine.set_bonus_rates(BonusRates{});
@@ -717,7 +746,7 @@ void rules_cheats_and_resets() {
     check(engine.cheats().fast_loading, "an online step switches fast loading on again, before a load latches it");
     check(!engine.cheats().god && !engine.cheats().infinite_mp && !engine.cheats().one_hit && engine.cheats().damage_dealt == 100,
           "an online step switches the cheats and the rebalancing off again");
-    check(engine.cheats().rand_seed == 77 && engine.cheats().rand_enemies == 1, "an online step keeps the room's randomizer");
+    check(engine.cheats().randomizer.seed == 77 && engine.cheats().randomizer.enemies() == 1, "an online step keeps the room's randomizer");
     engine.set_online(OnlineRules{});
     engine.cheats().god = true;
     engine.step(pads);
@@ -1247,6 +1276,37 @@ void dungeon_of_the_own_world() {
         check(m.holds({102, {}}), "dungeon: a guest who enters a later floor first starts that dungeon");
     }
     {
+        // Following into another world must not lose a pending
+        // Undead Yard run, even across a second replacement snapshot.
+        Member m;
+        for (const int flag : {377, 409}) m.engine.flags()[flag] = 1;
+        m.set(started);
+        visit(m, "stag0201", 7);
+        for (const int flag : {377, 409}) m.engine.flags().erase(flag);
+        m.set(beaten);
+        visit(m, "stag0101", 9);
+        home(m);
+        check(m.engine.session_context_hash() == 4 && m.engine.flag_on(409) && m.holds(started),
+              "yard: the guest's pending quest survives an unrelated visit");
+    }
+    {
+        // A member already back at the Digi-Elf can help without
+        // replacing its unclaimed result, even in the same dungeon.
+        Member m;
+        home(m);
+        for (const int flag : {377, 385, 409}) m.engine.flags()[flag] = 1;
+        m.engine.counters()[3] = 278;
+        m.set({902, {{105, 1}}});
+        visit(m, "dngq2b2e", 7);
+        m.set({902, {{108, 1}}});
+        m.engine.counters()[3] = 179;
+        m.engine.counters()[4] = 100;
+        home(m);
+        check(m.engine.session_context_hash() == 5 && m.engine.counter(3) == 278 && m.engine.counter(4) == 0 &&
+                  m.holds({902, {{105, 1}}}),
+              "yard: helping cannot replace an outstanding result or its dungeon");
+    }
+    {
         // A board quest comes home with its member, and its dungeon with it:
         // the game over of quests 2 and 6 asks COUNTER 2 whether it ends the quest.
         Member m;
@@ -1481,8 +1541,7 @@ void world_paths_without_data() {
         hs.difficulty = 2;
         hs.camera_mode = 1;
         hs.light_mode = 0;
-        hs.rand_seed = 4242;
-        hs.rand_enemies = 1;
+        hs.run = {4242, 2, 281};
         w::BarrierOk ok;
         ok.decision = w::Decision::new_instance;
         ok.slot_map = {0, -1, -1, -1};
@@ -1499,7 +1558,7 @@ void world_paths_without_data() {
         ok.settings.fast = 0; // (a relay that would pass an old preference on)
         engine.request_stage("stag0201");
         link.set_barrier(ok);
-        check(sys->difficulty == 2 && sys->camera_mode == 1 && sys->light_mode == 0 && engine.cheats().rand_seed == 4242,
+        check(sys->difficulty == 2 && sys->camera_mode == 1 && sys->light_mode == 0 && engine.cheats().randomizer.seed == 4242,
               "the host's modes and cheats at BARRIER_OK, before the module reload");
         check(engine.cheats().fast_loading, "a guest's load is a fast one, whatever the settings block says");
         // The host's own engine runs with its own settings, whatever it chose
@@ -1510,10 +1569,9 @@ void world_paths_without_data() {
         Cheats hosts;
         o::apply_room_cheats(chosen, hosts);
         const auto equal = [&](const Cheats& c) {
-            return c.rand_seed == hosts.rand_seed && c.rand_enemies == hosts.rand_enemies && c.rand_zones == hosts.rand_zones &&
-                   c.drop_seed == hosts.drop_seed;
+            return c.randomizer == hosts.randomizer;
         };
-        check(hosts.drop_seed == 0 && hosts.rand_seed == 4242 && equal(engine.cheats()), "a guest's engine runs the host's randomizer, without shuffled drops");
+        check(hosts.randomizer.places() && !hosts.randomizer.starts() && hosts.randomizer.seed == 4242 && equal(engine.cheats()), "a guest's engine runs the host's randomizer, with the host's loot");
         ok.settings = o::to_wire(chosen);
         link.set_barrier(ok);
         check(equal(engine.cheats()), "the same with the choice still in the BARRIER_OK");
@@ -1534,7 +1592,7 @@ void world_paths_without_data() {
         home.story = story::encode_story(mine);
         engine.request_stage("stagml02");
         link.set_barrier(home);
-        check(sys->difficulty == 0 && sys->camera_mode == 0 && sys->light_mode == 1 && engine.cheats().rand_seed == 0,
+        check(sys->difficulty == 0 && sys->camera_mode == 0 && sys->light_mode == 1 && engine.cheats().randomizer.seed == 0,
               "the own modes and cheats back at the DISSOLVE (before the module reload)");
         check(engine.cheats().fast_loading, "the way home loads fast too");
         check(engine.redirect_pending_stage("stagml11", 3), "a not-in-step guest's barrier into stagML02 is redirected home");
@@ -1555,8 +1613,7 @@ void world_paths_without_data() {
             rules.enabled = true;
             rules.present = 1;
             host.set_online(rules);
-            host.cheats().rand_seed = 777;
-            host.cheats().rand_enemies = 2;
+            host.cheats().randomizer = {777, 2, 9};
             host.cheats().fast_loading = false;
             host.request_stage("stagxx01");
             for (int i = 0; i < 40 && !host.stage_snapshot(); ++i) host.step(pads);
@@ -1574,15 +1631,17 @@ void world_paths_without_data() {
             holder.emplace(dw4::MountedResources{});
         };
         o::RoomSettings own;
-        own.rand_seed = 1;
-        own.rand_drops = true;
+        own.run = {778, 2, 265};
+        o::GameEngineLink wrong(hooks, own);
+        check(!wrong.restore(bytes) && !holder, "a different world is refused before replacing the engine");
+        own.run = {777, 2, 265};
         o::GameEngineLink link(hooks, own);
         check(!bytes.empty() && link.restore(bytes), "the snapshot restores");
-        check(holder->cheats().rand_seed == 777 && holder->cheats().rand_enemies == 2 && holder->cheats().drop_seed == 0,
+        check(holder->cheats().randomizer.seed == 777 && holder->cheats().randomizer.enemies() == 2 && holder->cheats().randomizer.places(),
               "a restore keeps the snapshot's cheats (M1)");
         check(holder->cheats().fast_loading, "a restore into an online world loads fast");
         link.start_online(1, 0b0011);
-        check(holder->cheats().rand_seed == 777 && holder->cheats().fast_loading, "also after the session's start_online");
+        check(holder->cheats().randomizer.seed == 777 && holder->cheats().fast_loading, "also after the session's start_online");
         holder->set_online(OnlineRules{});
     }
     {
@@ -4641,6 +4700,144 @@ void own_weapon_rows(const std::filesystem::path& data) {
               << " equal tick states\n";
 }
 
+// Undead Yard: the original reward script totals only *joined* players.
+// Run the real dungeon opening, supply the kill split at the exit and talk
+// to the actual Digi-Elf through hit_n_digilfm.lua in the private lobby.
+void undead_yard(const std::filesystem::path& data) {
+    namespace o = dw4::game::online;
+    namespace w = o::wire;
+    const auto run = [&](int own, int count, std::array<int, 4> kills, int difficulty, int time, bool unlock,
+                         bool took = true, bool different = false, bool wipe = false) {
+        const std::string what = "yard: slot " + std::to_string(own) + " of " + std::to_string(count) +
+                                 ", time " + std::to_string(time) + ", kills " + std::to_string(kills[0]) + ": ";
+        auto holder = std::make_unique<Engine>(data);
+        auto& e = *holder;
+        auto& sys = *e.get<GameSystem>();
+        CardSetting none;
+        none.mode = CardSetting::Mode::none;
+        e.set_card_setting(0, none);
+        e.set_card_setting(1, none);
+        if (auto* sound = e.get<SoundManager>()) (void)sound->missing_cues(e, {});
+        sys.direct_start = true;
+        sys.ninzu = count;
+        for (int s = 0; s < count; ++s) {
+            auto& p = sys.players[std::size_t(s)];
+            p.joined = true;
+            p.digimon = "p_agumon";
+        }
+        o::EngineHooks hooks;
+        hooks.engine = [&]() -> Engine& { return e; };
+        o::RoomSettings settings;
+        sys.difficulty = settings.difficulty = different ? 1 : difficulty;
+        o::GameEngineLink link(hooks, settings);
+        link.start_online(own, std::uint8_t((1 << count) - 1));
+        e.set_pad_input_enabled(true);
+        e.flags()[90] = e.flags()[409] = e.flags()[424] = 1;
+        // A helper was still doing another quest at home.
+        e.flags()[took ? 377 : 378] = 1;
+        if (!took) {
+            e.counters()[3] = 13;
+            sys.flag_folder[11] = 1;
+        }
+        if (different) e.counters()[2] = 902;
+        RoomStory home;
+        home.flags[90] = 1;
+        const auto enter = [&](const char* stage, bool back) {
+            w::BarrierOk ok;
+            ok.decision = back ? w::Decision::dissolve : w::Decision::new_instance;
+            ok.mode = back ? w::Mode::hub : w::Mode::sealed;
+            ok.wid = back ? 0 : 7;
+            ok.own_slot = std::uint8_t(back ? 0 : own);
+            if (back) {
+                ok.slot_map[std::size_t(own)] = 0;
+            } else {
+                for (int s = 0; s < count; ++s) ok.slot_map[std::size_t(s)] = std::int8_t(s);
+            }
+            ok.story_mode = own && (back || e.stage_name().empty()) ? w::StoryMode::replace : w::StoryMode::merge;
+            ok.story = story::encode_story(home);
+            ok.settings.difficulty = std::uint8_t(back ? settings.difficulty : difficulty);
+            e.request_stage(stage);
+            link.set_barrier(ok);
+        };
+        std::array<PadSample, 4> pads{};
+        pads[0].connected = true;
+        const auto step = [&](int f) {
+            pads[0].buttons = f % 16 == 3 ? dw4::pad_button::a : 0;
+            e.step(pads);
+            if (!e.held()) e.traverse_scene();
+        };
+        enter("dngq2b1e", false);
+        // A FOLLOW join gets the host's session flags from its snapshot.
+        e.flags().erase(378);
+        e.counters()[2] = 0; // the host's fresh first floor, not the visitor's old dungeon
+        e.flags()[377] = 1;
+        sys.flag_folder.erase(11);
+        for (int f = 0; f < 2500; ++f) {
+            step(f);
+            if (e.stage_active() && e.flag_on(385) && e.counter(0) > 0 && !e.demo().running()) break;
+        }
+        check(e.counter(2) == 902 && e.session_context_hash() == 5 && sys.difficulty == difficulty, what + "quest started");
+        // The second floor keeps the first one's score. An ordinary
+        // change of floor must leave the per-slot counts alone.
+        if (count == 4 || difficulty) {
+            e.counters()[3] = 15;
+            e.counters()[4] = 27;
+            const char* next = difficulty ? "dngq2b2h" : "dngq2b2e";
+            enter(next, false);
+            for (int f = 0; f < 2500 && (e.barrier_set() || !e.stage_active() || e.demo().running()); ++f) step(f);
+            check(e.stage_name() == next && e.counter(3) == 15 && e.counter(4) == 27, what + "second floor");
+        }
+        e.counters()[0] = time;
+        for (int s = 0; s < 4; ++s) e.counters()[3 + s] = kills[std::size_t(s)];
+        if (wipe) {
+            for (const int f : {377, 385, 409, 424, 571}) e.flags().erase(f);
+            e.counters()[2] = 0;
+        }
+        if (different) e.flags()[105] = 1;
+        enter("stagml11", true);
+        for (int f = 0; f < 2500 && (e.barrier_set() || !e.stage_active() || !e.has_script("treasure02.lua") || e.demo().running()); ++f)
+            step(f);
+        check(!e.barrier_set() && e.has_script("treasure02.lua") && e.online().present == 1, what + "private lobby");
+        if (!took || different || wipe) {
+            check(!e.flag_on(385) && e.flag_on(377) == (took && !wipe), what + "no borrowed completion");
+            if (!took)
+                check(e.flag_on(378) && e.counter(3) == 13 && sys.flag_folder[11] == 1, what + "own quest restored");
+            if (wipe) check(e.counter(3) == kills[0], what + "no credit on a wipe");
+            if (different) check(e.counter(2) == 902 && !e.flag_on(105), what + "no borrowed dungeon flags");
+            return;
+        }
+        auto& p = sys.players[0];
+        for (int i = 0; i < (difficulty ? 5 : 2); ++i) p.base_isuse[std::size_t(i)] = 1;
+        p.base_exp[0] = 200;
+        p.base_exp[1] = 2;
+        const std::size_t form = difficulty ? 7 : 6;
+        check(!p.base_isuse[form] && !e.flag_on(416), what + "unclaimed");
+        ModelScriptContext talk;
+        talk.category = "NPC";
+        talk.name = "n_digilfm";
+        talk.index = 2;
+        talk.shooter = 0;
+        talk.shooter_name = p.digimon;
+        e.push_model_context(talk);
+        const bool ran = e.run_script("hit_n_digilfm.lua");
+        e.pop_model_context();
+        for (int f = 0; f < 320; ++f) step(f);
+        check(ran && e.flag_on(416) && !e.flag_on(385), what + "turned in");
+        check(bool(p.base_isuse[form]) == unlock, what + "personal reward from the team score");
+    };
+    run(0, 1, {279}, 0, 800, true);
+    run(0, 2, {159, 120}, 0, 800, true);
+    run(1, 2, {159, 120}, 0, 800, true);
+    run(3, 4, {50, 80, 74, 75}, 0, 800, true);
+    run(0, 2, {159, 119}, 0, 800, false);
+    run(0, 2, {150, 152}, 1, 600, true);
+    run(1, 2, {150, 152}, 1, 600, true);
+    run(1, 2, {150, 152}, 1, 599, false);
+    run(1, 2, {279, 0}, 0, 800, false, false);
+    run(1, 2, {159, 120}, 0, 800, false, true, true);
+    run(0, 2, {159, 120}, 0, 800, false, true, false, true);
+}
+
 void data_scenarios(const std::filesystem::path& data) {
     // Development shortcuts for the travel gate, travel JOINs, defeat in START
     // and the weapon rows of two members.
@@ -4661,6 +4858,9 @@ void data_scenarios(const std::filesystem::path& data) {
     } else if (only && std::string_view(only) == "cave") {
         own_cave_after_a_visit(data);
         return;
+    } else if (only && std::string_view(only) == "yard") {
+        undead_yard(data);
+        return;
     } else if (only && std::string_view(only) == "rows") {
         own_weapon_rows(data);
         return;
@@ -4670,6 +4870,7 @@ void data_scenarios(const std::filesystem::path& data) {
     solo_status_yields(data);
     defeat_in_status(data);
     own_weapon_rows(data);
+    undead_yard(data);
     home_with_data(data);
     own_cave_after_a_visit(data);
     cross_stage_restore(data);

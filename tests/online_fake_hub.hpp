@@ -11,8 +11,9 @@
 // LEAD_FROM, RESUME, PING with a suggested delay, ROOM lag notices, NETFP
 // collection, the room story (STORY merged with the C++ story rules, STORY_ACK
 // after WELCOME and on every revision, the story and the dropped set in every
-// BARRIER_OK; owner away with the drop policy refuses and records). The real
-// hub is server/DW4Online/src/DW4Online.Relay/Hub.
+// BARRIER_OK; owner away with the drop policy refuses and records), the
+// gestures (GESTURE to the others of the stage group, one that stays told to
+// a joiner and after a RESUME). The real hub is the server's.
 #include "dw4/engine/online.hpp"
 #include "online/engine_link.hpp"
 #include "online/pacing.hpp"
@@ -258,6 +259,8 @@ public:
         f.max_hp = 50;
         f.hp = figure_hp.value_or(f.max_hp);
         f.clip = figure_clip;
+        f.clip_loops = figure_clip_loops;
+        f.gesture = figure_gesture;
         f.weapon = "w_test01";
         f.busy = figure_busy;
         f.figure_hidden = figure_hidden;
@@ -282,10 +285,12 @@ public:
     // new place every step); figure_hidden: the model is not shown (a
     // scene); figure_gone: no figure in the stage (a defeated player's
     // capsule); figure_hp: HP other than the maximum (a script may raise it
-    // above).
+    // above); figure_gesture: what EngineHooks::gesture reports.
     std::optional<float> figure_x, figure_walk;
     std::optional<int> figure_hp;
     std::string figure_clip = "waitD";
+    bool figure_clip_loops = true;
+    dw4::game::GestureShown figure_gesture;
     bool figure_busy = false, figure_hidden = false, figure_gone = false;
     // A departure the stage announces (Engine::take_heading: its NEXTSTAGE
     // is due after a scene; a test sets it, the next step reports it).
@@ -516,6 +521,7 @@ public:
     void set_fork_sides(std::span<const w::Fork>) override {}
     void set_barrier(const w::BarrierOk& ok, bool join_redirect = false) override {
         barrier_ = ok;
+        last_barrier_settings = ok.settings;
         // Round I1a (19.8.3, M2): a DISSOLVE redirected: the pending stage replaced.
         if ((ok.decision == w::Decision::dissolve || join_redirect) && !ok.redirect_stage.empty() && pending_) {
             pending_ = ok.redirect_stage;
@@ -638,6 +644,12 @@ public:
         kuzuhamon_ = std::uint8_t(enabled ? kuzuhamon_ | bit : kuzuhamon_ & ~bit);
     }
     std::vector<StaffCall> staff_calls;
+    dw4::engine::SpawnRead spawn_read = dw4::engine::SpawnRead::present;
+    std::vector<int> spawn_reads;
+    dw4::engine::SpawnRead prepare_spawn(int monster) override {
+        spawn_reads.push_back(monster);
+        return spawn_read;
+    }
     void staff(const w::Event& event, std::uint32_t late) override {
         staff_calls.push_back({event.staff_id, event.slot, event.staff_op, event.staff_args, late, frame_, replay_});
         state_ = mix(state_, 0xA000 + event.staff_id);
@@ -691,6 +703,7 @@ public:
     std::optional<int> redirected_point;
     bool own_settings_set_back = false;
     std::optional<w::Settings> host_settings;
+    w::Settings last_barrier_settings;
     // The travel JOIN (protocol 55; the placement itself: online_tests.cpp):
     // a spawn next to a slot waits until a member there is ready, here
     // spawn_ready_after ticks after the JOIN's tick (every machine alike: the
@@ -756,6 +769,9 @@ struct Client {
     double present = 0;
     // What a step plays, called before the engine runs it (the session's tick is the step's).
     std::function<void(const Client&, const std::array<dw4::PadSample, 4>&)> played;
+    // Between the engine's step and the session's after_step, where the game
+    // looks at its gestures.
+    std::function<void(Client&)> figures;
 
     void frame(double now, double elapsed) {
         session->poll(now);
@@ -775,6 +791,7 @@ struct Client {
             const auto pads = session->before_step(local, now);
             if (played) played(*this, pads);
             engine.step(pads);
+            if (figures) figures(*this);
             session->after_step(now);
             if (stepped) stepped(*this);
             ++steps;
@@ -813,6 +830,7 @@ public:
         double last_wait = -10;
         bool lagging = false;
         bool resyncing = false;
+        std::uint32_t parent_inst = 0; // the instance before its last fork
         bool apart = false; // its barrier is of another timeline than its stage group's
     };
     struct Instance {
@@ -1011,6 +1029,7 @@ public:
     std::vector<std::pair<std::uint32_t, w::InstanceOp>> instance_ops;
     std::vector<std::pair<std::uint32_t, w::Report>> reports;
     std::vector<std::pair<std::uint32_t, w::ChatSend>> chat_sends; // release 0.2.6: the chat lines that came (member, line)
+    std::vector<w::StaffLoaded> staff_loads;
     std::vector<std::pair<std::string, w::StaffDoneMsg>> staff_dones; // release 0.2.6 (GM4): STAFF_DONE as received (member name, message)
     // Release 0.2.6: the PARTY_OPs that came (member, op); with party_at_connect
     // every WELCOME ends with the member's PARTY_STATE in `party_states` (the
@@ -1019,7 +1038,81 @@ public:
     bool party_at_connect = false;
     std::map<std::uint32_t, w::PartyState> party_states;
     int join_ats = 0;
+    // Protocol 62: every GESTURE that came (member name, message); what a
+    // member's stage group was told last;
+    // `gesture_refusal`: every start is refused with this reason; old_games:
+    // the members with a game of protocol 61.
+    struct GestureTold {
+        std::uint32_t inst{}, visit{};
+        int slot{};
+        std::uint8_t op{}, gesture{};
+        std::uint32_t tick{};
+        bool operator==(const GestureTold&) const = default;
+    };
+    std::vector<std::pair<std::string, w::GestureWire>> gestures;
+    std::map<std::uint32_t, GestureTold> gesture_told;
+    std::uint8_t gesture_refusal = 0;
+    std::set<std::uint32_t> old_games;
+    int gestures_stale = 0, gesture_frames = 0;
+    const GestureTold* gesture_of(const Member& m) const {
+        const auto told = gesture_told.find(m.id);
+        const auto inst = instances.find(m.inst);
+        if (told == gesture_told.end() || inst == instances.end()) return nullptr;
+        return told->second.inst == m.inst && told->second.visit == inst->second.visit && told->second.slot == m.slot ? &told->second : nullptr;
+    }
+    void tell_gesture(std::uint32_t to, const Member& of, std::uint8_t op, std::uint8_t gesture, std::uint32_t tick, double now) {
+        if (to == of.id || old_games.contains(to)) return;
+        ++gesture_frames;
+        send(to, w::Type::gesture_of, w::encode(w::GestureOf{of.id, std::uint8_t(of.slot), op, gesture, of.inst, instances[of.inst].visit, tick, 0}), now);
+    }
+    // What stays of the others (stop: also that nothing does).
+    void tell_what_stays(const Member& to, bool stop, double now) {
+        const auto& inst = instances[to.inst];
+        for (const auto& [slot, id] : inst.slots) {
+            const auto& of = members[id];
+            if (const auto* g = gesture_of(of); g && g->op == 2) tell_gesture(to.id, of, g->op, g->gesture, g->tick, now);
+            else if (stop) tell_gesture(to.id, of, 0, 0, inst.next_seal, now);
+        }
+    }
+    void on_gesture(Member& m, const w::GestureWire& g, double now) {
+        gestures.emplace_back(m.name, g);
+        const auto it = instances.find(m.inst);
+        // (After a fork the frames in flight name the old id.)
+        const bool own = it != instances.end() && (g.inst == m.inst || (m.parent_inst != 0 && g.inst == m.parent_inst)) && g.visit == it->second.visit;
+        if (!own || it->second.hub || m.parked ||
+            g.tick > (it->second.sealed ? it->second.next_seal : std::uint32_t(it->second.log.size()) + 30) + 119) {
+            ++gestures_stale;
+            return;
+        }
+        if (g.op != 0 && gesture_refusal) {
+            send(m.id, w::Type::gesture_of, w::encode(w::GestureOf{m.id, std::uint8_t(m.slot), w::GestureOf::refused, g.gesture, m.inst, g.visit, g.tick, gesture_refusal}), now);
+            return;
+        }
+        const auto* told = gesture_of(m);
+        if (g.op == 0) {
+            if (!told) return;
+            gesture_told.erase(m.id);
+        } else {
+            const GestureTold next{m.inst, g.visit, m.slot, g.op, g.gesture, g.tick};
+            if (told && *told == next) return;
+            gesture_told[m.id] = next;
+        }
+        for (const auto& [slot, id] : it->second.slots) tell_gesture(id, m, g.op, g.gesture, g.tick, now);
+    }
+    // RUN_TOTALS, as DW4Online.Relay/World/Gestures.cs passes it on: to the
+    // others of the stage group whose game knows it. All that came: run_totals.
+    std::vector<std::pair<std::string, w::RunTotals>> run_totals;
+    std::set<std::uint32_t> no_run_totals; // members with an older game
+    void on_run_totals(Member& m, w::RunTotals row, double now) {
+        run_totals.emplace_back(m.name, row);
+        const auto it = instances.find(m.inst);
+        if (it == instances.end() || it->second.hub || row.visit != it->second.visit || (row.inst != m.inst && (m.parent_inst == 0 || row.inst != m.parent_inst))) return;
+        row.inst = m.inst;
+        for (const auto& [slot, id] : it->second.slots)
+            if (id != m.id && !no_run_totals.contains(id)) send(id, w::Type::run_totals_of, w::encode(w::RunTotalsOf{m.id, std::uint8_t(m.slot), row}), now);
+    }
     std::map<std::uint32_t, std::uint32_t> welcome_wid;
+    std::uint8_t welcome_box = 1; // the box every WELCOME names
     std::set<std::uint32_t> wid_forgotten; // members whose next WELCOME is not resumable (the relay restarted, or the link was away too long)
     std::vector<std::pair<std::string, w::Resume>> resumes; // RESUME as received (member name, message)
     void on_story(Member& m, const w::Story& s, double now) {
@@ -1180,6 +1273,7 @@ public:
                                         (checkpoints ? w::Welcome::checkpoints : 0))};
         welcome.wid = welcome_wid.contains(m.id) ? welcome_wid.at(m.id) : 0;
         if (kuzuhamon_members.contains(m.id)) welcome.flags |= w::Welcome::kuzuhamon;
+        welcome.box = welcome_box;
         send(m.id, w::Type::welcome, w::encode(welcome), now);
         send(m.id, w::Type::story_ack, w::encode(w::StoryAck{room_story.revision, dw4::engine::story::encode_story(room_story), 0, {}}), now);
         // Protocol 49: the names come with MEMBER_INFO (19.18).
@@ -1280,6 +1374,8 @@ public:
                 // One member left: it leads alone from here (LEAD_FROM was sealed before).
                 inst.sealed = false;
                 inst.lead_from.reset();
+                for (const auto& [slot, _] : inst.leave_at) inst.slots.erase(slot); // (the slot is free for the next joiner)
+                inst.leave_at.clear();
                 break;
             }
             const std::uint32_t t = inst.next_seal++;
@@ -1612,6 +1708,12 @@ public:
     // (its instance and visit unless given), and JOIN_REQ kind staff to a solo
     // leader, whose JOIN_AT(J) seals J alone with the STAFF events and
     // LEAD_FROM(J + 1).
+    w::StaffLoad send_staff_load(std::uint32_t member, std::uint32_t id, std::uint8_t monster, double now, bool stale = false) {
+        const auto& inst = instances[members[member].inst];
+        const w::StaffLoad msg{inst.id, inst.visit + (stale ? 1u : 0u), id, monster};
+        send(member, w::Type::staff_load, w::encode(msg), now);
+        return msg;
+    }
     void send_staff_op(std::uint32_t member, std::uint32_t id, std::uint8_t op, std::array<std::int32_t, 4> args, double now,
                        std::optional<std::pair<std::uint32_t, std::uint32_t>> inst_visit = std::nullopt) {
         auto& m = members[member];
@@ -2075,6 +2177,7 @@ public:
                 last_join_tick = j;
                 inst.slots[m.observe_slot] = id;
                 inst.observers.erase(id);
+                tell_what_stays(m, false, now);
             }
             log_lines.push_back("ready " + m.name + " at tick " + std::to_string(r.tick) + " rate " + std::to_string(r.rate));
             break;
@@ -2143,6 +2246,7 @@ public:
             inst.events[j.tick].push_back(join);
             last_join_tick = j.tick;
             inst.slots[jm.observe_slot] = joiner; // stays an observer too: the leader's LOG until J comes as LIVE
+            tell_what_stays(jm, false, now);
             inst.sealed = true;
             inst.next_seal = j.tick;
             // S(J) when the leader reaches J: its log end plus the ticks to go.
@@ -2193,6 +2297,8 @@ public:
                         pads.erase(p);
                     }
                 child.last[slot] = inst.last[slot];
+                if (gesture_of(members[member])) gesture_told[member].inst = child.id;
+                members[member].parent_inst = inst.id;
                 members[member].inst = child.id;
                 ++reassigns;
                 send(member, w::Type::reassign,
@@ -2218,6 +2324,7 @@ public:
             auto& inst = it->second;
             for (auto t = inst.log.upper_bound(r.last_tick); t != inst.log.end(); ++t) send_ticks(id, w::Type::sealed, inst, t->first, {t->second}, now);
             log_lines.push_back("resume " + m.name + " from " + std::to_string(r.last_tick + 1));
+            tell_what_stays(m, true, now);
             break;
         }
         case w::Type::story: on_story(m, w::decode_story(f.payload), now); break;
@@ -2236,6 +2343,7 @@ public:
         case w::Type::instance_op: instance_ops.emplace_back(id, w::decode_instance_op(f.payload)); break;
         case w::Type::report: reports.emplace_back(id, w::decode_report(f.payload)); break;
         case w::Type::chat_send: chat_sends.emplace_back(id, w::decode_chat_send(f.payload)); break;
+        case w::Type::staff_loaded: staff_loads.push_back(w::decode_staff_loaded(f.payload)); break;
         case w::Type::staff_done: {
             staff_dones.emplace_back(m.name, w::decode_staff_done(f.payload));
             log_lines.push_back("staff_done " + m.name + " " + std::to_string(staff_dones.back().second.id) + " result " +
@@ -2243,6 +2351,8 @@ public:
             break;
         }
         case w::Type::party_op: party_ops.emplace_back(id, w::decode_party_op(f.payload)); break;
+        case w::Type::gesture: on_gesture(m, w::decode_gesture(f.payload), now); break;
+        case w::Type::run_totals: on_run_totals(m, w::decode_run_totals(f.payload), now); break;
         case w::Type::statehash: statehashes.emplace_back(m.name, w::decode_statehash(f.payload)); break;
         case w::Type::checkpoint: {
             const auto c = w::decode_checkpoint(f.payload);

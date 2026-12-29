@@ -3,6 +3,8 @@
 #include "dw4/engine/igb_view.hpp"
 #include "dw4/engine/online.hpp"
 #include "dw4/engine/online_departure.hpp"
+#include "dw4/engine/play_rule.hpp"
+#include "dw4/engine/randomizer_options.hpp"
 #include "dw4/engine/port_events.hpp"
 #include "dw4/engine/scene_graph.hpp"
 #include "dw4/engine/tick_state.hpp"
@@ -15,7 +17,6 @@
 #include "dw4/resources.hpp"
 
 #include <array>
-#include <bit>
 #include <span>
 #include <random>
 #include <cstdint>
@@ -404,6 +405,7 @@ struct ModelScriptContext {
     // Last FIGHTCALC results of this hit (80535A54..5C): damage, attribute, flag.
     std::int32_t damage{}, attribute = -1, damage_flag{};
     bool crowned_on_hit{}; // port event only, before the death sequence clears status
+    bool assisted_pistol{}; // this synchronous CHKBULLET came from the player's actual gun projectile
 };
 
 // What is in a memory card slot (Engine::card_setting). The card keeps its
@@ -436,29 +438,24 @@ struct Cheats {
     int exp_rate = 100;          // percent of the EXP enemies give
     int damage_dealt = 100;      // percent of the damage player hits do
     int damage_taken = 100;      // percent of the damage enemies do
-    std::uint32_t drop_seed = 0; // item drop randomizer, 0 off
     // PC loading (settings.ini [gameplay] loading): off is the original's
     // load timing (the simulated disc drive and loading thread), on takes
     // none of it (Engine::fast_loading). A stage load latches it.
     bool fast_loading{};
-    // Randomizer (settings.ini [randomizer], bound to the save; see
-    // dw4/engine/randomizer.hpp): the master seed the enemy and loading zone
-    // shuffles derive their seeds from (the item drops use it unchanged as
-    // drop_seed), 0 off; the enemy shuffle (0 off, 1 every enemy of a wave
-    // drawn on its own, 2 one family per wave) and the loading zone shuffle
-    // (0 off, 1 dungeon entrances within an area).
-    std::uint32_t rand_seed = 0;
-    std::uint8_t rand_enemies = 0;
-    std::uint8_t rand_zones = 0;
+    // A whole run offline and on LAN. Online only the host's world.
+    randomizer::Run randomizer;
+    // The play rules (play_rule bits) of the next stage load. They are no
+    // cheat: original() does not ask for them.
+    std::uint8_t play_rules = 0;
     // Quest rewards give a new form to every joined player, not only to
     // player 1 (dw4/engine/party_forms.hpp; the game has it always on, a test
     // run only when asked). Never online.
     bool party_forms{};
-    bool enemy_shuffle() const { return rand_seed != 0 && rand_enemies != 0; }
-    bool zone_shuffle() const { return rand_seed != 0 && rand_zones != 0; }
+    bool enemy_shuffle() const { return randomizer.enemies() != 0; }
+    bool zone_shuffle() const { return randomizer.zones() != 0; }
     bool original() const {
-        return !god && !infinite_mp && !one_hit && exp_rate == 100 && damage_dealt == 100 && damage_taken == 100 && !drop_seed &&
-               !fast_loading && !enemy_shuffle() && !zone_shuffle() && !party_forms;
+        return !god && !infinite_mp && !one_hit && exp_rate == 100 && damage_dealt == 100 && damage_taken == 100 &&
+               !fast_loading && !randomizer.active() && !party_forms;
     }
 };
 
@@ -517,6 +514,19 @@ StageSnapshot decode_snapshot(std::span<const std::uint8_t> bytes);
 std::vector<std::uint8_t> encode_snapshot_as(const StageSnapshot& snapshot, std::uint32_t version);
 // The snapshot layout version (kSnapshotVersion; protocols follow it).
 std::uint32_t snapshot_version();
+inline constexpr const char* kNewerState = "This state needs a newer version of the game.";
+
+// What a host shows instead of the simulated picture (the gestures,
+// src/game/gestures.hpp): a parameter of Engine::render, never kept in the
+// engine and never given to a simulating pass, so the run with one has the
+// same states as the run without. While one is given, the picture is a pass
+// of its own that changes nothing (every node on its peek path), after the
+// step's traversal.
+struct PictureOverrides {
+    std::array<const ActorPose*, 4> poses{}; // a player slot's pose (its skeleton is the slot's model's); nullptr: the engine's
+    std::vector<const Node*> hidden;         // subtrees this picture leaves out, their shadows too (WeaponManager::picture_parts)
+    bool any() const { return poses[0] || poses[1] || poses[2] || poses[3] || !hidden.empty(); }
+};
 
 class Engine {
 public:
@@ -533,6 +543,17 @@ public:
     std::uint64_t fingerprint();
     Cheats& cheats() { return cheats_; }
     const Cheats& cheats() const { return cheats_; }
+    // Online character creation is private. A guest never brings these
+    // options into the host's world, nor into a checkpoint or a replay.
+    bool set_creation_run(randomizer::Run run) {
+        if (run != randomizer::Run{} && randomizer::check_run(run.rules, run.seed, run.options) != randomizer::OptionFault::none) return false;
+        creation_run_ = run;
+        return true;
+    }
+    randomizer::Run creation_run() const { return online_.enabled ? creation_run_ : cheats_.randomizer; }
+    // Load failures must terminate a shared game rather than shrink the
+    // randomizer pool on one peer. No effect on a successful load.
+    void set_lan_session(bool on) { lan_session_ = on; }
     ~Engine();
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
@@ -547,14 +568,13 @@ public:
     // online_membership.hpp). Nothing below acts while online().enabled is
     // off and the camera mask is 0.
     const OnlineRules& online() const { return online_; }
-    // Asset availability is local. Online, every engine simulates exactly the
-    // slots admitted by the relay, including clients using the fallback model.
-    bool extra_forms_enabled() const { return online_.enabled ? online_.kuzuhamon != 0 : extra_forms_enabled_; }
-    bool extra_forms_enabled(int slot) const {
-        return slot >= 0 && slot < 4 &&
-               (online_.enabled ? (online_.kuzuhamon & online_.present & (1u << slot)) != 0 : extra_forms_enabled_);
-    }
-    void set_extra_forms_enabled(bool enabled) { extra_forms_enabled_ = enabled; }
+    // The additional form, by player. Asset availability is local and never
+    // asked here. Online, every engine simulates exactly the slots admitted by
+    // the relay, including clients using the fallback model. Offline and on
+    // LAN a slot has her from its own story (grant_story_forms), which every
+    // machine of a LAN game reads from the same cards.
+    bool extra_forms_enabled() const; // any slot
+    bool extra_forms_enabled(int slot) const;
     void set_kuzuhamon(int slot, bool enabled);
     void set_equip_any(int slot, bool enabled);
     void set_bonus_rates(BonusRates rates);
@@ -735,6 +755,11 @@ public:
     std::uint32_t spawnable_monsters() const;
     // The enemy row a spawned one gets here (its strength), -1 for none.
     int spawn_record(int monster) const;
+    // The prefetch is an optimization. A checkpoint and the sealed op work
+    // from the same immutable disc data without a running worker.
+    SpawnRead prepare_spawn(int monster);
+    bool spawn_donor(std::string_view name) const { return spawn_donors_.contains(name); }
+    bool staff_caller();
     // Whether a boss of the stage stands: no new ones, the spawned ones go.
     bool spawn_boss_here() const;
     // The spawned monsters that are generated, their copies included.
@@ -1037,7 +1062,7 @@ public:
     // (TextCtlManager's copies). apply_tick_state re-runs the entries the
     // reader lacks before it checks the topology hash.
     struct TopologyEntry {
-        enum Kind : std::uint8_t { package = 1, window_copy = 2, line_copies = 3 };
+        enum Kind : std::uint8_t { package = 1, window_copy = 2, line_copies = 3, spawn_donor = 4 };
         std::uint64_t frame{};
         std::uint8_t kind{};
         std::string text, text2;
@@ -1064,16 +1089,13 @@ public:
     // effects end with their model, the last boss's mechas find their merge
     // point, no drop lies behind a barrier that only stops players.
     bool repairs() const { return repairs_; }
-    // Whether another machine computes this step too, now or later: a LAN
-    // game (the host says so before every step) and online every stage outside
-    // the hubs, also for a member alone there (somebody who joins replays its
-    // steps). Those machines may run different releases of one protocol, so a
-    // repair that came without a new number stays out of such steps (0.3.3:
-    // the frozen action, ModelCtrlManager's OFFREEZE). It can hold everywhere
-    // from the next number on.
-    void set_lan_game(bool on) { lan_game_ = on; }
-    bool steps_shared() const { return lan_game_ || scenes_scoped() || std::popcount(online_.present) > 1; }
     bool travel_allowed() const { return travel_allowed_; }
+    // The player of `slot` has the aim help on in this step (pad_button::aim in
+    // its sample; an absent or leaving slot has not) and the stage runs with the
+    // new fight rules.
+    bool aim_help(int slot) const {
+        return slot >= 0 && slot < 4 && aim_help_[std::size_t(slot)] && (play_rules_ & play_rule::kFightRules) != 0;
+    }
     // The travel window's page "Players": the host's own list (online, in the
     // private lobby only), null for no such page. The host keeps it alive
     // while it is set. Never in a snapshot, a tick state or a fingerprint.
@@ -1081,7 +1103,9 @@ public:
     travel::PlayersLink* travel_players() const { return travel_players_; }
     // Collect the draw list for the current state.
     // `shadow` (optional) receives the projected-shadow light and casters.
-    void render(std::vector<DrawItem>& out, FrameCamera& camera, Vec4f& clear_color, ShadowFrame* shadow = nullptr);
+    // `overrides` (optional): PictureOverrides, for this picture alone.
+    void render(std::vector<DrawItem>& out, FrameCamera& camera, Vec4f& clear_color, ShadowFrame* shadow = nullptr,
+                const PictureOverrides* overrides = nullptr);
     // The scene traversal of render(..., shadow) without the draw lists, for
     // pictures that are not shown (test runs, catch-up steps, save state
     // replays). The traversal advances animation clocks, motion combiners,
@@ -1303,6 +1327,10 @@ public:
     void port_event(PortEvent event) {
         if (port_events_enabled_ && port_events_.size() < kMaxPortEvents) port_events_.push_back(std::move(event));
     }
+    void record_bits_earned(int player, int credited) {
+        if (credited > 0 && player >= 0 && player < 4)
+            port_event({PortEvent::Kind::bits_earned, player, credited, 0, {}});
+    }
     std::vector<PortEvent> take_port_events() {
         std::vector<PortEvent> taken;
         taken.swap(port_events_);
@@ -1364,6 +1392,23 @@ public:
     // driver's disc reads end at its next tick (DiscDrive::instant), so ADX
     // streams are ready a few fields after they start.
     bool fast_loading() const { return loader_fast_; }
+    // The play rules of the running stage (play_rule bits): Cheats::play_rules
+    // as it was when the stage's load started, so a change applies from the
+    // next load on.
+    std::uint8_t play_rules() const { return play_rules_; }
+    // No digivolution film after the Digi-Lab: offline and on LAN the stage's
+    // rule, online this device's own choice while its player is alone in the
+    // lobby (set_own_skip_film, the host's; kept out of every state, because
+    // the members' states must stay equal).
+    bool skip_film() const;
+    void set_own_skip_film(bool skip) { own_skip_film_ = skip; }
+    void set_lobby_options(std::uint8_t rules) { own_lobby_rules_ = rules; }
+    bool lobby_rule(std::uint8_t bit) const {
+        // The online lobby always offers Digivolve. Only banking on
+        // departure is personal, and neither choice opens a field menu.
+        const auto rules = online_.enabled ? play_rule::kOnline | (own_lobby_rules_ & play_rule::kStowBits) : play_rules_;
+        return (rules & bit) != 0 && hub_stage(stage_name_);
+    }
     const std::vector<LoadedFile>& loaded_files() const { return files_; }
     std::vector<std::string>& common_file_queue() { return common_queue_; }
     // Loads a common package now and registers its infos (a direct stage
@@ -1419,7 +1464,11 @@ private:
     void update_managers();
     // The frame's camera, clear colour and traversal context (render,
     // traverse_scene); `out` null: no draw items.
-    TraversalContext frame_context(std::vector<DrawItem>* out, FrameCamera& camera, Vec4f& clear_color);
+    // `overrides`: a picture pass's only, never given to a simulating one.
+    TraversalContext frame_context(std::vector<DrawItem>* out, FrameCamera& camera, Vec4f& clear_color,
+                                   const PictureOverrides* overrides = nullptr);
+    // A picture pass's hidden subtrees: picture_hidden_roots and the host's.
+    void hide_in_picture(TraversalContext& context, const PictureOverrides* overrides);
     // Per-slot cameras (OnlineRules::player_cameras): the simulation pass
     // culled against the union of the member cameras (no draw items), once
     // per step, and the frame and world time it last ran on.
@@ -1477,6 +1526,16 @@ private:
     std::vector<std::pair<ObjectView, std::set<std::string, std::less<>>>> donor_starters_;
     std::vector<ObjectView> donor_scripts_;
     void load_enemy_donors();
+    struct SpawnCache;
+    std::shared_ptr<SpawnCache> spawn_cache_;
+    std::set<std::string, std::less<>> spawn_donors_;
+    std::set<std::string, std::less<>> spawn_scripts_loaded_;
+    std::vector<ObjectView> spawn_scripts_;
+    std::set<std::pair<std::string, std::string>> registered_infos_;
+    std::set<std::pair<const void*, std::uint32_t>> registered_parts_;
+    bool spawn_registering_{}, spawn_generating_{};
+    bool needs_spawn_donor(int monster) const;
+    bool load_spawn_donor(int monster);
     // The targets (families and the effects they start) it registered.
     std::set<std::string, std::less<>> route_donor(const std::shared_ptr<const IgbDocument>& document, const std::vector<std::string>& families);
     std::unique_ptr<Lua4Vm> lua_;
@@ -1539,6 +1598,9 @@ private:
     bool reloading_{};                       // the module reload before the pending stage's teardown has begun (Engine::step)
     bool loader_common_{true};               // see StageSnapshot::loader_common
     bool loader_fast_{};                     // see fast_loading()
+    std::uint8_t play_rules_{};              // see play_rules()
+    std::uint8_t own_lobby_rules_{}; // private lobby choices only, never consulted on a shared floor
+    bool own_skip_film_{};                   // see skip_film(); the host's, in no state
     bool stage_active_{}; // beSystem +0x2C, see stage_active()
     bool classic_keeper_{}; // see classic_keeper()
     bool classic_xdata_{}; // see classic_xdata()
@@ -1548,6 +1610,8 @@ private:
     bool torn_down_{};             // this step tore the stage down (presenting(); the host's picture only)
     int reboot_fields_{};          // steps since then
     Cheats cheats_;
+    randomizer::Run creation_run_;
+    bool lan_session_{};
     std::optional<StageSnapshot> snapshot_;
     std::uint64_t snapshot_serial_{};
     Node* loading_node_{}; // the loading screen's beLoadingNode
@@ -1571,7 +1635,6 @@ private:
 
     // ---- Online co-op (online.cpp).
     OnlineRules online_;
-    bool extra_forms_enabled_{};
     int online_test_busy_ = 0; // (round I1b's busy test hook: steps left)
     std::array<std::optional<PersonalSession>, 4> personal_;
     // The engine-wide personal values become these (DISSOLVE, a NEW of one).
@@ -1599,7 +1662,7 @@ private:
     bool legacy_controls_{}; // an input property of this step only
     bool travel_allowed_{};  // the same
     bool repairs_ = true;    // the same
-    bool lan_game_ = false;  // set_lan_game
+    std::array<bool, 4> aim_help_{}; // the same (aim_help)
     travel::PlayersLink* travel_players_{}; // the host's
     int view_slot_ = 0;
     int trigger_slot_ = -1;
@@ -1618,6 +1681,15 @@ private:
     // personal values (`before`: the rules before the step).
     void membership_changed(const OnlineRules& before);
     void sync_online_forms();
+    // Takes the additional form from a slot: its progress goes, and a player
+    // who is her becomes one of the original forms again.
+    void drop_extra_form(int slot);
+    // Offline and LAN, at a live stage load: a player whose own story has
+    // finished Normal has her from here on.
+    void grant_story_forms();
+    // Offline, after a save state: whoever has her without that loses her.
+    void check_story_forms();
+    bool story_finished(int slot) const;
     void despawn_player(int slot);
     // The GM tools (online_staff.cpp): the step's pass over the waiting ops,
     // one op's effect, an op's end (into the slot's ring unless moved, and
@@ -1670,7 +1742,7 @@ private:
         int operator()(Engine& engine) const;
     };
     void tick_exit(TickArchive& a);
-    std::vector<const Node*> picture_hidden_; // render(): picture_hidden_roots
+    std::vector<const Node*> picture_hidden_; // render(): hide_in_picture, filled anew for each picture
     std::vector<std::pair<const Node*, Vec3f>> picture_shifts_; // render(): picture_map_shifts
     std::vector<Lua4Value> stage_change_port(std::span<const Lua4Value> args);
     bool gatedisc_fork();

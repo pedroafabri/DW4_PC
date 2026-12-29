@@ -63,6 +63,18 @@ CardStore CardStore::memory(std::shared_ptr<MemoryCard> card) {
     return store;
 }
 
+CardStore CardStore::for_replay() const {
+    auto store = *this;
+    store.replay_ = std::make_shared<MemoryCard>();
+    return store;
+}
+
+std::optional<std::vector<std::uint8_t>> CardStore::replayed(int slot) const {
+    if (!replay_) return std::nullopt;
+    const std::lock_guard hold(replay_->lock);
+    return replay_->slots[slot_index(slot)];
+}
+
 std::filesystem::path CardStore::slot_folder(int slot) const {
     if (kind_ == Kind::folder) return root_ / (std::string("Card ") + char('A' + (session_ ? slot & 3 : slot & 1)));
     return files_[slot_index(slot)].parent_path();
@@ -74,6 +86,7 @@ std::filesystem::path CardStore::save_path(int slot) const {
 }
 
 bool CardStore::slot_exists(int slot) const {
+    if (replayed(slot)) return true;
     std::error_code error;
     if (kind_ == Kind::memory) {
         const std::lock_guard hold(memory_->lock);
@@ -84,6 +97,7 @@ bool CardStore::slot_exists(int slot) const {
 }
 
 std::optional<std::vector<std::uint8_t>> CardStore::read(int slot) const {
+    if (auto bytes = replayed(slot)) return bytes->size() < kGciEntrySize + kFileSize ? std::nullopt : std::move(bytes);
     if (kind_ == Kind::memory) {
         const std::lock_guard hold(memory_->lock);
         const auto& bytes = memory_->slots[slot_index(slot)];
@@ -98,6 +112,12 @@ std::optional<std::vector<std::uint8_t>> CardStore::read(int slot) const {
 }
 
 bool CardStore::write(int slot, std::span<const std::uint8_t> gci, std::string* error) const {
+    if (replay_) {
+        auto bytes = story_override_ ? with_story(gci, *story_override_) : std::vector<std::uint8_t>(gci.begin(), gci.end());
+        const std::lock_guard hold(replay_->lock);
+        replay_->slots[slot_index(slot)] = std::move(bytes);
+        return true;
+    }
     if (kind_ == Kind::memory) {
         auto bytes = story_override_ ? with_story(gci, *story_override_) : std::vector<std::uint8_t>(gci.begin(), gci.end());
         const std::lock_guard hold(memory_->lock);
@@ -148,6 +168,12 @@ std::vector<std::uint8_t> with_story(std::span<const std::uint8_t> gci, const St
 CardUsage CardStore::usage(int slot) const {
     CardUsage usage;
     std::error_code error;
+    const auto own = replayed(slot); // (in place of the slot's save, beside a folder's other files)
+    if (own && own->size() >= kGciEntrySize) {
+        usage.blocks = gci_blocks(*own);
+        usage.files = 1;
+    }
+    if (own && kind_ != Kind::folder) return usage;
     if (kind_ == Kind::memory) {
         const std::lock_guard hold(memory_->lock);
         if (const auto& bytes = memory_->slots[slot_index(slot)]; bytes && bytes->size() >= kGciEntrySize) {
@@ -170,7 +196,7 @@ CardUsage CardStore::usage(int slot) const {
         if (!it->is_regular_file(error)) continue;
         auto extension = it->path().extension().string();
         for (auto& c : extension) c = char(std::tolower(static_cast<unsigned char>(c)));
-        if (extension != ".gci") continue;
+        if (extension != ".gci" || (own && it->path().filename() == std::filesystem::path(std::string(kSaveFileName)))) continue;
         std::ifstream in(it->path(), std::ios::binary);
         std::array<std::uint8_t, kGciEntrySize> head{};
         if (!in.read(reinterpret_cast<char*>(head.data()), std::streamsize(head.size()))) continue;

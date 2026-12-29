@@ -3,13 +3,21 @@
 // settings.ini field, the "changed" flag and its side effect (recorded by a
 // fake), and Settings::store writes the same bytes as the direct field
 // assignment the PC's F1 menu did before; the choice and stepper arithmetic
-// with a value settings.ini holds that no list has.
+// with a value settings.ini holds that no list has; the gestures' settings and
+// what their buttons show (src/game/gesture_ui).
+#include "../src/game/gesture_table.hpp"
+#include "../src/game/gesture_ui.hpp"
 #include "../src/game/menu_choices.hpp"
 #include "../src/game/menu_ops.hpp"
+#include "../src/game/online_ui.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <iterator>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -123,6 +131,24 @@ void ops_match_direct_assignment() {
         const Settings back = Settings::parse(s.ini());
         check(!back.chat_global && back.chat_scale == 150 && back.chat_key == SDL_SCANCODE_K, "[chat] global, scale and key read back");
     }
+    // ---- [gestures]: each op against the field itself.
+    same("gesture key", [](ops::Target t) { ops::set_gesture_key(t, SDL_SCANCODE_G); }, [](Settings& s) { s.gesture_key = SDL_SCANCODE_G; });
+    same("gesture key off", [](ops::Target t) { ops::set_gesture_key(t, SDL_SCANCODE_UNKNOWN); }, [](Settings& s) { s.gesture_key = SDL_SCANCODE_UNKNOWN; });
+    for (const GesturePad pad : {GesturePad::off, GesturePad::dpad_up, GesturePad::left_stick, GesturePad::right_stick, GesturePad::back})
+        same("gesture pad", [pad](ops::Target t) { ops::set_gesture_pad(t, pad); }, [pad](Settings& s) { s.gesture_pad = pad; });
+    same("gestures of others", [](ops::Target t) { ops::set_gesture_show_others(t, false); }, [](Settings& s) { s.gesture_show_others = false; });
+    same("gesture place", [](ops::Target t) { ops::set_gesture_place(t, 0, 9); }, [](Settings& s) { s.gesture_wheel[0] = 9; });
+    same("gesture place swapped", [](ops::Target t) { ops::set_gesture_place(t, 0, 3); },
+         [](Settings& s) { s.gesture_wheel = {3, 2, 1, 4, 5, 6, 7, 8}; });
+    same("gesture place the same", [](ops::Target t) { ops::set_gesture_place(t, 4, 5); }, [](Settings&) {});
+    same("gesture direct key", [](ops::Target t) { ops::set_gesture_direct_key(t, 7, SDL_SCANCODE_8); }, [](Settings& s) { s.gesture_keys[7] = SDL_SCANCODE_8; });
+    same("gesture wheel reset",
+         [](ops::Target t) {
+             t.settings.gesture_wheel = {12, 11, 10, 9, 200, 1, 2, 3};
+             t.settings.gesture_pad = GesturePad::back;
+             ops::reset_gesture_wheel(t);
+         },
+         [](Settings& s) { s.gesture_pad = GesturePad::back; }); // (the places only)
     same("prompts", [](ops::Target t) { ops::set_prompts(t, PadFamily::thor); }, [](Settings& s) { s.prompts = family_id(PadFamily::thor); });
     same("prompts auto", [](ops::Target t) { ops::set_prompts(t, std::nullopt); }, [](Settings& s) { s.prompts = "auto"; });
     same("thor style", [](ops::Target t) { ops::set_thor_style(t, ThorStyle::xbox); }, [](Settings& s) { s.thor_style = ThorStyle::xbox; }, {"thor"});
@@ -177,7 +203,7 @@ void own_label_setting() {
         check(shown(carried) == "auto -own", "others: auto without the own tag");
         carried.store();
         const std::string written = carried.ini().text();
-        check(written.find("others") == std::string::npos, "others is written no more");
+        check(carried.ini().get("hud", "overhead_labels") == "auto", "others is written no more");
         Settings again = read(written);
         check(shown(again) == "auto -own", "carried over once: the new form reads back");
         // Turned on later, it stays on.
@@ -245,6 +271,187 @@ void choice_arithmetic() {
     check(menu::nearest_index(volume, 33) == 7 && menu::nearest_index(volume, 32.5) == 6, "the nearest grid value (ties: the lower)");
 }
 } // namespace
+
+// The gestures' ops beyond one field: the swap, a key that moves, what is
+// refused; and settings.ini there and back.
+void gesture_settings() {
+    using Wheel = std::array<int, 8>;
+    Settings s;
+    bool changed = false;
+    Recorder fx;
+    const ops::Target t{s, changed, fx};
+    check(s.gesture_wheel == Wheel{1, 2, 3, 4, 5, 6, 7, 8} && s.gesture_key == SDL_SCANCODE_B && s.gesture_pad == GesturePad::dpad_up &&
+              s.gesture_show_others,
+          "[gestures] defaults");
+    ops::set_gesture_place(t, 1, 10);
+    ops::set_gesture_place(t, 7, 10);
+    check(s.gesture_wheel == Wheel{1, 8, 3, 4, 5, 6, 7, 10}, "a gesture of another place: the two swap");
+    ops::set_gesture_place(t, 7, 8);
+    check(s.gesture_wheel == Wheel{1, 10, 3, 4, 5, 6, 7, 8}, "and back");
+    // An id this version does not know moves with the swap, so it stays in the file.
+    s.gesture_wheel[2] = 200;
+    ops::set_gesture_place(t, 2, 1);
+    check(s.gesture_wheel == Wheel{200, 10, 1, 4, 5, 6, 7, 8}, "an unknown id swaps too");
+    // Refused: no such place, no such gesture.
+    changed = false;
+    ops::set_gesture_place(t, 8, 1);
+    ops::set_gesture_place(t, 0, 0);
+    ops::set_gesture_place(t, 0, 99);
+    ops::set_gesture_direct_key(t, 8, SDL_SCANCODE_G);
+    check(!changed && s.gesture_wheel == Wheel{200, 10, 1, 4, 5, 6, 7, 8}, "an unknown place or gesture changes nothing");
+    // A key stands for one place only, and the wheel's key for none.
+    ops::set_gesture_direct_key(t, 0, SDL_SCANCODE_1);
+    ops::set_gesture_direct_key(t, 3, SDL_SCANCODE_G);
+    ops::set_gesture_direct_key(t, 5, SDL_SCANCODE_1);
+    check(s.gesture_keys[0] == SDL_SCANCODE_UNKNOWN && s.gesture_keys[5] == SDL_SCANCODE_1 && s.gesture_keys[3] == SDL_SCANCODE_G,
+          "a direct key moves to its new place");
+    ops::set_gesture_key(t, SDL_SCANCODE_G);
+    check(s.gesture_key == SDL_SCANCODE_G && s.gesture_keys[3] == SDL_SCANCODE_UNKNOWN && s.gesture_keys[5] == SDL_SCANCODE_1,
+          "the wheel's key is no direct key any more");
+    ops::set_gesture_direct_key(t, 5, SDL_SCANCODE_UNKNOWN);
+    ops::set_gesture_key(t, SDL_SCANCODE_UNKNOWN);
+    check(s.gesture_keys == std::array<SDL_Scancode, 8>{} && s.gesture_key == SDL_SCANCODE_UNKNOWN, "both off");
+    check(changed && fx.calls.empty(), "gestures: no side effects");
+
+    // settings.ini: nothing while all is as at first, then every value there and back.
+    check(stored(Settings{}).find("[gestures]") == std::string::npos, "no [gestures] section with the defaults");
+    ops::set_gesture_pad(t, GesturePad::left_stick);
+    ops::set_gesture_show_others(t, false);
+    ops::set_gesture_direct_key(t, 0, SDL_SCANCODE_1);
+    ops::set_gesture_direct_key(t, 6, SDL_SCANCODE_X);
+    auto back = Settings::parse(dw4::IniFile::parse(stored(s)));
+    check(back.gesture_key == SDL_SCANCODE_UNKNOWN && back.gesture_pad == GesturePad::left_stick && !back.gesture_show_others, "key off, button and others read back");
+    check(back.gesture_wheel == Wheel{200, 10, 1, 4, 5, 6, 7, 8}, "the places read back, the unknown id with them");
+    check(back.gesture_keys == s.gesture_keys, "the direct keys read back");
+    // ... and a file that had them goes back to the defaults.
+    bool again = false;
+    const ops::Target u{back, again, fx};
+    ops::set_gesture_key(u, SDL_SCANCODE_B);
+    ops::set_gesture_pad(u, GesturePad::dpad_up);
+    ops::set_gesture_show_others(u, true);
+    ops::set_gesture_direct_key(u, 0, SDL_SCANCODE_UNKNOWN);
+    ops::set_gesture_direct_key(u, 6, SDL_SCANCODE_UNKNOWN);
+    ops::reset_gesture_wheel(u);
+    const auto fresh = Settings::parse(dw4::IniFile::parse(stored(back)));
+    check(fresh.gesture_key == SDL_SCANCODE_B && fresh.gesture_pad == GesturePad::dpad_up && fresh.gesture_show_others &&
+              fresh.gesture_wheel == Wheel{1, 2, 3, 4, 5, 6, 7, 8} && fresh.gesture_keys == std::array<SDL_Scancode, 8>{},
+          "the defaults again");
+}
+
+// The lists the pages offer for the wheel's button and keys.
+void gesture_choices() {
+    check(std::size(menu::kGesturePadNames) == std::size_t(GesturePad::back) + 1, "a name per button");
+    check(std::string(menu::kGesturePadNames[int(GesturePad::off)]) == "Off" && std::string(menu::kGesturePadNames[int(GesturePad::dpad_up)]) == "D-pad up" &&
+              std::string(menu::kGesturePadNames[int(GesturePad::left_stick)]) == "Left stick press" &&
+              std::string(menu::kGesturePadNames[int(GesturePad::right_stick)]) == "Right stick press" &&
+              std::string(menu::kGesturePadNames[int(GesturePad::back)]) == "View / Back",
+          "the buttons' names in the setting's order");
+    check(std::string(menu::kGestureKeyNames[0]) == "B" && std::string(*std::rbegin(menu::kGestureKeyNames)) == menu::kGestureKeyOff, "B first, Off last");
+    check(std::string(menu::kGestureDirectKeyNames[0]) == menu::kGestureKeyOff, "the direct keys: Off first");
+    check(SDL_GetScancodeFromName(menu::kGestureKeyOff) == SDL_SCANCODE_UNKNOWN, "Off is no key's name");
+    const Settings fresh;
+    const auto offered = [&](const auto& names, const char* what) {
+        std::set<SDL_Scancode> codes;
+        for (const char* name : names) {
+            if (std::string(name) == menu::kGestureKeyOff) continue;
+            const SDL_Scancode code = SDL_GetScancodeFromName(name);
+            check(code != SDL_SCANCODE_UNKNOWN && codes.insert(code).second, std::string(what) + ": a key once: " + name);
+            check(std::string(SDL_GetScancodeName(code)) == name, std::string(what) + ": the key's own name: " + name);
+            check(code != fresh.chat_key, std::string(what) + ": not the chat's key: " + name);
+            for (const auto& control : fresh.keys)
+                check(std::find(control.begin(), control.end(), code) == control.end(), std::string(what) + ": no default binding: " + name);
+        }
+    };
+    offered(menu::kGestureKeyNames, "wheel key");
+    offered(menu::kGestureDirectKeyNames, "direct key");
+    // (The clashes themselves: settings.cpp's, named by the pages.)
+    check(gesture_pad_clash(fresh) == nullptr && gesture_key_clash(fresh) == nullptr, "no clash with the default bindings, D-pad up included");
+    check(gesture_clash_text("B", false) == "This button is also B. The game control wins.", "the button's clash");
+    check(gesture_clash_text("Z", true) == "This key is also Z. The game control wins.", "the key's clash");
+    check(gesture_clash_text("Chat key", true) == "This key is also the chat key. The chat wins.", "the chat key's clash");
+    // The lines that say how the wheel opens.
+    check(gesture_how_to(GesturePad::off, "").empty(), "no button and no key: no line");
+    const auto lines = gesture_how_to(GesturePad::dpad_up, "B");
+    check(lines.size() == 2 && lines[0].find("(D-pad up)") != std::string::npos && lines[1].find("(B)") != std::string::npos, "a line for the button and one for the key");
+    check(gesture_how_to(GesturePad::right_stick, "").size() == 1 && gesture_how_to(GesturePad::off, "G").size() == 1, "one of the two");
+}
+
+// What the buttons show (fill_gesture_ui): the words of the own form, the
+// reasons a gesture does nothing now, an unknown id, the one that plays.
+void gesture_buttons() {
+    const Settings s;
+    GestureUi ui;
+    ui.play = 7;
+    const auto fill = [&](const Settings& settings, int species, bool active, bool lobby, double wait, int playing, bool up = false) {
+        fill_gesture_ui(ui, settings, species, active, lobby, wait, {playing, up, 1});
+        check(ui.play == 7, "play is the host's to take");
+        check(ui.active == active, "active");
+        std::size_t base = 0;
+        for (const auto& row : gesture_table()) base += row.extra() ? 0 : 1;
+        check(ui.all.size() == base && base == 12, "every gesture but the extras");
+        for (std::size_t i = 0; i < ui.all.size(); ++i) check(ui.all[i].id == int(i) + 1, "in the table's order");
+    };
+    const auto button = [&](int id) -> const GestureButton& { return ui.all[std::size_t(id - 1)]; };
+    // The words: the four rookies, the digivolutions, an unknown form.
+    for (int species = -1; species < 16; ++species) {
+        fill(s, species, true, true, 0, 0);
+        check(button(6).label == (species >= 0 && species <= 3 ? "Breakdance" : "Somersault"), "place 6's word for form " + std::to_string(species));
+        check(button(2).label == "Wave" && button(8).label == "Help!", "the others' words");
+        for (std::size_t place = 0; place < ui.wheel.size(); ++place)
+            check(ui.wheel[place].id == int(place) + 1 && ui.wheel[place].label == button(int(place) + 1).label && ui.wheel[place].grey.empty() &&
+                      !ui.wheel[place].playing,
+                  "the wheel's first filling");
+    }
+    // In the lobby all can be chosen, in a field the four lobby gestures cannot.
+    for (const auto& b : ui.all) check(b.grey.empty() && !b.playing, "the lobby: " + b.label);
+    fill(s, 0, true, false, 0, 0);
+    for (const auto& b : ui.all) check(b.grey == (b.id >= 9 ? kGestureLobbyOnly : ""), "a field: " + b.label);
+    for (const auto& b : ui.wheel) check(b.grey.empty(), "a field: the first wheel is never grey");
+    // Too many in a short time: all of them, a lobby gesture in a field with its own reason.
+    fill(s, 0, true, false, 1.5, 0);
+    for (const auto& b : ui.all) check(b.grey == (b.id >= 9 ? kGestureLobbyOnly : kGestureWait), "too fast: " + b.label);
+    // ... but one that plays and stays can always be stopped; one that ends by itself cannot be chosen again yet.
+    fill(s, 0, true, true, 1.5, 3);
+    check(button(3).playing && button(3).grey.empty() && button(3).stops && ui.wheel[2].stops && ui.wheel[2].grey.empty(), "Dance can be stopped");
+    check(button(8).grey == kGestureWait && !button(8).playing && !button(8).stops, "the others wait");
+    fill(s, 0, true, true, 1.5, 2);
+    check(button(2).playing && button(2).grey == kGestureWait && !button(2).stops, "Wave ends by itself");
+    // Getting up it was stopped already: choosing it starts it anew, so it waits its turn as every other.
+    for (const double wait : {0.0, 1.5}) {
+        fill(s, 0, true, true, wait, 11, true);
+        check(button(11).playing && !button(11).stops && button(11).grey == (wait > 0 ? kGestureWait : ""), "Play Dead getting up cannot be stopped again");
+    }
+    fill(s, 0, true, false, 0, 11, true);
+    check(button(11).grey == kGestureLobbyOnly, "... nor started outside the lobby");
+    // (A lobby gesture still shown outside the lobby: it can be stopped too.)
+    fill(s, 0, true, false, 0, 11);
+    check(button(11).playing && button(11).grey.empty() && button(10).grey == kGestureLobbyOnly, "a lobby gesture that plays");
+    // The extra form has none, wherever it is.
+    fill(s, 16, true, true, 0, 0);
+    for (const auto& b : ui.all) check(b.grey == kGestureExtraForm && !b.label.empty(), "the extra form: " + b.label);
+    // Without a running stage no button does anything, the labels stay for the settings.
+    fill(s, 0, false, true, 0, 3);
+    for (const auto& b : ui.all) check(b.grey == kGestureNotPlaying && !b.label.empty(), "not in a game: " + b.label);
+    for (const auto& b : ui.wheel) check(b.grey == kGestureNotPlaying, "not in a game: the wheel");
+    // An empty place: 0, an id this version does not know; it comes back filled.
+    Settings odd;
+    odd.gesture_wheel = {0, 200, -5, 12, 12, 99, 1, 13};
+    fill(odd, 0, true, true, 0, 12);
+    for (const std::size_t place : {0, 1, 2, 5, 7}) {
+        const auto& b = ui.wheel[place];
+        check(b.id == 0 && b.label.empty() && b.grey.empty() && !b.playing && !b.stops, "an empty place: " + std::to_string(place + 1));
+    }
+    check(ui.wheel[3].id == 12 && ui.wheel[4].id == 12 && ui.wheel[3].playing && ui.wheel[4].playing && ui.wheel[6].id == 1, "the known ones beside them");
+    fill(s, 0, true, true, 0, 0);
+    check(ui.wheel[0].id == 1 && ui.wheel[0].label == "Victory", "the place filled again");
+    odd.gesture_wheel[0] = 128;
+    fill_gesture_ui(ui, odd, 0, true, true, 0, {}, true, false);
+    check(ui.all.size() == 15 && ui.wheel[0].id == 128 && ui.wheel[0].grey == kGestureBooster, "locked but the choice remains");
+    fill_gesture_ui(ui, odd, 0, true, false, 0, {}, true, true);
+    check(ui.wheel[0].grey.empty() && ui.all.back().id == 130 && ui.all.back().grey.empty(), "extras are usable in fields");
+    fill_gesture_ui(ui, odd, 0, true, true, 0, {});
+    check(ui.all.size() == 12 && ui.wheel[0].id == 128 && ui.wheel[0].grey == kGestureBooster, "offline or LAN does not lose a wheel assignment");
+}
 
 // settings.ini [hud] next_level (the HUD's Next LV line): online when the
 // key is absent, every value through the op, store and parse again, any
@@ -363,10 +570,193 @@ void comfort_switches() {
     check(Settings::parse(dw4::IniFile::parse(stored(shown))).travel_hint_shown, "the travel hint: once");
 }
 
+// Both menus and the lower screen post to the same queue, consumed next frame.
+void party_rule_answers() {
+    RoomLive room;
+    check(room.card_rules(0).empty() && room.card_rules(1).find("normal game") != std::string::npos, "a mixed character at a normal host");
+    room.run_line = "Full rules.";
+    check(room.card_rules(0) == "Normal Digimon. Full rules." && room.card_rules(1) == "Randomizer Digimon. Full rules.",
+          "the host chooses the world without changing anyone's character");
+    PartyFacts f;
+    f.active = f.connected = f.rule_question = true;
+    f.follow = 7;
+    f.follow_shown_at = 10.0;
+    f.follow_now = 10.499;
+    PartyAsk ask;
+    ask.answer_follow(f, true);
+    check(f.asking_rules() && !f.can_answer() && !ask.follow, "run menu: no Join during the first half second");
+    f.follow_now = 10.5;
+    ask.answer_follow(f, false);
+    ask.answer_follow(f, true);
+    check(ask.follow == 2 && ask.answers(7, 10.0), "run menu: another screen cannot override Back");
+    check(!ask.answers(8, 10.0) && !ask.answers(7, 11.0), "run menu: a new question, even about the same world, needs a new answer");
+    ask = {};
+    f.connected = false;
+    ask.answer_follow(f, true);
+    check(!f.asking_rules() && !ask.follow, "run menu: no Join on a lost link");
+    f.connected = true;
+    ask.answer_follow(f, true);
+    check(ask.follow == 1 && ask.answers(7, 10.0), "run menu: Join names the question the player reviewed");
+    f.rule_question = false;
+    check(!f.asking_rules(), "run menu: an ordinary party offer never replaces the Online page");
+    f.follow = 0;
+    check(!f.can_answer(), "run menu: no buttons after closing");
+}
+
+// Texts that hold for one place only.
+void notes() {
+    const auto has = [](std::string_view text, std::string_view part) { return text.find(part) != text.npos; };
+    check(!*randomizer_lock(false, false) && has(randomizer_lock(true, false), "the host's settings apply"), "the randomizer on LAN: the host's");
+    check(has(kOnlineRandomizerNote, randomizer_lock(true, true)), "online, a character keeps its preset");
+    check(has(gesture_back_note(true), "closes this menu, but does not open it"), "View / Back opens the wheel");
+    check(has(gesture_back_note(false), "Back key opens and closes this menu") && !has(gesture_back_note(false), "View / Back"), "the Thor's SELECT");
+}
+
+// F1 > General > Play (0.4.0; play_options.hpp): one table for the file, both
+// menus and the presets; the first start after the update; what a row shows and
+// why it is locked online and on LAN.
+void play_rows() {
+    namespace rule = dw4::engine::play_rule;
+    check(std::size(kPlayRows) == sizeof(PlayOptions) / sizeof(bool), "every choice has its row");
+    std::set<std::string> keys, ids;
+    std::uint8_t all = 0;
+    for (const auto& row : kPlayRows) {
+        check(keys.insert(row.key).second && ids.insert(row.row).second && (all & row.rule) == 0, std::string(row.key) + ": once");
+        all |= row.rule;
+        same(row.key, [&](ops::Target t) { ops::set_play(t, row.on, false); }, [&](Settings& by_hand) { by_hand.play.*row.on = false; });
+        for (const bool on : {false, true}) {
+            Settings s;
+            for (const auto& other : kPlayRows) s.play.*other.on = !on;
+            s.play.*row.on = on;
+            check(Settings::parse(dw4::IniFile::parse(stored(s))).play == s.play, std::string(row.key) + ": round trip, no other row moves");
+            const auto written = Settings::parse(dw4::IniFile::parse("[gameplay]\n" + std::string(row.key) + "=" + row.words[on ? 1 : 0] + "\n"));
+            check(written.play.*row.on == on, std::string(row.key) + ": read by its word");
+        }
+        PlayOptions own;
+        for (const bool on : {false, true}) {
+            own.*row.on = on;
+            check(play_shown(row, own, false, false, 0) == on && !play_lock(row, false, false), std::string(row.key) + ": offline the own choice");
+            const bool shared = (row.rule & rule::kOnline) != 0;
+            const bool local_gear = row.on == &PlayOptions::form_sets;
+            check(play_visible(row, false) && play_visible(row, true) == !local_gear,
+                  std::string(row.key) + ": both menus omit gear only in an online session");
+            check(play_shown(row, own, false, true, 0) == (!local_gear && (shared || on)) &&
+                      (play_lock(row, false, true) != nullptr) == (shared || local_gear),
+                  std::string(row.key) + ": online the shared rules stay on and equipment sets stay off");
+            if (row.on == &PlayOptions::fight_rules || row.on == &PlayOptions::hole_services || row.on == &PlayOptions::lobby_digivolve)
+                check(shared && play_shown(row, own, false, true, 0) && play_lock(row, false, true),
+                      std::string(row.key) + ": always enabled online even with the Original preset");
+            for (const std::uint8_t host : {std::uint8_t(0), rule::kAll})
+                check(play_shown(row, own, true, false, host) == (row.rule ? host != 0 : on) && (play_lock(row, true, false) != nullptr) == (row.rule != 0),
+                      std::string(row.key) + ": on LAN the host's rules");
+        }
+    }
+    check(all == rule::kAll, "every rule has a row");
+    check(std::string(play_lock(kPlayRows[0], false, true)) == "Online everybody plays with the new rules.", "the lock's words");
+    // A session preset only touches personal rows. Preserve the choices
+    // for the next local game even when every locked row would flip.
+    for (bool lan : {false, true}) {
+        for (bool modern : {false, true}) {
+            PlayOptions p;
+            for (const auto& row : kPlayRows) p.*row.on = !modern;
+            set_play_preset(p, modern, !lan, lan);
+            for (const auto& row : kPlayRows) {
+                if (play_lock(row, lan, !lan))
+                    check(p.*row.on == !modern, std::string(row.key) + ": a preset keeps a locked preference");
+            }
+        }
+    }
+    // Hidden local settings survive preset changes made online.
+    for (bool local : {false, true}) {
+        PlayOptions online;
+        online.form_sets = local;
+        set_play_preset(online, false, true);
+        check(online.form_sets == local && play_original(online, true), "online Original ignores the offline gear choice");
+        set_play_preset(online, true, true);
+        check(online.form_sets == local && !play_original(online, true), "online Modernized leaves local gear alone");
+    }
+    // The presets.
+    PlayOptions play;
+    check(play_rules_of(play) == rule::kAll && play.aim_help && !play.area_at_once, "a new game: the new rules, an exit still asks");
+    set_play_preset(play, false);
+    check(play_rules_of(play) == 0 && !play.aim_help && !play.area_at_once && play_original(play), "Original: all choices as on the console");
+    set_play_preset(play, true);
+    check(play_rules_of(play) == rule::kAll && play.aim_help && !play.area_at_once && !play_original(play), "Modernized: new defaults");
+    play.area_at_once = true;
+    set_play_preset(play, true);
+    check(play.area_at_once, "Modernized leaves the area question as it is");
+    for (const auto& row : kPlayRows) {
+        PlayOptions one;
+        set_play_preset(one, false);
+        one.*row.on = true;
+        check(play_original(one) == (row.on == &PlayOptions::aim_help), std::string(row.key) + ": the preset Original asks for it");
+    }
+    // The first start of 0.4.0: no key in the file.
+    const std::string original = "[window]\nwidth=1280\nwidescreen=false\nsmooth_motion=false\nmsaa=0\n[preferences]\nskip_intro=false\n"
+                                 "[gameplay]\nloading=original\n[graphics]\ntexture_quality=original\ntexture_filter=original\n";
+    auto first = Settings::parse(dw4::IniFile::parse(original));
+    first.graphics = preset_graphics(false, first.graphics);
+    first.store();
+    std::string text = first.ini().text();
+    for (const auto& row : kPlayRows) { // (as 0.4.0 left it)
+        const auto at = text.find(std::string("\n") + row.key);
+        check(at != std::string::npos, std::string(row.key) + ": written");
+        text.erase(at, text.find('\n', at + 1) - at);
+    }
+    const auto kept = Settings::parse(dw4::IniFile::parse(text));
+    check(original_presentation(kept) && play_original(kept.play) && play_rules_of(kept.play) == 0 && !kept.play.area_at_once,
+          "a player of the preset Original keeps the console's game");
+    check(kept.play.aim_help, "and has the aim help on for online play");
+    for (const char* other : {"msaa=4", "smooth_motion=true"}) {
+        auto changed = text;
+        const std::string key(other, std::string(other).find('='));
+        const auto at = changed.find("\n" + key);
+        changed.replace(at + 1, changed.find('\n', at + 1) - at - 1, other);
+        const auto s = Settings::parse(dw4::IniFile::parse(changed));
+        check(!original_presentation(s) && play_rules_of(s.play) == rule::kAll && s.play.aim_help && !s.play.area_at_once,
+              std::string(other) + ": everybody else starts with the new rules");
+    }
+    check(play_rules_of(Settings::parse(dw4::IniFile::parse("")).play) == rule::kAll, "a new player starts with the new rules");
+    auto chosen = Settings::parse(dw4::IniFile::parse(text + "\n[gameplay]\nfight_rules=new\n"));
+    check(play_rules_of(chosen.play) == rule::kFightRules, "a key in the file decides for its row");
+    // A test run's variable and the bit in the own pad.
+    check(play_rules_env("0") == std::uint8_t(0) && play_rules_env("15") == std::uint8_t(15) && play_rules_env("127") == rule::kAll && !play_rules_env("128") && !play_rules_env("x") &&
+              !play_rules_env("") && !play_rules_env(nullptr) && !play_rules_env("-1"),
+          "DW4_PLAY_RULES: 0 to 127");
+    dw4::PadSample pad;
+    set_aim_help(pad, true);
+    check(pad.buttons == 0, "no bit without a player");
+    pad.connected = true;
+    pad.buttons = dw4::pad_button::a;
+    set_aim_help(pad, true);
+    check(pad.buttons == (dw4::pad_button::a | dw4::pad_button::aim), "the bit beside the buttons");
+    set_aim_help(pad, false);
+    check(pad.buttons == dw4::pad_button::a, "and out again");
+    // The hint at a Security Hole counts to three.
+    Settings hints;
+    check(stored(hints).find("hole_hints") == std::string::npos, "no hint yet, no key");
+    hints.hole_hints = 2;
+    check(Settings::parse(dw4::IniFile::parse(stored(hints))).hole_hints == 2 &&
+              Settings::parse(dw4::IniFile::parse("[gameplay]\nhole_hints=99\n")).hole_hints == Settings::kHoleHints,
+          "the hints are counted");
+    // The third way of the menus' buttons.
+    same("menu buttons everywhere", [](ops::Target t) { ops::set_menu_buttons(t, MenuButtons::everywhere); },
+         [](Settings& s) { s.menu_buttons = MenuButtons::everywhere; });
+    Settings buttons;
+    buttons.menu_buttons = MenuButtons::everywhere;
+    check(Settings::parse(dw4::IniFile::parse(stored(buttons))).menu_buttons == MenuButtons::everywhere, "round trip");
+}
+
 int main() {
     try {
         ops_match_direct_assignment();
+        party_rule_answers();
+        notes();
         comfort_switches();
+        play_rows();
+        gesture_settings();
+        gesture_choices();
+        gesture_buttons();
         next_level_setting();
         weapon_preview_setting();
         own_label_setting();

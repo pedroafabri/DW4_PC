@@ -4,6 +4,8 @@
 // slot only, the owner's story challenges, the counter batches with their
 // retries and refusals, the room check, the open reports kept for the next
 // room, and the answer parsers of online/achievement_api.hpp.
+#include "online_achievements_fakes.hpp"
+
 #include "online_achievements.hpp"
 
 #include "online/json.hpp"
@@ -17,91 +19,7 @@
 #include <string>
 
 namespace {
-using namespace dw4::game;
-namespace api = dw4::game::online::achievements;
-namespace json = dw4::game::online::json;
-using dw4::engine::PortEvent;
-using Kind = PortEvent::Kind;
-using dw4::game::online::HttpRequest;
-using dw4::game::online::HttpResponse;
-
-int checks{};
-void check(bool condition, const std::string& message) {
-    ++checks;
-    if (!condition) throw std::runtime_error(message);
-}
-
-// Requests are answered when the test says so.
-struct FakeQueue final : api::RequestQueue {
-    struct Sent {
-        std::uint64_t id;
-        HttpRequest request;
-    };
-    std::vector<Sent>* sent;
-    std::deque<std::pair<std::uint64_t, HttpResponse>>* answers;
-    std::uint64_t next = 1;
-    std::uint64_t submit(HttpRequest request) override {
-        sent->push_back({next, std::move(request)});
-        return next++;
-    }
-    std::optional<std::pair<std::uint64_t, HttpResponse>> poll() override {
-        if (answers->empty()) return std::nullopt;
-        auto a = std::move(answers->front());
-        answers->pop_front();
-        return a;
-    }
-};
-
-struct Harness {
-    std::vector<FakeQueue::Sent> sent;
-    std::deque<std::pair<std::uint64_t, HttpResponse>> answers;
-    std::unique_ptr<OnlineAchievements> sync;
-    explicit Harness(OnlineAchievementConfig config = {}) {
-        if (config.room_code.empty()) config.room_code = "ABC123";
-        config.protocol = 44;
-        config.client_version = "0.9.0";
-        auto queue = std::make_unique<FakeQueue>();
-        queue->sent = &sent;
-        queue->answers = &answers;
-        sync = std::make_unique<OnlineAchievements>(std::move(queue), config);
-    }
-    void reply(std::uint64_t id, int status, std::string body) { answers.push_back({id, HttpResponse{status, std::move(body), {}, false, {}}}); }
-    std::vector<FakeQueue::Sent> take(std::string_view path) {
-        std::vector<FakeQueue::Sent> out, keep;
-        for (auto& s : sent) (s.request.path == path ? out : keep).push_back(std::move(s));
-        sent = std::move(keep);
-        return out;
-    }
-};
-
-// A room step: this machine's player in `own`, a partner in the other slot.
-AchievementStep room_step(int own, bool owner, int members = 2) {
-    AchievementStep step;
-    step.stage = "stag0101";
-    step.live = true;
-    step.stage_serial = 1;
-    step.online = true;
-    step.hosting = owner;
-    step.online_players = members;
-    step.shared_story = true;
-    step.own_slot = own;
-    step.story_owner = owner;
-    for (int s = 0; s < 2; ++s) {
-        auto& p = step.players[std::size_t(s)];
-        p.joined = true;
-        p.local = s == own;
-        p.unique = 500 + std::uint32_t(s);
-        p.level = 1;
-        p.hp = p.max_hp = 100;
-    }
-    return step;
-}
-
-json::Value body(const FakeQueue::Sent& s) {
-    const auto v = json::parse(s.request.body);
-    check(v.has_value(), "a JSON body: " + s.request.body);
-    return *v;
-}
+using namespace dw4::test;
 
 void requests_and_parsers() {
     api::ReportContext c;
@@ -275,6 +193,9 @@ void counters_batches() {
     auto step = room_step(0, false);
     std::vector<PortEvent> kills(30, PortEvent{Kind::enemy_defeated, 0, 1, 0, "e_numemon"});
     kills[0].extra = 1;
+    kills.push_back({Kind::bits_earned, 0, 432, 0, {}});
+    kills.push_back({Kind::bits_earned, 1, 2000, 0, {}});
+    kills.push_back({Kind::bits_stowed, 0, 300, 0, {}});
     kills.push_back({Kind::critical_hit, 0, 0, 0, {}});
     kills.push_back({Kind::enemy_defeated, 1, 1, 1, "e_goburi"}); // the partner's crown
     h.sync->observe(step, kills, AchievementGate::open, false, 1, 1);
@@ -286,6 +207,7 @@ void counters_batches() {
     auto stats = h.take("/stats");
     check(stats.size() == 1, "a batch after a minute");
     auto d = body(stats[0])["deltas"];
+    check(d["bits_earned"].i64() == 432, "only the local player earned Bits, no transfers");
     check(d["crowned_defeated"].i64() == 1, "a crown is counted only for its killer");
     check(d["enemies_defeated"].i64() == 30 && d["numemon_defeated"].i64() == 30 && d["critical_hits"].i64() == 1 &&
               d["play_seconds"].i64() == 3597 * 1001 / 60000 && !d.find("defeats") && !d.find("bosses_defeated"),

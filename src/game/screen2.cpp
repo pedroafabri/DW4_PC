@@ -1,6 +1,7 @@
 #include "screen2.hpp"
 
 #include "app_paths.hpp"
+#include "gesture_ui.hpp"
 #include "host_view.hpp"
 #include "menu_choices.hpp"
 #include "menu_ops.hpp"
@@ -11,6 +12,8 @@
 #include "dw4/engine/managers.hpp"
 
 #include <imgui.h>
+#include "look_draw.hpp"
+#include "online/website.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -23,7 +26,7 @@
 
 namespace dw4::game {
 
-Screen2Status screen2_status(engine::Engine& engine, const OverheadLabels& labels, int own_slot) {
+Screen2Status screen2_status(engine::Engine& engine, const OverheadLabels& labels, int own_slot, bool techniques) {
     Screen2Status status;
     const auto* sys = engine.get<engine::GameSystem>();
     const std::string stage = engine.stage_name();
@@ -38,8 +41,10 @@ Screen2Status screen2_status(engine::Engine& engine, const OverheadLabels& label
         Screen2Player p;
         p.slot = slot;
         p.own = slot == own_slot;
+        if (const auto& slots = labels.slot_members()) p.style = (*slots)[std::size_t(slot)].style;
         // (Release 0.2.6: online the account name, as the member's tag shows it; offline couch co-op and LAN the save's.)
         p.name = online_member_name(slot, ascii_player_name(player.name), labels.slot_members() ? &*labels.slot_members() : nullptr);
+        if (p.own && !labels.own_name().empty()) p.name = labels.own_name();
         const FormInfo* form = player.stats.ready ? form_by_species(player.stats.species) : nullptr;
         if (!form) form = form_by_model(player.digimon);
         if (form) p.form = form->name;
@@ -52,6 +57,15 @@ Screen2Status screen2_status(engine::Engine& engine, const OverheadLabels& label
         p.exp = player.stats.exp;
         p.next_exp = player.stats.next_exp;
         p.bits = player.bits;
+        if (techniques && p.own && player.stats.ready && !status.loading) {
+            const auto& stats = player.stats;
+            const int limit = engine::GameSystem::skill_limit(stats.level);
+            for (int type = 6; type <= 8; ++type) {
+                p.techniques[std::size_t(type - 6)] = {
+                    stats.skill[std::size_t(type)], limit, engine::fight::skill_up_chance(engine, slot, type, false),
+                    engine::fight::skill_up_chance(engine, slot, type, true), stats.fight_skill(type)};
+            }
+        }
         status.party.push_back(std::move(p));
     }
     // The online members the name tags know (seamless co-op: another
@@ -60,6 +74,7 @@ Screen2Status screen2_status(engine::Engine& engine, const OverheadLabels& label
         if (remote.stage != stage) continue;
         Screen2Player p;
         p.name = remote.name.empty() ? std::string("Online player") : remote.name;
+        p.style = remote.style;
         if (const FormInfo* form = form_by_species(remote.species)) p.form = form->name;
         p.level = remote.level;
         p.hp = remote.hp;
@@ -92,7 +107,47 @@ ImU32 hp_colour(int hp, int max_hp) {
     return IM_COL32(76, 176, 92, 255);
 }
 
-void status_panel(const Screen2Status& status) {
+void skill_progress(const Screen2Player& player) {
+    if (player.techniques.front().limit <= 0) return;
+    ImGui::Spacing();
+    ImGui::TextColored(ImVec4(0.56f, 0.87f, 1.0f, 1.0f), "MP skills");
+    ImGui::SameLine();
+    ImGui::TextDisabled("Chance per hit");
+    constexpr const char* names[] = {"Blast", "Heal", "Force"};
+    const float minimum = ImGui::CalcTextSize("Force   9999/9999   99.999%   99.999%").x + 8 * ImGui::GetStyle().CellPadding.x;
+    const bool wide = ImGui::GetContentRegionAvail().x >= minimum;
+    if (wide && ImGui::BeginTable("skills", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("Skill", ImGuiTableColumnFlags_WidthStretch, 0.8f);
+        for (const char* title : {"Rank / Max", "Normal", "Critical"})
+            ImGui::TableSetupColumn(title, ImGuiTableColumnFlags_WidthStretch, 1.15f);
+        ImGui::TableHeadersRow();
+        for (std::size_t i = 0; i < player.techniques.size(); ++i) {
+            const auto& s = player.techniques[i];
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(names[i]);
+            ImGui::TableNextColumn();
+            ImGui::Text("%d/%d", s.current, s.limit);
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(technique_percent(s.normal).c_str());
+            ImGui::TableNextColumn();
+            ImGui::TextColored(ImVec4(1, 0.88f, 0.55f, 1), "%s", technique_percent(s.critical).c_str());
+        }
+        ImGui::EndTable();
+    } else if (!wide) {
+        for (std::size_t i = 0; i < player.techniques.size(); ++i) {
+            const auto& s = player.techniques[i];
+            ImGui::Text("%s  %d/%d", names[i], s.current, s.limit);
+            ImGui::TextWrapped("Normal %s   Critical %s", technique_percent(s.normal).c_str(), technique_percent(s.critical).c_str());
+        }
+    }
+    for (std::size_t i = 0; i < player.techniques.size(); ++i) {
+        const auto& s = player.techniques[i];
+        if (s.effective < s.current) ImGui::TextDisabled("%s in combat: %d", names[i], s.effective);
+    }
+}
+
+void status_panel(const Screen2Status& status, const RoomLive* live) {
     ImGui::PushTextWrapPos(0.0f);
     if (!status.game) {
         ImGui::TextUnformatted("No game is running.");
@@ -106,14 +161,18 @@ void status_panel(const Screen2Status& status) {
     for (const auto& p : status.party) {
         ImGui::PushID(p.slot >= 0 ? p.slot : 100 + int(&p - status.party.data()));
         ImGui::SeparatorText(p.slot >= 0 ? ("Player " + std::to_string(p.slot + 1)).c_str() : "Online");
-        if (p.own) ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "%s", p.name.c_str());
-        else ImGui::TextUnformatted(p.name.c_str());
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s%s%s", p.form.c_str(), p.form.empty() ? "" : "  ", level_label(p.level, p.own_level).c_str());
-        if (!p.where.empty()) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("(%s)", p.where.c_str());
+        {
+            online::look::Name badge(p.own && live && live->active ? live->own_style : p.style);
+            if (p.own) ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "%s", p.name.c_str());
+            else ImGui::TextUnformatted(p.name.c_str());
         }
+        std::string info = p.form.empty() ? "" : p.form + "  ";
+        info += level_label(p.level, p.own_level);
+        if (!p.where.empty()) info += "  (" + p.where + ")";
+        const float left = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x;
+        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        if (left + ImGui::CalcTextSize(info.c_str()).x <= right) ImGui::SameLine();
+        ImGui::TextDisabled("%s", info.c_str());
         stat_bar("HP", p.hp, p.max_hp, hp_colour(p.hp, p.max_hp));
         stat_bar("MP", p.mp, p.max_mp, IM_COL32(74, 128, 214, 255));
         if (p.exp >= 0 && p.next_exp > 0) {
@@ -122,6 +181,7 @@ void status_panel(const Screen2Status& status) {
         } else if (p.bits >= 0) {
             ImGui::TextDisabled("%d bits", p.bits);
         }
+        skill_progress(p);
         ImGui::PopID();
     }
     if (status.party.empty()) ImGui::TextDisabled("No player has joined yet.");
@@ -190,12 +250,22 @@ void online_panel(const Screen2Online& online, Screen2Place place, Screen2Menu* 
         if (!lobby->in_world()) {
             ImGui::TextDisabled("%s", lobby->play_label().c_str());
             online_page("Play...");
+            // (Release 0.4.0: the page itself opens where the menu is shown, by touch too.)
+            if (menu && lobby->shows_boxes() && ImGui::Button("Your characters...")) {
+                if (!lobby->busy()) lobby->go(online::Screen::characters);
+                menu->ask = menu->here || !menu->open ? Screen2Menu::Ask::open : Screen2Menu::Ask::move_here;
+                menu->tab = "Online";
+            }
         }
     }
     if (lobby->busy() && !lobby->busy_text().empty()) ImGui::TextDisabled("%s", lobby->busy_text().c_str());
     if (!lobby->error().empty()) ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", lobby->error().c_str());
     // The running instance (the relay's INSTANCE_INFO).
     if (const RoomLive* live = online.live; live && live->active) {
+        if (live->own_style & dw4::game::online::look::extras) {
+            const auto text = "Look: " + dw4::game::online::look::label(live->own_style) + " (website)";
+            if (ImGui::Button(text.c_str())) dw4::game::online::open_website(dw4::game::online::WebPage::look, {});
+        }
         ImGui::SeparatorText("Instance");
         if (live->wid == 0) ImGui::TextUnformatted("Your home instance");
         else if (live->is_host) ImGui::Text("Your instance (%s)", visibility_name(live->visibility));
@@ -214,15 +284,18 @@ void online_panel(const Screen2Online& online, Screen2Place place, Screen2Menu* 
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 const bool own = m.member == live->member;
-                if (own) ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "%s", m.name.c_str());
-                else ImGui::TextUnformatted(m.name.c_str());
-                if (m.owner) {
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("(host)");
-                }
-                if (!m.connected || m.lagging) {
-                    ImGui::SameLine();
-                    ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", m.connected ? "lagging" : "away");
+                {
+                    dw4::game::online::look::Name badge(m.style);
+                    if (own) ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "%s", m.name.c_str());
+                    else ImGui::TextUnformatted(m.name.c_str());
+                    if (m.owner) {
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("(host)");
+                    }
+                    if (!m.connected || m.lagging) {
+                        ImGui::SameLine();
+                        ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", m.connected ? "lagging" : "away");
+                    }
                 }
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(area_line(m.stage).c_str());
@@ -304,7 +377,13 @@ bool draw_screen2_panels(Settings& settings, bool& settings_changed, Screen2Plac
     // (The Chat tab only while a world session runs: else Online.)
     const int slot = place == Screen2Place::lower ? 0 : 1;
     const bool chat = online.chat && online.chat->chat.active;
+    // Keep the user's tab and scroll position. A menu on this display handles
+    // input itself; outside the menu, offer Back/Join on every lower tab.
+    const bool review = place == Screen2Place::lower && online.chat && online.chat->party.asking_rules() &&
+                        !(menu && menu->open && menu->here);
     if (!chat && wanted == Screen2Tab::chat) wanted = Screen2Tab::online;
+    // (The Gestures tab while the host gives its buttons, offline too: else Status.)
+    if (!status.gestures && wanted == Screen2Tab::gestures) wanted = Screen2Tab::status;
     // The F1 menu opened on this screen shows on the Menu tab.
     if (menu && menu->open && menu->here) wanted = Screen2Tab::menu;
     const bool select = wanted != drawn;
@@ -314,6 +393,7 @@ bool draw_screen2_panels(Settings& settings, bool& settings_changed, Screen2Plac
         // (Tabs for a finger: as tall as two lines.)
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ui_px(16.0f), ui_px(9.0f)));
     }
+    ImGui::BeginDisabled(review);
     if (ImGui::BeginTabBar("screen2", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
         const auto tab = [&](const char* name, Screen2Tab id) {
             const bool open = ImGui::BeginTabItem(name, nullptr, select && wanted == id ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None);
@@ -331,9 +411,11 @@ bool draw_screen2_panels(Settings& settings, bool& settings_changed, Screen2Plac
             const std::string name = (fresh > 0 && drawn != Screen2Tab::chat ? "Chat (" + std::to_string(fresh) + ")" : std::string("Chat")) + "###chat";
             tab(name.c_str(), Screen2Tab::chat);
         }
+        if (status.gestures) tab(kGesturesTitle, Screen2Tab::gestures);
         if (menu) tab("Menu", Screen2Tab::menu);
         ImGui::EndTabBar();
     }
+    ImGui::EndDisabled();
     if (place == Screen2Place::lower) ImGui::PopStyleVar();
     if (shown != drawn) {
         drawn = shown;
@@ -346,10 +428,15 @@ bool draw_screen2_panels(Settings& settings, bool& settings_changed, Screen2Plac
     // game would stay paused behind a menu nobody sees).
     if (menu && menu->open && menu->here && shown != Screen2Tab::menu && !select) menu->ask = Screen2Menu::Ask::close;
     const bool own_chrome = menu && menu->own_chrome && menu->open && menu->here && shown == Screen2Tab::menu;
-    ImGui::BeginChild("##panel", ImVec2(0, 0), ImGuiChildFlags_None,
+    ImGui::BeginChild(review ? "##run_rules" : "##panel", ImVec2(0, 0), ImGuiChildFlags_None,
                       own_chrome ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse : ImGuiWindowFlags_None);
-    switch (shown) {
-    case Screen2Tab::status: status_panel(status); break;
+    if (review) {
+        if (ImGui::IsWindowAppearing()) ImGui::SetScrollY(0.0f);
+        if (online.chat->chat_font) ImGui::PushFont(online.chat->chat_font, 16.0f);
+        draw_party_section(*online.chat, true);
+        if (online.chat->chat_font) ImGui::PopFont();
+    } else switch (shown) {
+    case Screen2Tab::status: status_panel(status, online.live); break;
     case Screen2Tab::online:
         online_panel(online, place, menu);
         online_shown = true;
@@ -367,8 +454,12 @@ bool draw_screen2_panels(Settings& settings, bool& settings_changed, Screen2Plac
             g_chat_seen[slot] = online.chat->chat.last_seq;
         }
         break;
+    case Screen2Tab::gestures:
+        // (A tap plays a gesture and nothing else: no menu opens, nothing pauses.)
+        if (status.gestures) draw_gesture_buttons(*status.gestures);
+        break;
     }
-    g_chat_shown[slot] = chat && shown == Screen2Tab::chat;
+    g_chat_shown[slot] = !review && chat && shown == Screen2Tab::chat;
     if (!own_chrome) touch_scroll();
     ImGui::EndChild();
     return online_shown;
@@ -431,9 +522,9 @@ void settings_screen2_section(Settings& settings, bool& settings_changed, std::s
             ops::set_screen2_mode({settings, settings_changed, ops::no_effects()}, mode == 1 ? Screen2Mode::off : Screen2Mode::automatic);
         const Screen2Display display = screen2_display();
         if (settings.screen2_mode == Screen2Mode::off)
-            ImGui::TextDisabled("The panels (Status, Online, Menu) are not shown on a second screen.");
+            ImGui::TextDisabled("The panels (Status, Online, Gestures, Menu) are not shown on a second screen.");
         else if (display.surface)
-            ImGui::TextDisabled("Now on display %d \"%s\", %d x %d at %d dpi: the Status, Online and Menu tabs, by touch.", display.id,
+            ImGui::TextDisabled("Now on display %d \"%s\", %d x %d at %d dpi: the Status, Online, Gestures and Menu tabs, by touch.", display.id,
                                 display.name.c_str(), display.width, display.height, display.dpi);
         else if (display.found)
             ImGui::TextDisabled("Display %d \"%s\" found; its picture is not ready.", display.id, display.name.c_str());
@@ -447,7 +538,7 @@ void settings_screen2_section(Settings& settings, bool& settings_changed, std::s
 #ifdef SDL_PLATFORM_ANDROID
     ImGui::TextDisabled("A small window with the second screen's tabs, while no second screen shows them.");
 #else
-    ImGui::TextDisabled("A small window with the party's HP and MP and the online state, as the AYN Thor's lower screen shows them.");
+    ImGui::TextDisabled("A small window with the party's HP and MP, the online state and the gestures, as the AYN Thor's lower screen shows them.");
 #endif
     ImGui::PopTextWrapPos();
 }

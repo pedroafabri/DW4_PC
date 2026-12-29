@@ -48,6 +48,7 @@ chat::Action Session::chat_submit(std::string_view typed, double now) {
     case chat::Action::none:
     case chat::Action::set_channel: return parsed.action;
     case chat::Action::local: chat_system(parsed.system, now); return parsed.action;
+    case chat::Action::gesture: gesture_ask_ = parsed.gesture; return parsed.action; // (no line, nothing sent)
     case chat::Action::send: break;
     }
     if (!connected()) {
@@ -65,7 +66,10 @@ chat::Action Session::chat_submit(std::string_view typed, double now) {
         const std::string name(rest.substr(0, rest.find(' ')));
         if (!name.empty()) party_sent_.push_back({0, chat::lower(name), now + 10.0, false});
     }
+    const bool help = parsed.channel == w::ChatSendChannel::command && chat::lower(parsed.text) == "/help";
     chat_pending_.push_back(std::move(pending));
+    // (A line of its own, whatever the relay answers and whether it does.)
+    if (help) chat_system(chat::kGestureHelp, now);
     return chat::Action::send;
 }
 
@@ -123,6 +127,7 @@ void Session::on_chat(const w::Chat& m, double now) {
     chat::Line line;
     line.channel = m.channel;
     line.flags = m.flags;
+    line.style = style(m.sender) & 0xFFu;
     line.sender = m.sender;
     line.sender_name = m.sender_name;
     line.other = m.other;

@@ -3,6 +3,7 @@
 #include "dw4/sim_format.hpp"
 #include "dw4/engine/level_sync.hpp"
 #include "dw4/engine/managers.hpp"
+#include "dw4/engine/fight_rules.hpp"
 #include "playable_forms.hpp"
 #include "dw4/engine/party_forms.hpp"
 
@@ -113,6 +114,9 @@ void Engine::for_each_script(const std::function<void(std::string_view name, std
 }
 
 bool Engine::run_script(std::string_view name) {
+    // The death of a borrowed boss never runs a stage completion script.
+    const bool staff = !spawn_scripts_.empty() && staff_caller();
+    if (staff && name.starts_with("ded_")) return true;
     if (!lua_) install_lua();
     // Seamless online co-op: the gate disc's user forks off first; the
     // members who stay do not run its script (online_exits.cpp).
@@ -164,12 +168,21 @@ bool Engine::run_script(std::string_view name) {
     // The first entry of that name in every script info; the randomizer's
     // donor scripts only when the stage has none.
     std::vector<ObjectView> matches;
-    for (const auto& info : lua_infos_)
-        for (const auto& data : info.list(7))
-            if (data && data.str(2) == name) {
+    // In particular, never run the quest's scoring hit script for a
+    // marked enemy. The stage's own enemies keep their usual script.
+    if (staff)
+        for (const auto& data : spawn_scripts_)
+            if (data.str(2) == name) {
                 matches.push_back(data);
                 break;
             }
+    if (matches.empty())
+        for (const auto& info : lua_infos_)
+            for (const auto& data : info.list(7))
+                if (data && data.str(2) == name) {
+                    matches.push_back(data);
+                    break;
+                }
     if (matches.empty())
         for (const auto& data : donor_scripts_)
             if (data.str(2) == name) {
@@ -601,7 +614,12 @@ std::vector<Lua4Value> Engine::lua_call(const Lua4HostCall& call) {
                 context->crowned_on_hit = true;
             // 8030B6EC publishes a player's HP to its game RAM row.
             if (model->is_player)
-                if (auto* sys = get<GameSystem>()) sys->players[std::size_t(std::clamp(model->index, 0, 3))].hp = model->hp;
+                if (auto* sys = get<GameSystem>()) {
+                    auto& player = sys->players[std::size_t(std::clamp(model->index, 0, 3))];
+                    player.hp = model->hp;
+                    if (player.hp == 0) player.hp_rest = player.mp_rest = 0;
+                    if (player.hp >= player.max_hp) player.hp_rest = 0;
+                }
             return {};
         }
         return number(model->hp);
@@ -656,7 +674,19 @@ std::vector<Lua4Value> Engine::lua_call(const Lua4HostCall& call) {
         const auto* stats = shooter_stats();
         auto* model = context_model();
         if (!stats || !model) return number(1);
-        return number(fight::player_hits(*this, *stats, model->record, bullet_kind, down_of(model, 3)) ? 1 : 0);
+        float pistol_distance = -1;
+        if (context && context->assisted_pistol && model->node) {
+            const auto* models = get<ModelCtrlManager>();
+            const auto* player = models ? models->player(context->shooter) : nullptr;
+            if (player && player->node) {
+                // Use the two actors, not the bullet (always touching the enemy here).
+                const auto& from = player->node->matrix;
+                const auto& to = model->node->matrix;
+                const float dx = from(3, 0) - to(3, 0), dy = from(3, 1) - to(3, 1), dz = from(3, 2) - to(3, 2);
+                pistol_distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+            }
+        }
+        return number(fight::player_hits(*this, *stats, model->record, bullet_kind, down_of(model, 3), pistol_distance) ? 1 : 0);
     }
     if (method == "BLTisCritical") {
         const auto* slot = shooter_slot();
@@ -671,17 +701,16 @@ std::vector<Lua4Value> Engine::lua_call(const Lua4HostCall& call) {
         const auto* slot = shooter_slot();
         auto* model = context_model();
         if (!slot || !model || !context) return number(0);
-        auto result =
-            fight::player_damage(*this, *slot, model->record, bullet_kind, to_int(arg(0)) != 0, down_of(model, 5));
+        const int defense_down = down_of(model, 5);
+        auto result = fight::player_damage(*this, *slot, model->record, bullet_kind, to_int(arg(0)) != 0, defense_down);
         // Rebalancing option, then the one-hit cheat (all the target's HP;
         // online the shooter slot's staff one-hit, 0.2.6).
         if (cheats().damage_dealt != 100 && result.damage > 0)
             result.damage = std::max(1, int(std::int64_t(result.damage) * cheats().damage_dealt / 100));
-        // The level sync: no enemy falls to one hit of a lowered player (a
-        // technique still did at hosts of level 1 to 8). Enemies and bosses
-        // alone: a crate is no ENEMY and breaks from one hit as before.
+        // A guest in a low area can finish what the host's ordinary hit
+        // could finish. No extra roll or bonus. Crates keep their own rules.
         if (slot->stats.lowered() && model->category == "ENEMY")
-            result.damage = std::min(result.damage, std::max(1, int(std::int64_t(model->max_hp) * kLoweredHitPercent / 100)));
+            result.damage = std::min(result.damage, guest_hit_limit(*this, *model, defense_down));
         if (one_hit_for(context->shooter) && result.damage > 0) result.damage = std::max(result.damage, model->hp);
         context->damage = result.damage;
         context->attribute = result.attribute;
@@ -689,11 +718,13 @@ std::vector<Lua4Value> Engine::lua_call(const Lua4HostCall& call) {
         // HPDRAIN / MPDRAIN of the weapon chips return a share of weapon damage.
         if (bullet_kind / 10000 != 4 && result.damage > 0) {
             auto* sys = get<GameSystem>();
-            if (slot->stats.hp_drain) {
-                int heal = result.damage * slot->stats.hp_drain / 100;
-                sys->change_hp(*this, context->shooter, heal);
-            }
-            if (slot->stats.mp_drain) sys->change_mp(*this, context->shooter, result.damage * slot->stats.mp_drain / 100);
+            auto& player = sys->players[std::size_t(context->shooter)];
+            auto share = [&](int percent, std::uint8_t& rest) {
+                if ((play_rules() & play_rule::kFightRules) && player.hp > 0) return fight::drain_share(result.damage, percent, rest);
+                return result.damage * percent / 100;
+            };
+            if (slot->stats.hp_drain) sys->change_hp(*this, context->shooter, share(slot->stats.hp_drain, player.hp_rest));
+            if (slot->stats.mp_drain) sys->change_mp(*this, context->shooter, share(slot->stats.mp_drain, player.mp_rest));
         }
         return number(result.damage);
     }

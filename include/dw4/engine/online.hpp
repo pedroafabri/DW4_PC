@@ -92,7 +92,7 @@ class Engine;
 //   18 spawn         (release 0.3.0, /spawn) c what (StaffSpawnMode), d 0;
 //                    spawn_op_valid has the allowed numbers.
 //                    spawn: a the monster (an index of kSpawnModels), b count
-//                    1-5: ordinary monsters of the stage in front of the
+//                    1-5 ordinary monsters or 1 guest boss in front of the
 //                    slot's player, never more than its free models and the
 //                    free spots; value: how many.
 //                    clear (a -1, b 0): every spawned monster goes; value:
@@ -102,8 +102,9 @@ class Engine;
 //                    Refused: not_here (value: the list's bits, or
 //                    kSpawnBossHere alone while a boss stands), full
 //                    (kSpawnMaxAlive or more are alive; value: how many),
-//                    no_space (value 1: every model of the monster is in use,
-//                    0: no room in front of the player); presence op
+//                    no_space (0: no ground, 1: all models in use,
+//                    2: four extra families loaded, 3: a guest boss lives,
+//                    4: installation failed). Presence op.
 enum class StaffOpKind : std::uint8_t {
     give_device = 1, give_disk = 2, give_key_item = 3, set_bits = 4, set_level = 5, heal = 6, card = 7, form = 8,
     drop = 9, teleport = 10, one_hit = 11, god = 12, skill = 13, boost = 14, remove_device = 15, hp_mp = 16, disk_set = 17,
@@ -155,36 +156,41 @@ constexpr bool staff_presence_op(std::uint8_t op) {
 constexpr bool staff_switch_off(const StaffOp& op) {
     return (op.op == std::uint8_t(StaffOpKind::one_hit) || op.op == std::uint8_t(StaffOpKind::god)) && op.a == 0;
 }
-// Op 18, the staff command /spawn. The monsters it knows, the ordinary
-// families of the enemy shuffle (randomizer.cpp). The index is the wire value:
+// Op 18, the staff command /spawn. The ordinary families of the shuffle,
+// eight guest bosses and Imperialdramon. The index is the wire value:
 // within a protocol the order never changes. The server has the same list with
 // the names (DW4Online.Domain/Gm/SpawnMonsters.cs); a test on each side
 // compares its own with data/online/spawn_monsters.txt.
-inline constexpr std::array<std::string_view, 21> kSpawnModels{
+inline constexpr std::array<std::string_view, 30> kSpawnModels{
     "e_nume", "e_goburi", "e_ogre", "e_scum", "e_cockatri", "e_mecha1", "e_mummy",
     "e_minotaru", "e_pharaoh", "e_mecha2", "e_tyrano", "e_otama", "e_geko", "e_mecha3",
     "e_maridevi", "e_torta", "e_mecha4", "e_infermo", "e_megadra", "e_rare", "e_mecha5",
+    "e_blosso", "e_mammos", "e_skulgrey", "e_arachne", "e_anomalo", "e_tonogeko",
+    "e_diabolo", "e_ldknight", "e_impdra",
 };
+constexpr bool spawn_boss(int kind) { return kind >= 21 && kind <= 28; }
+inline constexpr int kSpawnMaxBorrowed = 4;
+enum class SpawnRead : std::uint8_t { ready, present, failed, pending };
 // The op's argument c.
 enum class StaffSpawnMode : std::int32_t { spawn = 0, clear = 1, list = 2 };
 // The most of one command, and the number alive from which no new ones come.
 // (Infermon copies itself, so more than that can be alive.) Simulation: every
 // engine of a stage group needs the same numbers.
 inline constexpr int kSpawnMaxCount = 5, kSpawnMaxAlive = 10;
-// not_here's value while a boss stands (above the monsters' 21 bits).
-inline constexpr std::int32_t kSpawnBossHere = 1 << 24;
+// not_here's value while a boss stands (above the monsters' 30 bits).
+inline constexpr std::int32_t kSpawnBossHere = 1 << 30;
 // The mark of a spawned monster (ModelRam::staff_spawned): 0 not spawned by
-// staff, 1 spawned and on the ground, 1 + n in the air for n steps. After
-// kSpawnAirborneTicks of them the monster goes, so its model is free again for
+// staff, 1 alive on the ground, 1 + n airborne or at zero HP for n steps.
+// After kSpawnAirborneTicks of them the monster goes, so its model is free for
 // the stage's own waves; the mark never passes kSpawnMarkMax.
 inline constexpr std::uint16_t kSpawnAirborneTicks = 360, kSpawnMarkMax = 1 + kSpawnAirborneTicks;
 // Whether an op 18 has one of the allowed sets of numbers (any other set is
-// invalid): spawn a 0-20, b 1-5, c 0; clear a -1, b 0, c 1; list a -1, b 0,
+// invalid): spawn a 0-29, b 1-5 (boss 1), c 0; clear a -1, b 0, c 1; list a -1, b 0,
 // c 2; d always 0.
 constexpr bool spawn_op_valid(const StaffOp& op) {
     if (op.op != std::uint8_t(StaffOpKind::spawn) || op.d != 0) return false;
     if (op.c == std::int32_t(StaffSpawnMode::spawn))
-        return op.a >= 0 && op.a < std::int32_t(kSpawnModels.size()) && op.b >= 1 && op.b <= kSpawnMaxCount;
+        return op.a >= 0 && op.a < std::int32_t(kSpawnModels.size()) && op.b >= 1 && op.b <= (spawn_boss(op.a) ? 1 : kSpawnMaxCount);
     return (op.c == std::int32_t(StaffSpawnMode::clear) || op.c == std::int32_t(StaffSpawnMode::list)) && op.a == -1 && op.b == 0;
 }
 // The staff state of an online engine (OnlineRules::staff): simulation state,

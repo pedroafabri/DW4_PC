@@ -1,5 +1,7 @@
 #include "menu_ops.hpp"
 
+#include "gesture_table.hpp"
+
 #include <algorithm>
 
 namespace dw4::game::ops {
@@ -119,6 +121,11 @@ void set_comfort(Target t, bool ComfortOptions::*field, bool on) {
     t.changed = true;
 }
 
+void set_play(Target t, bool PlayOptions::*field, bool on) {
+    t.settings.play.*field = on;
+    t.changed = true;
+}
+
 void set_map_scale(Target t, MapScale scale, int value) {
     t.settings.minimap.*scale.value = std::clamp(value, scale.low, scale.high);
     t.changed = true;
@@ -164,6 +171,11 @@ void set_chat_timestamps(Target t, bool on) {
     t.changed = true;
 }
 
+void set_other_looks(Target t, bool on) {
+    t.settings.other_looks = on;
+    t.changed = true;
+}
+
 void set_chat_name_colours(Target t, bool on) {
     t.settings.chat_name_colours = on;
     t.changed = true;
@@ -192,6 +204,45 @@ void set_chat_global(Target t, bool on) {
 void set_chat_key(Target t, SDL_Scancode key) {
     if (key == SDL_SCANCODE_UNKNOWN) return;
     t.settings.chat_key = key;
+    t.changed = true;
+}
+
+void set_gesture_key(Target t, SDL_Scancode key) {
+    auto& direct = t.settings.gesture_keys;
+    if (key != SDL_SCANCODE_UNKNOWN) std::replace(direct.begin(), direct.end(), key, SDL_SCANCODE_UNKNOWN);
+    t.settings.gesture_key = key;
+    t.changed = true;
+}
+
+void set_gesture_pad(Target t, GesturePad pad) {
+    t.settings.gesture_pad = pad;
+    t.changed = true;
+}
+
+void set_gesture_show_others(Target t, bool on) {
+    t.settings.gesture_show_others = on;
+    t.changed = true;
+}
+
+void set_gesture_place(Target t, std::size_t place, int id) {
+    auto& wheel = t.settings.gesture_wheel;
+    if (place >= wheel.size() || !find_gesture(id)) return;
+    // (Also an id this version does not know goes to the other place: it stays in the file.)
+    if (const auto other = std::find(wheel.begin(), wheel.end(), id); other != wheel.end()) *other = wheel[place];
+    wheel[place] = id;
+    t.changed = true;
+}
+
+void set_gesture_direct_key(Target t, std::size_t place, SDL_Scancode key) {
+    auto& keys = t.settings.gesture_keys;
+    if (place >= keys.size()) return;
+    if (key != SDL_SCANCODE_UNKNOWN) std::replace(keys.begin(), keys.end(), key, SDL_SCANCODE_UNKNOWN);
+    keys[place] = key;
+    t.changed = true;
+}
+
+void reset_gesture_wheel(Target t) {
+    t.settings.gesture_wheel = Settings().gesture_wheel;
     t.changed = true;
 }
 

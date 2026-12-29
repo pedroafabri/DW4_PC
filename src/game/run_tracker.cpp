@@ -3,6 +3,7 @@
 #include "presence_data.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
@@ -12,6 +13,8 @@ namespace {
 
 // Steps from the first side quest's boss_defeated until its clock stands (ded_e_mammos.lua: SQ_STOP 60 later).
 constexpr int kClockStops = 90;
+
+std::int64_t milliseconds_of(std::int64_t steps) { return steps * 1001 / 60; } // (59.94 a second)
 
 // The dungeon's first floor (dngq4b1e, h and v are one: the difficulty's).
 bool first_floor(const AreaInfo& area) {
@@ -62,10 +65,44 @@ std::string run_time_text(std::int64_t milliseconds) {
     return text;
 }
 
+bool joined_later(const RunResult& result, const RunRow& row) { return row.late && result.start != RunStart::since_joined; }
+
 std::string run_number_text(std::int64_t value) {
     std::string text = std::to_string(std::max<std::int64_t>(0, value));
     for (std::size_t at = text.size(); at > 3; at -= 3) text.insert(at - 3, ",");
     return text;
+}
+
+std::optional<RunTotals> own_totals(const RunResult& result) {
+    const auto own = [](const RunRow& row) { return row.own; };
+    if (std::count_if(result.rows.begin(), result.rows.end(), own) != 1) return std::nullopt;
+    const auto& row = *std::find_if(result.rows.begin(), result.rows.end(), own);
+    // (Rounded up: the number of steps the milliseconds came from.)
+    return RunTotals{row.id, result.dungeon, (result.milliseconds * 60 + 1000) / 1001, result.start == RunStart::from_start, result.members,
+                     row.damage, row.defeated, row.best_hit};
+}
+
+bool take_totals(RunResult& result, const RunTotals& totals) {
+    const auto row = std::find_if(result.rows.begin(), result.rows.end(), [&](const RunRow& r) { return !r.own && r.id != 0 && r.id == totals.member; });
+    if (row == result.rows.end() || totals.dungeon != result.dungeon) return false;
+    const auto show = [](RunRow& r) {
+        r.counted = r.told;
+        r.damage = r.held[0], r.defeated = r.held[1], r.best_hit = r.held[2];
+    };
+    // (In an old visit nobody was there from the start: later than this machine is who was missing here and has the shorter time.)
+    if (result.start != RunStart::not_from_start) row->late = !totals.from_start;
+    else if (!row->told) row->late = !totals.from_start && !row->counted && milliseconds_of(totals.steps) < result.milliseconds;
+    row->told = true;
+    row->held = {std::max<std::int64_t>(0, totals.damage), std::max<std::int64_t>(0, totals.defeated), std::max<std::int64_t>(0, totals.best_hit)};
+    if (result.start == RunStart::since_joined) {
+        if (!totals.from_start) return true;
+        result.start = RunStart::from_start;
+        for (auto& other : result.rows)
+            if (!other.own) show(other);
+    }
+    show(*row);
+    result.milliseconds = std::max(result.milliseconds, milliseconds_of(totals.steps));
+    return true;
 }
 
 void RunTracker::begin(const RunStep& step, std::string_view dungeon, bool fresh) {
@@ -73,6 +110,20 @@ void RunTracker::begin(const RunStep& step, std::string_view dungeon, bool fresh
     run_->dungeon = dungeon;
     run_->start = step.late ? RunStart::since_joined : fresh ? RunStart::from_start : RunStart::not_from_start;
     run_->first_visit = step.visit;
+    run_->rules = step.rules;
+    run_->staff_ops = step.staff_ops;
+}
+
+// How it is played counts for the whole run, however short it lasted.
+void RunTracker::conditions(const RunStep& step) {
+    run_->assisted |= step.assisted;
+    run_->changed_rules |= step.rules != run_->rules;
+    run_->randomizer |= step.randomizer;
+    for (const auto id : step.staff_ops) {
+        if (std::find(run_->staff_ops.begin(), run_->staff_ops.end(), id) != run_->staff_ops.end()) continue;
+        run_->staff_ops.push_back(id);
+        run_->assisted = true;
+    }
 }
 
 void RunTracker::roster(const RunStep& step, bool first, bool missed) {
@@ -145,14 +196,19 @@ void RunTracker::finish(const RunStep& step, const Run& run, RunMoment moment) {
     result.members = std::max(1, run.members);
     result.start = run.start;
     result.moment = moment;
-    result.milliseconds = run.steps * 1001 / 60; // steps of 59.94 a second
+    result.milliseconds = milliseconds_of(run.steps);
+    result.ranked = run.start == RunStart::from_start && !run.left && !run.assisted && !run.changed_rules;
+    result.rules = run.rules;
+    result.randomizer = run.randomizer;
     for (const auto& total : run.totals) {
         if (!total.there) continue;
         RunRow row;
         row.name = total.name;
         row.slot = total.slot;
         row.own = total.own;
+        row.id = total.id;
         row.counted = total.whole;
+        row.late = total.own && run.start == RunStart::since_joined;
         if (total.whole) row.damage = total.damage, row.defeated = total.defeated, row.best_hit = total.best_hit;
         result.rows.push_back(std::move(row));
     }
@@ -167,7 +223,8 @@ RunResult RunTracker::keep(RunResult result) {
     static const bool trace = std::getenv("DW4_TRACE_EVENTS") != nullptr;
     if (trace) {
         std::printf("result %u: %s, %s, difficulty %d, %d players, %s%s%s\n", result.serial, result.dungeon.c_str(), result.title.c_str(), result.difficulty,
-                    result.members, run_time_text(result.milliseconds).c_str(), result.start == RunStart::from_start ? "" : ", ", run_start_text(result.start));
+                    result.members, run_time_text(result.milliseconds).c_str(),
+                    result.start != RunStart::from_start ? ", " : result.ranked ? "" : ", no best time", run_start_text(result.start));
         for (const auto& row : result.rows)
             std::printf("  %s%s: damage %lld, defeated %lld, best hit %lld%s\n", row.name.c_str(), row.own ? " (own)" : "", (long long)row.damage,
                         (long long)row.defeated, (long long)row.best_hit, row.counted ? "" : ", not counted");
@@ -179,6 +236,7 @@ RunResult RunTracker::keep(RunResult result) {
 
 std::optional<RunResult> RunTracker::observe(const RunStep& step, std::span<const engine::PortEvent> events) {
     using Kind = engine::PortEvent::Kind;
+    active_rules_ = step.rules;
     std::optional<RunResult> out;
     const auto release = [&] {
         if (waiting_) out = keep(std::move(*waiting_));
@@ -202,8 +260,12 @@ std::optional<RunResult> RunTracker::observe(const RunStep& step, std::span<cons
     const std::string_view dungeon = area && area->dungeon ? area->dungeon : "";
     const bool arrived = !std::exchange(counted_, true);
     const std::uint64_t before = std::exchange(tick_, step.tick);
+    const double away = step.now - std::exchange(live_at_, step.now);
     const bool outside = std::exchange(inside_, std::string(dungeon)) != dungeon;
-    if (dungeon.empty()) return out;
+    if (dungeon.empty()) {
+        if (run_) run_->left = true;
+        return out;
+    }
 
     const bool fresh = arrived && outside && step.clean && !step.state_loaded && first_floor(*area);
     // (Along into somebody else's dungeon that runs already is a new run too, also from an earlier floor of the own one.)
@@ -214,10 +276,13 @@ std::optional<RunResult> RunTracker::observe(const RunStep& step, std::span<cons
         begin(step, dungeon, fresh);
         roster(step, true, false);
     } else if (run_) {
+        // The group fought on while this machine was on its way (its load, the wait for the JOIN), at most since the floor began.
+        if (arrived && step.late) run_->steps += std::clamp<std::int64_t>(std::llround(away * 60000.0 / 1001.0) - 1, 0, std::max<std::int64_t>(0, step.late_tick));
         roster(step, false, !arrived && step.tick != before + 1);
     }
     if (run_) {
         if (step.story) run_->story = step.story;
+        conditions(step);
         run_->steps += !arrived && step.tick > before ? std::int64_t(step.tick - before) : 1;
         for (const auto& event : events) {
             if (event.kind == Kind::damage_dealt) {
@@ -247,6 +312,13 @@ std::optional<RunResult> RunTracker::observe(const RunStep& step, std::span<cons
 const RunResult* RunTracker::find(std::uint32_t serial) const {
     const auto found = std::find_if(results_.begin(), results_.end(), [&](const RunResult& result) { return result.serial == serial; });
     return found == results_.end() ? nullptr : &*found;
+}
+
+bool RunTracker::update(const RunResult& result) {
+    const auto found = std::find_if(results_.begin(), results_.end(), [&](const RunResult& kept) { return kept.serial == result.serial; });
+    if (found == results_.end()) return false;
+    *found = result;
+    return true;
 }
 
 } // namespace dw4::game

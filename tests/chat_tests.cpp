@@ -6,10 +6,13 @@
 // box's rules (wrap, fade, the channel filter, scrolling, the unread marker)
 // and the /notice queue (chat_ui.hpp); the pad's and the Thor's page (CH4,
 // chat_page.hpp): quick phrases, the log as a page, the card's lines, the
-// channel buttons, the on-screen keyboard, the box's "auto" mode.
+// channel buttons, the on-screen keyboard, the box's "auto" mode; the
+// gestures' words ("/gesture wave", "/wave"), which never leave the machine.
+#include "gesture_table.hpp"
 #include "online/chat.hpp"
 #include "online/chat_page.hpp"
 #include "online/chat_ui.hpp"
+#include "online/look.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -844,10 +847,140 @@ void pad_page() {
     check(view.rows.size() == 6 && view.visible, "on: the Chat tab changes nothing");
 }
 
+// The gestures' words: "/gesture <word>" and the single words, in any case and
+// with extra spaces, ask for a gesture and change nothing else; "/gesture"
+// alone lists them; a word with a text after it goes to the relay as before.
+void gestures() {
+    using A = chat::Action;
+    using S = w::ChatSendChannel;
+    const chat::Context home;
+    const auto out = field();
+    const chat::Current say;
+    const auto played = [](const chat::Parsed& p) { return p.action == A::gesture ? p.gesture : 0; };
+    int rows = 0;
+    for (const auto& row : dw4::game::gesture_table()) {
+
+        ++rows;
+        for (const std::string code : {row.rookie.code, row.digivolution.code}) {
+            std::string upper = code;
+            for (char& c : upper) c = char(c - 'a' + 'A');
+            for (const std::string& line : {"/" + code, "/gesture " + code, "/" + upper, "/GESTURE " + upper, "  /" + code + "  ",
+                                            "/Gesture    " + code + " "}) {
+                const auto p = chat::parse(line, home, say);
+                check(played(p) == int(row.id), "a gesture's word: '" + line + "'");
+                check(p.system.empty() && p.text.empty() && p.target.empty() && p.label == "Command", "no line and nothing to send: '" + line + "'");
+            }
+        }
+    }
+    check(rows == 15, "three extra commands, with eligibility checked when the gesture starts");
+    check(played(chat::parse("/wave", home, say)) == 2 && played(chat::parse("/helpme", home, say)) == 8, "/wave and /helpme");
+    check(played(chat::parse("/breakdance", home, say)) == 6 && played(chat::parse("/somersault", home, say)) == 6, "both words of the pair, whatever the form");
+    check(played(chat::parse("/gesture Shadow Box", home, say)) == 5 && played(chat::parse("/gesture fist up", home, say)) == 7, "the name as the wheel shows it");
+    // The line's channel stays, also one that is gone (a plain line would fall back).
+    for (const chat::Current& c : {chat::Current{chat::Channel::whisper, "kim"}, chat::Current{chat::Channel::instance, {}}, chat::Current{chat::Channel::party, {}}})
+        for (const char* line : {"/wave", "/gesture wave", "/gesture", "/gesture nope"})
+            check(chat::parse(line, home, c).current == c, std::string("the channel stays: ") + line);
+    check(played(chat::parse("/dance", out, say)) == 3, "in a field too (whether it may play there is the game's to say)");
+    // The list, an unknown word, characters the chat cannot draw.
+    auto p = chat::parse("/gesture", home, say);
+    check(p.action == A::local && p.system == "Gestures: " + dw4::game::gesture_codes() && p.label == "Command", "/gesture lists them: " + p.system);
+    check(p.system.starts_with("Gestures: victory, wave, dance, ") && p.system.find("breakdance, somersault") != std::string::npos &&
+              chat::drawable(std::string_view(p.system)),
+          "the list's words, all drawable");
+    check(chat::parse("  /GESTURE   ", home, say).system == p.system, "in any case, with spaces");
+    const auto unknown = [&](const char* line, const std::string& word) {
+        const auto r = chat::parse(line, home, say);
+        check(r.action == A::local && r.gesture == 0 && r.system == "No gesture called \"" + word + "\". Type /gesture for the list.",
+              std::string("unknown: ") + line + " -> " + r.system);
+        check(chat::drawable(std::string_view(r.system)), "the answer is drawable");
+    };
+    unknown("/gesture jump", "jump");
+    unknown("/gesture wave hello", "wave hello");
+    unknown("/gesture 2", "2"); // (a word, no id)
+    unknown("/gesture 128", "128");
+    unknown("/gesture ju\xE2\x82\xACmp#", "jump");
+    unknown("/gesture jump\xC3", "jump"); // (a cut sequence: its ASCII characters)
+    check(chat::parse("/gesture \xE2\x82\xAC", home, say).system == chat::kCharacters, "nothing left to name");
+    // A word with a text after it, and what only starts like one, is the relay's as before.
+    for (const char* line : {"/wave hello", "/wav", "/waves", "/gestures", "/gestures wave", "/dance kim"}) {
+        const auto r = chat::parse(line, home, say);
+        check(r.action == A::send && r.channel == S::command && r.text == line && r.gesture == 0, std::string("to the relay: ") + line);
+    }
+    check(chat::parse("wave", home, say).channel == S::say && chat::parse("wave", home, say).action == A::send, "without the slash it is a line");
+    p = chat::parse("/help", home, say);
+    check(p.action == A::send && p.channel == S::command && p.text == "/help" && p.gesture == 0, "/help still goes out");
+    check(chat::drawable(std::string_view(chat::kGestureHelp)), "the line after /help is drawable");
+    // No word is a prefix, a command of the server or of its staff.
+    for (const char* taken : {"l", "s", "i", "p", "w", "r", "g", "global", "tell", "notice", "help", "gesture",
+                              "invite", "follow", "join", "goto", "leave", "block", "unblock", "report", "mute", "unmute", "warn",
+                              "giveitem", "setbits", "setlevel", "setxdata", "givecard", "unlockform", "heal", "dropitem", "onehit", "god", "tp",
+                              "who", "players", "info", "remove", "kick", "ban", "gmlog"})
+        check(!dw4::game::find_gesture(taken) && played(chat::parse(std::string("/") + taken, home, say)) == 0, std::string("not a gesture: /") + taken);
+    // The label while typing, and Tab: no name in "/gesture ".
+    check(chat::label_of("/gesture", home, say) == "Command" && chat::label_of("/gesture wa", out, say) == "Command" &&
+              chat::label_of("/wave", home, {chat::Channel::whisper, "kim"}) == "Command",
+          "the label of a gesture's line");
+    const std::vector<std::string> names{"Kim", "Wanda"};
+    chat::TabState st;
+    for (const char* line : {"/gesture ", "/gesture wa", "/GESTURE k", "/gesture", "/wa"}) {
+        const auto r = chat::tab(line, names, home, {chat::Channel::whisper, "kim"}, st);
+        check(r.line == line && r.current == chat::Current{chat::Channel::whisper, "kim"}, std::string("Tab does nothing in: ") + line);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc < 2) throw std::runtime_error("usage: dw4_chat_tests <data/online/chat_charset.txt>");
         charset(argv[1]);
+        {
+            chat::Line l;
+            l.sender_name = "lee";
+            l.channel = w::ChatChannel::room;
+            l.text = "hello";
+            l.style = 0x53;
+            std::size_t name = 0;
+            auto text = chat::box_text(l, false, &name);
+            check(name == 5 && text[3] == look::symbol_cell(l.style) && text[4] == look::mode_cell, "one cell each for Star and R");
+            check(chat::name_colour(l) == 0x60C0A8FFu && chat::name_colour(l, false) == chat::line_colour(l), "chosen ink and display switch");
+            chat::Log page;
+            page.add(l);
+            const auto with = chat::page_lines(page, {true, true, false});
+            check(with.size() == 1 && with[0].rich == text && with[0].name_chars == name && with[0].sender_colour == 0x60C0A8FFu,
+                  "chat page shares the overlay's style");
+            const auto without = chat::page_lines(page, {true, true, false, true, false});
+            check(without.size() == 1 && without[0].rich == text && !without[0].sender_colour, "name colours off keeps the marks");
+            chat::Log cards;
+            l.sender = 9;
+            l.flags = w::Chat::friend_;
+            cards.add(l);
+            l.flags = w::Chat::party | w::Chat::staff;
+            cards.add(l);
+            l.flags = w::Chat::staff;
+            cards.add(l);
+            const auto open = chat::page_lines(cards, {true, true, false});
+            check(open.size() == 3 && open[0].card && look::name_ink(open[0].style) == 0x6EB4FFFFu &&
+                      look::name_ink(open[1].style) == 0x7DE67DFFu && look::name_ink(open[2].style) == 0xFFD24BFFu &&
+                      look::marks(open[0].style) == 2, "chat card maps friend, party and staff to the list colours");
+            check(open[1].sender_colour == 0xFFD24BFFu, "the chat line itself keeps staff first");
+            const auto hidden = chat::page_lines(cards, {true, true, false, false, false});
+            check(hidden.size() == 3 && !hidden[0].sender_colour && !look::symbol(hidden[0].style) &&
+                      (hidden[0].style & look::randomizer) && look::name_ink(hidden[0].style) == 0x6EB4FFFFu,
+                  "the chat colour switch and hidden decorations leave the card's relation and mode visible");
+            check(chat::name_colour(l) == 0xFFD24BFFu, "the staff colour wins over a chosen ink");
+            text = chat::box_text(l, false, &name, false);
+            check(name == 4 && text[3] == look::mode_cell, "the mode mark survives the display switch");
+            l.flags = w::Chat::own;
+            text = chat::box_text(l, false, &name, false);
+            check(name == 5 && text[3] == look::symbol_cell(l.style), "own look stays visible");
+            constexpr auto decorated = 0x53u;
+            const auto offline = look::member_style(decorated, false, true, 1, false);
+            check(!look::symbol(offline) && !look::floor(offline) && (offline & look::randomizer) &&
+                  look::name_ink(offline) == look::name_ink(look::member_style(0, false, true, 1)),
+                  "a disconnected row keeps its mode and relationship but no previous decoration");
+            check(look::symbol(look::member_style(decorated, false, true, 1, true)) == 1, "the connected row displays the look again");
+            check(!look::symbol(0x3E) && !look::marks(0x300u) && look::floor(0xD2) == 3 && look::visible(0xD2, true, true) == 0x12,
+                  "an unknown colour, a private permission or a future floor do not draw a new mark");
+        }
         utf8();
         cleaning();
         parser();
@@ -861,6 +994,7 @@ int main(int argc, char** argv) {
         notices();
         global();
         pad_page();
+        gestures();
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';
         return 1;

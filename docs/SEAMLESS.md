@@ -6,7 +6,8 @@ online. The full design is kept with the server project. The section numbers
 are the same in both, because comments in the code cite them; a section that
 concerns the server alone keeps its heading and one line here.*
 
-This text describes protocol 61 (releases 0.3.2 and 0.3.3). Release 0.3.1 speaks 60: the same
+This text describes protocol 63 (release 0.4.0). Releases 0.3.2 and 0.3.3
+speak 61, without gestures, result rows or multiple characters. Release 0.3.1 speaks 60, with the same
 messages, without the simulation's repairs of 0.3.2. Release 0.3.0 speaks
 59: it has no extra form (6.12). Release 0.2.10 speaks 58: its event rates have
 8 bytes, its snapshot is version 47, an instance's host may shuffle the item
@@ -901,6 +902,9 @@ Client to server (0x01-0x3F):
 | 0x1E | REPORT | member, reason (1 griefing, 2 cheating, 3 name, 4 other, 5 chat), wid | *Report* on the player card (19.16) |
 | 0x1F | CHAT_SEND | below | chat |
 | 0x20 | STAFF_DONE | below | a staff operation ended here |
+| 0x21 | GESTURE | "Round 040" | the own Digimon starts or stops a gesture (protocol 63) |
+| 0x22 | RUN_TOTALS | "Round 040" | the own row of a finished dungeon (protocol 63) |
+| 0x25 | STAFF_LOADED | 19.14.1 | reply to a guest monster read request |
 
 Server to client (0x80-0xBF):
 
@@ -927,6 +931,9 @@ Server to client (0x80-0xBF):
 | 0x9D, 0x9E | CHAT, CHAT_RESULT | below | chat |
 | 0x9F | STAFF_OP | below | a staff operation outside a sealed group |
 | 0xA0 | FOLLOW | below | party follow (protocol 58) |
+| 0xA1 | GESTURE_OF | "Round 040" | a member's gesture (protocol 63) |
+| 0xA5 | RUN_TOTALS_OF | "Round 040" | a member's row of a dungeon's result (protocol 63) |
+| 0xA7 | STAFF_LOAD | 19.14.1 | read a monster family before its STAFF event |
 
 **Tick records and events.** A tick record is a mask, an event count, the pads
 of the mask's slots and the events. The events:
@@ -956,7 +963,7 @@ sides and is never given twice: a client that cannot decode a frame of a type
 it knows drops the connection, so two builds that give one number to two
 messages at the same protocol would reconnect each other for ever. A new
 message takes the next free number of its direction (client to server from
-0x21, server to client from 0xA1) and is entered in the registry check of
+0x25, server to client from 0xA7) and is entered in the registry check of
 `tests/online_wire_tests.cpp` ("type registry"), which fails until it is.
 Retired and never used again: 0x8A ROOM and 0x8D ROSTER (the rooms, until
 protocol 48). Reserved: 0x1A, 0x1C, 0x93, 0x94, 0x98, 0x99. The client skips
@@ -1049,9 +1056,13 @@ group and sends it; no engine derives it from a player's level
   and an upload always hold the own values. PRESENCE carries the own level.
 - `GameSystem::recalc_player` computes a capped slot's values twice, with the
   own numbers and with the capped ones, and is the only place that lowers them.
-  HP and MP keep their share. Two limits stop what the values alone do not: one
-  hit of a lowered guest takes at most 60 percent of an enemy's full HP, and
-  their Power Down at most 40 percent of a value.
+  HP and MP keep their share. A lowered guest's Power Down takes at most
+  40 percent of a value. The hit ceiling starts at 60 percent of maximum HP.
+  For an ordinary enemy, an exempt host present in this stage can raise that
+  ceiling to their base weapon damage against its current defence, up to full
+  HP. No second random draw, element, critical hit or charge enters the ceiling.
+  The guest's own damage still determines the hit. Bosses and groups without
+  the host keep the original limit.
 - A Resist spell's values end with the stage, with a cap and without one, as in
   the original (`status.cpp`, 803B02F4).
 - What the player sees hangs on `Stats::lowered()` (a level above the cap),
@@ -1068,6 +1079,49 @@ LAN and local co-op have no level sync.
 
 Who may write where, all limits, the filter, blocks, staff commands and what
 is kept of a chat are decided by the server; the client shows the answers.
+
+**Round 040 (release 0.4.0, protocol 63): gestures and result rows.** Both
+are drawing only: never sealed, in no snapshot, tick state or hash. Both ends require protocol 63. The bytes are in `data/online/wire.json`, the types in
+`wire.hpp`.
+
+- GESTURE (client 0x21, 14 bytes): op u8 (0 stop, 1 ends by itself, 2 stays)
+  | gesture u8 (0 with stop) | inst u32 | visit u32 | tick u32 (the step it
+  starts or stops at).
+- GESTURE_OF (server 0xA1, 20 bytes): member u32 | slot u8 | op u8 (as
+  GESTURE; 3 refused, to the sender alone) | gesture u8 | inst u32 | visit
+  u32 | tick u32 | reason u8 (0; with op 3: 1 too fast, 2 not available).
+- Numbers 1 to 127 are everybody's (0: none, with a stop), 128 and above are a
+  player's own extras, which no other member hears of. Which of them only a
+  lobby has (9 to 12 so far) is the game's table to say
+  (`GestureRow::lobby`): a member shows no such one in a field. A tick lies at
+  most 120 steps after the newest sealed one (`gestureMaxAhead`). Four starts
+  or stops may come at once (`gestureBurst`); the game's own limit is lower.
+  What the game does with them: 12.2.
+- A gesture is no chat: a muted player may use them.
+- A member who joins a stage group later is told of the gestures that stay.
+  The simulation ends a gesture; a message is only needed for a stop the
+  simulation does not see.
+- RUN_TOTALS (client 0x22): inst u32 | visit u32 | dungeon str (1 to 16) |
+  ticks u32 | flags u8 (1: counted from the start of the run) | players u8 (1
+  to 4) | damage u32 | defeated u32 | best hit u32: the sender's own row of a
+  finished dungeon, at most one in 10 s. RUN_TOTALS_OF (server 0xA5): member
+  u32 | slot u8 | the same row, to the others of the stage group. The game
+  (`run_totals_link.hpp`) sends its row in the step the run ends in and lets
+  each row that comes take the place of what it counted for that member itself
+  (`take_totals`): every table of the group is the same then, with the longest
+  clock and *joined later* behind who came later. A row waits up to 30 s for
+  the own result. A member whose game tells none keeps what this
+  machine saw of the whole run, or a dash. Shown only: nothing of it reaches the
+  simulation, the server's counters or another member's best times.
+- Free after this: client 0x25-0x3F, server 0xA2 and 0xA7-0xBF. Kept for
+  release 0.5.0: client 0x23 and 0x24 and server 0xA6 (timed runs), server
+  0xA3 and 0xA4 (looks).
+
+**Up to four online characters** come with protocol 63, too, and change
+nothing in the messages: which one a login plays is fixed at `POST
+/world/enter` (`box`, `character`), and only a client from protocol 63 on may
+play a box above 1. The addresses are in `characters_api.hpp`, every body in
+`data/online/characters.json` (9.3).
 
 ### 6.4 Ticks, sealing, delay
 
@@ -1509,8 +1563,8 @@ decides for them.
 `src/game/online_run.hpp`), the LAN protocol (`netplay.cpp`) and the snapshot
 version change with every simulation change. The server names the newest and
 the oldest protocol it takes in `GET /status`; an older client shows "Update
-required" before it enters. This text describes protocol 61, that of releases
-0.3.2 and 0.3.3; release 0.3.1 speaks 60, whose engine computes a few things otherwise
+required" before it enters. Protocol 63 requires release 0.4.0 on every machine.
+Releases 0.3.2 and 0.3.3 speak 61. Release 0.3.1 speaks 60, whose engine computes a few things otherwise
 (below); release 0.3.0 speaks 59, without the extra form; release 0.2.10
 speaks 58, with event rates of 8 bytes (EXP, bits, drops,
 blue) in BARRIER_OK and BONUS, snapshot 47, and the randomizer's item drops
@@ -1536,14 +1590,16 @@ online too. What each number brought:
 | 59 | event rates of 24 bytes that belong to the stage group's difficulty and area, a boss's extra weapon, no shuffled item drops online, always fast loading, spawned monsters (19.14.1), the AFK mark (12), the level sync (6.3); snapshot 48, tick state layout 4 |
 | 60 | the extra form beside the original sixteen: the right to it for each slot in WELCOME, BARRIER_OK, JOIN and STATE_DATA, and its row in the character's record; snapshot 48 and layout 4 as before |
 | 61 | no message changed its layout; the session context is the quest and its step alone, and a dungeon stays with its world (3.7); the simulation's repairs (`Engine::repairs`): a model's status effects end with it, the last boss's mechas walk to where they merge, a drop lies in front of a barrier that only stops players; the floor switch of a player who left turns on; snapshot 48 and layout 4 as before |
+| 63 | Four online characters, gestures and dungeon result rows. Online play fixes the new fight rules, fast menus, Security Hole services, bank overflow and lobby digivolution (`Cheats::play_rules` in `dw4/engine/play_rule.hpp`). Only offline and LAN characters can use equipment sets. Each player chooses aim help through `pad_button::aim` (0x0100), which `Engine::step` removes before game code reads the buttons. The film setting stays local to the private lobby. Snapshot 49, tick state 49004 |
 
 Every change of what the simulation does with the same ticks raises the
 number, also when no message changed: machines that would compute differently
 must never meet. A repair that has to go out sooner stays out of every step
 another machine computes (`Engine::steps_shared`, 0.3.3).
 
-The LAN version is a number of its own (`netplay.cpp`): 51 since 0.3.2, for the
-same repairs as protocol 61. 50 came with 0.3.0: the X-Data shop asks other
+The LAN version is a number of its own (`netplay.cpp`). Version 53 adds
+gestures, result rows and the host's play rules to the session. Version 51
+brought the repairs of protocol 61 in 0.3.2. 50 came with 0.3.0: the X-Data shop asks other
 prices there (`include/dw4/engine/boost_price.hpp`), and the LAN's desync check
 sees neither X-Data nor boosts. The hello refuses an older game.
 
@@ -1733,7 +1789,8 @@ every simulation change (6.12), and a decoder refuses another version. Layout
 bytes per MODELCTRL hitbox and an empty second box list per model RAM; layout 4
 (protocol 59) adds the mark of a spawned monster (19.14.1), two bytes per model
 RAM, and the level sync's order with the slots' caps (6.3). So 0.3.0 writes
-48004; only its development builds wrote 48003. Every serialized struct has a
+48004; only its development builds wrote 48003. 0.4.0 writes 49004: the play
+rules, latched and wished for (`Cheats::play_rules`). Every serialized struct has a
 size guard next to its `io()` (`static_assert(sizeof(ModelRam) == ...)`), so a
 new field fails the build until the serializer and the version follow.
 
@@ -2524,6 +2581,48 @@ empty card, which is the original new game flow. Slot B never holds a save.
 `docs/SAVES.md` describes the file formats and the other two kinds of card
 store.
 
+### 9.3 Up to four characters (release 0.4.0)
+
+An account has up to four characters, one per box, and plays one of them at a
+time. Everything above goes for the box and the character's number a visit has
+(`character_api::Which`). A number is permanent, so nothing meant for an erased
+character reaches the one that took its box; without a number the old address
+`/online-character` means the character of box 1.
+
+- **Requests** (`characters_api.{hpp,cpp}`; the bodies are in
+  `data/online/characters.json`): the list, take a box and give it back, erase
+  and bring back, a box's history; load, look and upload of a box as in the
+  table above, at `/online-characters/{box}` and with the number.
+- **Files.** The record lies in place `box - 1` of the card, the files of boxes
+  2 to 4 in `box<N>/` of the account's folder, the number in
+  `online_card.state` (`character=`).
+- **Screens.** `character_texts.{hpp,cpp}` has the page's words, `OnlineLobby`
+  its state (`Screen::characters`, `erase_character`, `bring_back`) for both
+  looks. With one box (`characters_api::shows_boxes`) screens and requests are
+  the ones of 0.3.2.
+- **Play** loads the list, takes an empty box, sends the unsent saves of the
+  other boxes (`unsent_saves.{hpp,cpp}`) and enters with box and number; the
+  answer has to name the same ones (`api::opened`). Only 404
+  `character_not_started` with that number starts the new game.
+- **The visit keeps its box.** A WELCOME of another one, a ticket refused with
+  `character_replaced`, `box_locked` or 426, or a list that says another
+  character is played ends it, and nothing goes up into another character. A
+  start with another character than before is a new session, also after a
+  reconnect: what the old one hosted has ended.
+- **Two devices with two characters.** The login that entered last plays. The
+  other one's reconnect gets no ticket, and its game says why.
+- **Kuzuhamon Maid Mode** belongs to the account, her progress to the
+  character: every load, look and upload of a box carries that character's own
+  100 bytes, and the list says who plays her now (`activeForm`). An unsent save
+  with her goes up only when its box's answer names her; else it waits for that
+  box's own load.
+- Achievements and counters carry the number they were earned with.
+- **No randomizer online.** The game sends seed 0 for an instance it hosts and
+  has no setting for it any more (19.8.7).
+
+Tests: ctest `online_characters`, `online_character_boxes`, `online_unsent`,
+`online_session_box`, `online_lobby_boxes`, `online_achievements_boxes`.
+
 ## 10. Client: account and room UI
 
 (The rooms of the first design are gone. Their screens became the home screen
@@ -2938,6 +3037,59 @@ speak PRESENCE only.
 - PRESENCE packets have no clock: they are placed at their arrival and drawn 0.2
   s behind. A track without a packet for 2 s has no sample.
 
+**Gestures.** A gesture (`src/game/gesture_table.hpp`) is a picture only, and
+in the lobby it needs no message of its own: PRESENCE2 names it in the clip's
+place (`src/game/online/gesture_name.hpp`), 15 of the 16 characters
+a clip name may have:
+
+    gst002_0012D687   gesture 2, started at 0x0012D687
+    gsx008_0012E9A1   gesture 8, getting up since 0x0012E9A1
+
+- The time is `sent_ms`'s clock (milliseconds, wrapping) at the step the
+  gesture began, or began to get up. The sender takes it once
+  (`Session::note_gesture`) and keeps it, so the name is the same in every
+  packet of the gesture: a member in a gesture sends no more than one that
+  stands, and a lost packet or a latecomer changes nothing. The same gesture
+  begun again has another time, so another name.
+- Only in a hub stage and only in PRESENCE2. In a field the clip stays the
+  motion's own, and a hub without PRESENCE2 gets PRESENCE as before.
+- The sender sets the loop flag with the name, whatever the clip below it
+  does. An older game does not know the name and draws the form's idle in its
+  place with that flag; without it the idle would stop at its last picture,
+  for every figure of that form.
+- The receiver (`PresenceTracks`) reads a name only in exactly this form. The
+  gesture's age is the drawn time on the sender's clock minus the name's time,
+  so it runs on between two packets at any display rate and everybody sees the
+  same moment of it. A get-up fades in from the picture the gesture had when
+  it was stopped: its age then comes from the newest kept packet that names
+  its start (0 for a member that saw none). A name never reaches the figure as
+  a clip; a number this game does not know (a later version's) is the idle.
+- The figure (`GhostFigures`) shows the gesture over its idle, which runs on
+  below it: the one of the stance the member had last, also when he is pushed
+  meanwhile. One that is seen from its middle, or that follows another one,
+  blends in over 8 frames; the way back takes 12, into a run 6. A figure whose
+  gesture ends by itself goes back at once, not with the member's next packet.
+  While the gesture hides the weapon it is not hung, for the shadow neither.
+- The clips are the form's own ones in the `p_` package its figure has loaded
+  anyway: the document is read and parsed once, on the worker, and
+  `GhostFigures::gesture_form` makes one `GestureForm` of it on the main
+  thread, which the players' own gestures take too. Two gestures need the
+  height of the body's lowest point at each key (the floor curves). They are
+  worked out ahead, at most four poses a picture for one form, and one more
+  for a figure that shows a gesture before its form's are there.
+
+**The towns' idle.** In the four towns (`Engine::main_lobby`: stagML02, 11, 12
+and 13) the engine loads the players' other package (`_common/m_<form>.igb`),
+whose wait and run clips have the same names but a relaxed stand. A figure used
+to play the name it heard in its `p_` package, so the others stood in their
+battle stance there. Now (`GhostFigures::set_relaxed`) the wait and run clips
+come from the `m_` package, evaluated on its own skeleton and laid over the
+figure's bones by name; its model, its weapon's bones, every other clip and
+the gestures stay the `p_` package's. The change between the two packages is
+the same 8 frame blend. The `m_` package is asked for in a town only and only
+once the figure itself is there, so a figure never waits for it; until it is
+in, or if it cannot be read, the battle stance shows as before.
+
 *Tests:* `dw4_ghosts_tests` (placement, list order, camera fade; with the game
 data a form loaded in the background, its shadow proxy, a jump and a form change
 faded over, the cap; weapons: no package that is not a weapon, a flood of names
@@ -2946,6 +3098,52 @@ round trip, golden bytes, versions, malformed frames), `online_session_tests`
 (the sender's clock and jitter, warps, extrapolation, busy, yaw, PRESENCE2 only
 after the WELCOME flag; `presence2_smooth`, `presence2_walk`,
 `presence2_departure`).
+
+### 12.2 Gestures in a stage group (round 040)
+
+In a lobby a member's gesture is a clip name of its PRESENCE2 (12.1). In a
+field or a dungeon the members are players of the own engine, which stand
+there whatever they show, so a gesture is a message of its own: GESTURE and
+GESTURE_OF (6.3 "Round 040"). It names the step of the visit it starts or
+stops at. Every engine of the group runs the same steps, so the machines need
+no clock, and whatever ends a gesture in the simulation (a step, a hit, a
+talk) ends it everywhere at the same step without a message.
+
+- **Order.** The game takes what came (`Session::take_gestures`) before it
+  looks at the step's figures (`Gestures::after_step`) and sends what its own
+  player started right after, before `Session::after_step` counts the step or
+  splits the group: a message always names the visit and the instance its step
+  belongs to (`gesture_link.hpp`).
+- **Lead.** While others are in the group a start lies six steps ahead
+  (`kGestureLead`, a tenth of a second), on the own machine too. A message that
+  still comes late starts its gesture in the middle, when the figure stood
+  there all the time since. A member who leads alone starts at once and
+  sends as well: who joins later is told what stays.
+- **Kept.** The session keeps each slot's newest message for the visit and
+  hands it to the game once: with the JOIN of its slot (a joiner's first one
+  may come before that), and again after another engine took the place of this
+  one (a resync), whose first steps know of nothing. The news of a slot go with
+  its player (LEAVE, a fork, a state without them), all of them with the visit.
+  A message of the next visit may come while this machine still loads: they are
+  forgotten when BARRIER_OK names it, not when it begins.
+- **The own one.** A stop, a defeat or a step of the simulation sends op 0 for
+  one that stays, so that nobody who joins later is told of it. When the own
+  engine is replaced, what the own player showed is over and the session itself
+  sends that op 0. After a RESUME it says what stays now, with the step it began
+  at, or that nothing does; a message equal to the one that shows already
+  changes nothing.
+- **Refused.** Too many at once: the own picture goes on and nothing is said
+  (the game's own limit is lower, so only a line that stood still can cause
+  it). Not available: *The others can't see this gesture.*
+- **Older games.** A member of protocol 61 is sent nothing, sends nothing and
+  plays on as before; the others see each other's.
+
+None of it is in a pad, a sealed tick, a snapshot, a tick state, a hash or a
+save. **Tests:** `online_gestures_tests` (sessions and gestures of up to three
+machines against the fake hub: the same steps, the same run with and without
+gestures, joiners, leavers, forks, the next stage, lost connections, a resync,
+what nobody hears, a game of protocol 61), `gestures_tests`, `netplay_tests`
+(the LAN message).
 
 ## 13. Discord
 
@@ -3961,6 +4159,11 @@ the host's count. When the engine reads them:
   and of instances one hosts. A guest gets the host's difficulty for the visit.
 - Drops are never shuffled online since protocol 59: the randomizer's *item
   drops* applies to offline and LAN games.
+- **No randomizer online since 0.4.0.** An instance's host sends seed 0 and the
+  menus have no switch for it. With several characters per account it belongs
+  to a character: a later release offers it when a new Digimon is made. A
+  guest still takes the seed and modes of the settings block as they are, so
+  it never plays anything else than its host.
 - **Fast loading is always on online since 0.3.0.** Its length counts in ticks,
   so every member of an instance must load alike. Until 0.2.10 it was a setting
   of the host, and the F1 menu wrote the player's offline choice into the
@@ -3993,8 +4196,15 @@ the host's count. When the engine reads them:
   quest, and \<name> is not at the same point of it; you play this stage on your
   own."
 - At home the member's own story returns, its own quest state included.
-- Helping in a quest without progressing the own story is a later mode: not
-  built.
+- Undead Yard (0.5.0): the instance records kills by slot in COUNTER 3 to
+  6. At DISSOLVE into stagML11 the engine folds those into slot 0 for each
+  eligible character. The original treasure02.lua sees only joined slots
+  and decides the reward at the Digi-Elf. The member must have taken the
+  quest on the same difficulty. Following into a visit without taking it
+  does not grant the host's quest. The link keeps the own board alongside
+  the own dungeon until the return, across the host's snapshot. A pending
+  hand-in and an unrelated quest stay with their owner. A wipe still ends
+  the participating member's quest. Other board quests keep their rules.
 
 #### 19.8.9 Rewards, quest boards, achievements, uploads
 
@@ -4275,9 +4485,9 @@ What the client does; who may do what is kept with the server project.
 
 The layouts are in 19.18.
 
-#### 19.14.1 `/spawn` (release 0.3.0)
+#### 19.14.1 `/spawn` (updated for release 0.5.0)
 
-An admin brings ordinary monsters into the running stage: `/spawn`, `/spawn
+An admin brings monsters into the running stage: `/spawn`, `/spawn
 list` and `/spawn clear`. Who may do it and how the command is read is kept with
 the server project. Here is what the engines do.
 
@@ -4287,7 +4497,7 @@ upload names it.
 
 | Command | a | b | c | d | Value when applied |
 | --- | --- | --- | --- | --- | --- |
-| spawn | monster 0-20 | count 1-5 | 0 | 0 | how many were placed: fewer than asked for by room, by the limit of ten or by the models left |
+| spawn | monster 0-29 | count 1-5 (guest bosses 1) | 0 | 0 | how many were placed: fewer than asked for by room, by the limit of ten or by the models left |
 | clear | -1 | 0 | 1 | 0 | how many were removed |
 | list | -1 | 0 | 2 | 0 | the stage's monsters, bit i for monster i |
 
@@ -4296,33 +4506,46 @@ Any other numbers are *invalid* (`spawn_op_valid`). A spawn is refused with
 | Result | Value | Meaning |
 | --- | --- | --- |
 | *not_here* (9) | the list's bits | the stage does not have this monster |
-| *not_here* (9) | bit 24 alone | a boss stands |
+| *not_here* (9) | bit 30 alone | a stage boss stands |
 | *full* (2) | how many are alive | ten or more spawned monsters are alive |
 | *no_space* (6) | 1 | every model of this monster is in use |
 | *no_space* (6) | 0 | no room near the player |
+| *no_space* (6) | 2 | four borrowed families are already installed for this visit |
+| *no_space* (6) | 3 | a guest boss is alive |
+| *no_space* (6) | 4 | the family could not be installed |
 
-The monsters are the 21 ordinary families of the randomizer's enemy shuffle.
-Their numbers, models and names stand in `data/online/spawn_monsters.txt`, the
-contract with the server. The engine has a copy (`kSpawnModels`), which a test
-compares with the file. Within a protocol no line moves.
+The roster in `data/online/spawn_monsters.txt` preserves IDs 0–20. IDs 21–28
+are guest bosses. Imperialdramon (29) is an ordinary enemy. Bosses allow
+one per command and one alive at a time. The list mask includes families
+that can be fetched.
+
+**Read round.** The server sends STAFF_LOAD (0xA7) to the current members
+of this stage group. A client answers STAFF_LOADED (0x25). Both carry
+`inst u32 | visit u32 | op_id u32 | value u8`. The request names a roster
+ID. The reply is 0 for ready, 1 for already present or 2 for a read failure.
+A failure cancels the command. The server waits at most five seconds
+before using the existing STAFF event, including the solo JOIN_AT path.
+A late arrival loads the same family at the tick or from its checkpoint.
+List and clear skip the read round.
 
 **In the engine** (`src/engine/online_spawn.cpp`). Every engine of the stage
 group applies the operation in the same step and takes each decision from shared
-state only. Nothing is loaded for it. In a hub or menu stage, which runs on one
+state only. Only the sealed event can add resources to the simulation. In a hub or menu stage, which runs on one
 machine alone, there is no `/spawn`.
 
 - *When.* A spawn waits until its player stands (`join_spawn_ready`). List and
   clear do not wait for that. An operation that waits too long expires.
-- *Which monsters.* A family with at least two models in the stage, a hit script
-  and no end script. None at all in the stages of the story fights
-  (`stagbs01`-`06`, `staggf03`), on the train ride (`stag0203`), where a kill
-  counts for a quest's score (`dngq2b1e`, `dngq2b2e`, `dngq2b2h`) and where one
-  fallen player takes the group out (`stag0103`, `dngq3b1e`, `dngq3b2e`,
-  `dngq4b1e/h/v`, `dngq4b2e/h/v`). `dng205b2` has no Pharaohmon, whose scene
-  there waits for one.
-- *How strong.* The row with the most HP among those the stage's generators name
-  for the family, without the crowned ones. The generators belong to the
-  difficulty, so the row does too.
+- *Which monsters.* No hub, menu or story fight (`stagbs01` through
+  `stagbs06` and `staggf03`). Guest bosses are barred in their own stages.
+  `dng205b2` excludes Pharaohmon because its own scene waits for one.
+  Score quests use neutral scripts for marked enemies only.
+- *How strong.* The strongest ordinary generator row in the stage, with a
+  fixed regional fallback when none exists. Bosses use the area's boss row.
+  Both follow the current difficulty.
+- *Replay.* The background read changes no simulation state. At the sealed
+  tick, install the family under the current stage's lighting. The topology
+  journal records kind 4 for each load. The fingerprint includes the loaded
+  families. Ordinary generators and the enemy shuffle ignore borrowed models.
 - *Which model.* A free one, the highest number first, and none that a generator
   still lists: the stage's own waves take the lowest.
 - *Where.* `spawn_spots` (`src/engine/online_travel.cpp`): 30 units ahead of the
@@ -4334,10 +4557,10 @@ machine alone, there is no `/spawn`.
   `SQ_NENTR`, because their `SQ_ENTR` is a boss's entrance.
 
 **The mark.** `ModelRam::staff_spawned` is 0 for every other model, 1 for a
-spawned monster on the ground and 1 + n after n steps in the air. A copy that a
+living spawn on the ground and 1 + n after n consecutive steps airborne or at zero HP. A copy that a
 marked monster makes of itself (Infermon) is marked too, so more than ten can
 stand. The model's next GENERATE clears the mark. It is simulation state: part
-of the tick state (layout 4, 6.13.2), so a player who joins in the middle of a
+of the tick state (6.13.2), so a player who joins in the middle of a
 fight has it, and part of the net fingerprint only where it is not 0.
 
 **What a kill gives.** EXP and skill points in the game's own way. Items, Bits
@@ -4346,9 +4569,10 @@ monster raises neither `enemy_defeated` nor `critical_hit`, the port events from
 which achievements, quests and the board of defeated enemies count.
 
 **When they go** (`Engine::staff_monster_rule`, before the step's operations):
-all of them once a boss stands, and one that was in the air for 360 steps (6 s),
-because nobody could defeat it and a wave that needs its model would never end.
-Neither gives a reward. A monster that goes this way or by a clear takes its
+all of them once a boss stands, and any that stay airborne or at zero HP for
+360 steps (6 s). This frees the model for the stage's own waves even when a
+guest's attack stalls during death. Removal itself pays nothing.
+A monster that goes this way or by a clear takes its
 status icons with it (`ModelCtrlManager::end_status`). The monsters belong to
 the stage and not to the admin: they stay when the admin leaves as a guest.
 
@@ -4544,6 +4768,8 @@ appendix "DW4R2 wire layout"; the code is `src/game/online/wire.hpp`,
 | 0x1E | REPORT | the player card's *Report*, a reason from a fixed list |
 | 0x1F | CHAT_SEND | a chat line (19.34) |
 | 0x20 | STAFF_DONE | the answer to a STAFF_OP |
+| 0x21, 0x22 | GESTURE, RUN_TOTALS | 6.3 "Round 040" (release 0.4.0) |
+| 0x25 | STAFF_LOADED | result of a guest monster read (19.14.1) |
 
 **Server to client:**
 
@@ -4559,6 +4785,8 @@ appendix "DW4R2 wire layout"; the code is `src/game/online/wire.hpp`,
 | 0x9D, 0x9E | CHAT, CHAT_RESULT | the chat log and the answer to an own line (19.34) |
 | 0x9F | STAFF_OP | a moderator's operation for an engine at home |
 | 0xA0 | FOLLOW | the party's follow offers, their status and end (19.36) |
+| 0xA1, 0xA5 | GESTURE_OF, RUN_TOTALS_OF | 6.3 "Round 040" (release 0.4.0, protocol 63) |
+| 0xA7 | STAFF_LOAD | guest monster read request (19.14.1) |
 
 **What else changed against the rooms' messages:**
 
@@ -5564,6 +5792,9 @@ An unknown event type is skipped; a slot above 3 is an error.
 | 0x1E | REPORT | member u32, reason u8 (1 griefing, 2 cheating, 3 name, 4 other, 5 offensive chat), wid u32 (0 none) |
 | 0x1F | CHAT_SEND | request id u32, channel u8, target str (at most 20), text |
 | 0x20 | STAFF_DONE | id u32, result u8, where u8, value i32 |
+| 0x21 | GESTURE | op u8, gesture u8, inst, visit, tick u32 |
+| 0x22 | RUN_TOTALS | inst, visit u32, dungeon str, ticks u32, flags, players u8, damage, defeated, best hit u32 |
+| 0x25 | STAFF_LOADED | inst, visit, op id u32, result u8 (19.14.1) |
 
 In PLAN and the gate form's CHOICE `plan` names the question and inst and visit
 are 0; at a held barrier `plan` is 0 and inst and visit name the barrier.
@@ -5597,6 +5828,9 @@ are 0; at a held barrier `plan` is 0 and inst and visit name the barrier.
 | 0x9E | CHAT_RESULT | request id u32, result u8 (0-10), seconds u32, name str (6.3) |
 | 0x9F | STAFF_OP | inst, visit, then STAFF's 22 bytes |
 | 0xA0 | FOLLOW | op u8, id, member, inst, visit u32, state u8, reason u8, seconds u16, name str, stage str (19.36.1) |
+| 0xA1 | GESTURE_OF | member u32, slot, op, gesture u8, inst, visit, tick u32, reason u8 |
+| 0xA5 | RUN_TOTALS_OF | member u32, slot u8, the row of RUN_TOTALS |
+| 0xA7 | STAFF_LOAD | inst, visit, op id u32, monster u8 (19.14.1) |
 
 WORLD_NOTICE's argument: for *ended* 1 the host left, 2 was defeated, 3 lost the
 connection, 4 a moderator, 5 empty, 6 a server stop; for *go refused* 1 closed,

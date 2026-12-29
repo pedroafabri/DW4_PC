@@ -8,7 +8,7 @@
 //
 //   GET  /status                       -> client.currentProtocol, client.minimumProtocol, maintenance, relay.port
 //   POST /auth/login                   {username, password, deviceName, clientVersion, protocol} -> token, account
-//   POST /world/enter                  {box, protocol, dataHash, clientVersion}
+//   POST /world/enter                  {box, character, protocol, dataHash, clientVersion} (character: protocol 62, its number)
 //        -> relayTicket (or ticket), relay {host, port}, protocol, role, relayRole, box, prefs, settings
 //   POST /world/ticket                 the same body and answer (a reconnect)
 //   POST /world/leave                  -> 204
@@ -70,9 +70,13 @@ struct WorldEntry {
     int relay_port = 0;      // 0: from GET /status
     int protocol = 0;
     std::string role = "player", relay_role = "member";
-    int box = 1;
+    int box = 0;                // the box the login plays now (0: the server did not say)
+    std::int64_t character = 0; // and the number of its character (0: box 1 has none yet)
     OnlinePrefs prefs;
+    engine::randomizer::Run run{};
 };
+// Whether the server opened what was asked for (`character` 0: no number was sent).
+bool opened(const WorldEntry& entry, int box, std::int64_t character);
 // GET /world (public): the home screen's line.
 struct WorldCounts {
     int players = 0, instances = 0;
@@ -83,8 +87,10 @@ const char* visibility_key(int index);
 
 HttpRequest status_request();
 HttpRequest login_request(const std::string& user, const std::string& password, const std::string& client_version, int protocol);
-HttpRequest world_enter_request(int box, int protocol, std::uint64_t data_hash, const std::string& client_version);
-HttpRequest world_ticket_request(int protocol, std::uint64_t data_hash, const std::string& client_version);
+// `character`: the number GET /online-characters gave for the box (0: not sent, the living character of the box).
+HttpRequest world_enter_request(int box, int protocol, std::uint64_t data_hash, const std::string& client_version, std::int64_t character = 0);
+// `box` 0: not sent. A reconnect names what it played: the server refuses it when that is not in the box any more.
+HttpRequest world_ticket_request(int protocol, std::uint64_t data_hash, const std::string& client_version, int box = 0, std::int64_t character = 0);
 HttpRequest world_leave_request();
 HttpRequest world_counts_request();
 // The server filters presence according to each friend's privacy settings.
@@ -120,6 +126,8 @@ std::optional<OnlinePrefs> parse_online_prefs(const HttpResponse& response);
 // The server's problem text (RFC 7807 "detail" / "title" / "code"), or the
 // transport error, for messages.
 std::string problem_text(const HttpResponse& response);
+// The server or the relay speaks another online protocol than this game.
+std::string other_protocol_text(int protocol);
 // POST /world/ticket for a reconnect: the text for the player when the answer is final (the login ended, the account may not enter,
 // the game does not fit), so asking again is of no use; nothing while the next try may work (no answer, a limit, a server error).
 std::optional<std::string> reconnect_refused(const HttpResponse& response);

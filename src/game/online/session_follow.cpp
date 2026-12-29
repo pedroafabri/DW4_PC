@@ -25,6 +25,7 @@ bool Session::hub_free() const {
 }
 
 void Session::follow_clear() {
+    answered_rules_ = 0;
     if (follow_prompt_) follow_release_ = true;
     follow_offer_.reset();
     follow_prompt_.reset();
@@ -43,7 +44,17 @@ void Session::follow_hide(double now) {
 void Session::on_follow(const w::Follow& m, double now) {
     if (m.member != 0 && !m.name.empty()) names_[m.member] = m.name;
     switch (m.op) {
+    case w::FollowOp::ask: {
+        if (m.visit == answered_rules_) break;
+        if (follow_prompt_ && (follow_prompt_->arrival || (follow_prompt_->rules && follow_prompt_->id == m.visit))) break;
+        if (m.id && (!follow_request_ || follow_request_->id != m.id)) break;
+        follow_offer_.reset();
+        follow_prompt_ = FollowPrompt{m.visit, m.name, m.stage, 1, now, now + 120.0, 120.0, false,
+                                      m.rules, m.options, m.inst, m.member, m.id, false, false};
+        break;
+    }
     case w::FollowOp::offer: {
+        if (follow_prompt_ && follow_prompt_->rules) break;
         if (m.id == 0) break;
         trace("follow offer id=%u member=%u stage=%s seconds=%u", m.id, m.member, m.stage.c_str(), unsigned(m.seconds));
         if (follow_offer_ && follow_offer_->id == m.id) break; // (the same one again: its clock runs here)
@@ -71,6 +82,8 @@ void Session::on_follow(const w::Follow& m, double now) {
         break;
     }
     case w::FollowOp::end: {
+        if (follow_prompt_ && follow_prompt_->rules && !follow_prompt_->arrival && follow_prompt_->request == m.id)
+            follow_hide(now);
         if (m.id != 0 && follow_request_ && follow_request_->id != m.id) break; // (an older request's)
         const bool own = m.id != 0 && follow_request_;
         const std::string name = !m.name.empty() ? m.name : own ? follow_request_->name : m.member ? member_name(m.member) : std::string("That player");
@@ -112,6 +125,10 @@ void Session::on_follow(const w::Follow& m, double now) {
 }
 
 void Session::tick_follow(double now) {
+    if (follow_prompt_ && follow_prompt_->rules) {
+        if (!follow_prompt_->arrival && now >= follow_prompt_->until) answer_rules(false, now);
+        return;
+    }
     if (!follow_offer_) return;
     if (!follow_popup_ && connected()) {
         follow_answer(false);
@@ -140,6 +157,13 @@ void Session::follow_input(std::uint32_t buttons, double now) {
         if (!(buttons & (pad_button::a | pad_button::b))) v.released = true;
         return;
     }
+    if (v.rules) {
+        if (pressed & pad_button::b) answer_rules(false, now);
+        else if (pressed & pad_button::a) answer_rules(v.cursor == 0, now);
+        else if (pressed & (pad_button::up | pad_button::left)) v.cursor = 1;
+        else if (pressed & (pad_button::down | pad_button::right)) v.cursor = 0;
+        return;
+    }
     if (pressed & pad_button::a) follow_answer(v.cursor == 0);
     else if (pressed & pad_button::b) follow_answer(false);
     else if (pressed & (pad_button::up | pad_button::left)) v.cursor = 0;
@@ -148,7 +172,26 @@ void Session::follow_input(std::uint32_t buttons, double now) {
 
 bool Session::follow_click(bool follow, double now) {
     if (!follow_prompt_ || now - follow_prompt_->shown_at < kFollowGuard) return false;
-    return follow_answer(follow);
+    return follow_prompt_->rules ? answer_rules(follow, now) : follow_answer(follow);
+}
+
+bool Session::answer_rules(bool join, double now) {
+    if (!follow_prompt_ || !follow_prompt_->rules || now - follow_prompt_->shown_at < kFollowGuard) return false;
+    const auto q = *follow_prompt_;
+    follow_hide(now);
+    if (!q.arrival) {
+        if (!party_send({join ? w::PartyOpKind::rules_yes : w::PartyOpKind::rules_no, q.id, {}})) return false;
+        answered_rules_ = q.id;
+        return true;
+    }
+    if (!join) return true;
+    if (!prompt_ || prompt_->new_instance()) return false;
+    const auto& row = prompt_->rows[prompt_->cursor];
+    if (!row_openable(row) || !(row.settings & w::OptionRow::ask_rules) ||
+        row.wid != q.wid || row.host != q.host || row.rules != q.rules || row.options != q.options ||
+        (q.travel ? !w::travel_choosable(row.travel) : !w::choosable(row.state))) return false;
+    answer_prompt(false, now, q.travel, true);
+    return true;
 }
 
 bool Session::follow_answer(bool follow) {
@@ -186,6 +229,7 @@ std::string Session::follow_line() const {
     const auto& r = *follow_request_;
     const std::string head = "Following " + r.name + ". ";
     switch (r.state) {
+    case w::FollowState::rules: return head + "Check the Randomizer rules.";
     case w::FollowState::boss: return head + "Waiting for the end of the boss fight...";
     case w::FollowState::menu: return head + "Waiting for " + r.name + "'s START menu...";
     case w::FollowState::leaving:
@@ -216,6 +260,7 @@ std::string Session::follow_end_text(w::FollowReason reason, const std::string& 
     case R::too_long: return name + " has been on this floor too long. Join after the next stage change.";
     case R::failed: return "Joining " + name + " failed.";
     case R::moved_on: return name + " moved on. Try Join again.";
+    case R::stayed: return "You stayed in your game.";
     case R::yourself: return "You can't follow yourself.";
     default: return "You can't join " + name + " right now."; // (8, and a later relay's)
     }

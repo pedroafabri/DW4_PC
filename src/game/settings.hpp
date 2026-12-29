@@ -6,6 +6,7 @@
 #include "comfort_options.hpp"
 #include "graphics_options.hpp"
 #include "map_options.hpp"
+#include "play_options.hpp"
 
 #include "dw4/ini.hpp"
 #include "dw4/pad.hpp"
@@ -32,8 +33,11 @@ enum class PadKey {
     stick_up, stick_down, stick_left, stick_right,
     dpad_up, dpad_down, dpad_left, dpad_right,
     cstick_up, cstick_down, cstick_left, cstick_right,
+    cast_buffs, rapid_attack,
     count
 };
+// This local input is consumed before any pad is transmitted or recorded.
+inline constexpr std::uint32_t kRapidHeld = 1u << 16;
 constexpr std::size_t kPadKeyCount = std::size_t(PadKey::count);
 enum class PadGroup { buttons, stick, dpad, c_stick };
 const char* pad_key_name(PadKey key);      // "A", "Start", "Stick up", "D-pad up", "C-stick up", ...
@@ -44,6 +48,16 @@ struct Settings;
 // The control whose keyboard keys include the [chat] key (online that key
 // opens the chat line, not the control), nullptr when none.
 const char* chat_key_clash(const Settings& settings);
+// The game control that has the gesture wheel's button or key, which wins over
+// the wheel ("B"; nullptr: none). The D-pad's up and down and the C-stick do
+// not count: they have no use while the Digimon stands or walks, and D-pad up
+// is the wheel's default button. For the key also the chat's ("Chat key").
+// (The button's is about the bindings: a controller that does not play through
+// them has no clash, pad_family.hpp uses_bindings.)
+const char* gesture_pad_clash(const Settings& settings);
+const char* gesture_key_clash(const Settings& settings);
+// The same for another key, a place's own ([gestures] key1 to key8).
+const char* gesture_key_clash(const Settings& settings, SDL_Scancode key);
 // Adds the control to a pad's host input (button bit or stick direction).
 void press(PadKey key, HostPadInput& input);
 
@@ -76,8 +90,9 @@ enum class WiiDriver : std::uint8_t { automatic, on, off };
 // controller's own A / Cross confirms and B / Circle goes back, whatever the
 // game's bindings (a Nintendo pad as its Nintendo layout reads it, a
 // GameCube pad's A and B); bindings: the game's A binding confirms and its
-// B binding goes back.
-enum class MenuButtons : std::uint8_t { layout, bindings };
+// B binding goes back; everywhere: as layout, and also in the game's own
+// windows, whatever the bindings (window_pads.hpp).
+enum class MenuButtons : std::uint8_t { layout, bindings, everywhere };
 // [gamepad] thor_style: the AYN Thor's own controller setting "Controller
 // style" (Thor Settings, or its quick settings tile), which decides the key
 // codes of its face buttons, printed in the Nintendo layout (A right, B
@@ -94,7 +109,13 @@ enum class ThorStyle : std::uint8_t { automatic, standard, xbox };
 enum class Screen2Mode : std::uint8_t { automatic, off };
 // [screen2] tab: the panel the second screen shows (the last one chosen).
 // (chat: CH4, the chat's tab while a world session runs.)
-enum class Screen2Tab : std::uint8_t { online, status, menu, chat };
+// (gestures: the gestures' large buttons, gesture_ui.hpp; new tabs come last.)
+enum class Screen2Tab : std::uint8_t { online, status, menu, chat, gestures };
+// [gestures] pad: the controller button that opens the gesture wheel, by its
+// place on the pad and not through the [gamepad] bindings. off: only the key.
+enum class GesturePad : std::uint8_t { off, dpad_up, left_stick, right_stick, back };
+const char* gesture_pad_id(GesturePad pad);           // "dpad_up", ..., "" for off
+PadInput gesture_pad_input(GesturePad pad);           // the SDL button; none for off
 // [menu] pause_unfocused's default (the owner's decision of 14.11.2026): on
 // Android, where the notification shade or the quick settings take the
 // controller while the game stays on the screen, the game pauses; on the PC
@@ -155,11 +176,23 @@ struct Settings {
     // zones (0 off, 1 dungeon entrances within an area).
     std::uint32_t rand_seed = 0;
     bool rand_drops = false;
+    bool rand_start_weapon = false;
     int rand_enemies = 0;
     int rand_zones = 0;
+    // Both F1 menus use the same presets. Keep a chosen seed, or roll one
+    // in the host when activating a preset for the first time.
+    void randomizer_preset(bool full) {
+        rand_drops = rand_start_weapon = true;
+        rand_enemies = 2;
+        rand_zones = full ? 1 : 0;
+    }
     // [gameplay] loading = original / fast: stage loads with the GameCube's
     // disc and loading-thread time, or without it (engine::Cheats::fast_loading).
     bool fast_loading = false;
+    // [gameplay] fight_rules and the other rows of F1 > General > Play
+    // (play_options.hpp). A file without the keys (before 0.4.0): the new
+    // rules, for a player of the preset Original the console's.
+    PlayOptions play;
     // [keyboard]: up to three keys per control (PadKey).
     static constexpr std::size_t kKeysPerButton = 3;
     std::array<std::array<SDL_Scancode, kKeysPerButton>, kPadKeyCount> keys{};
@@ -190,6 +223,7 @@ struct Settings {
     // a mode until 0.2.10, as auto without the own tag.
     std::string overhead_labels = "auto";
     bool own_label = true;
+    bool other_looks = true;
     int label_scale = 100;
     bool label_numbers = false;
     // The HUD's Next LV line (hud_next_level.hpp, next_level_mode.hpp): off,
@@ -205,6 +239,10 @@ struct Settings {
     // notice about fast travel came once and never again.
     ComfortOptions comfort;
     bool travel_hint_shown = false;
+    // [gameplay] hole_hints: how often the hint about the services at a
+    // Security Hole came (kHoleHints at most).
+    static constexpr int kHoleHints = 3;
+    int hole_hints = 0;
     bool auto_update = true;
     // [chat] (release 0.2.6, the chat design 5.6; online only, chat_overlay.hpp):
     // the box on / whispers (whispers, party, notices) / off, the seconds a
@@ -233,6 +271,19 @@ struct Settings {
     // default): with the lower screen's Chat tab showing, the box above shows
     // only new lines, briefly.
     std::array<std::string, 16> chat_phrases{};
+    // [gestures] (gesture_wheel.hpp): the wheel's key and controller button
+    // (either may be off), whether other players' gestures show, the wheel's
+    // eight places (gesture ids clockwise from the top; an id this version
+    // does not know leaves the place empty and stays in the file), a direct
+    // key per place (none by default; one that is also a game control's key
+    // stays the control's), and whether the hint was shown once.
+    // The section is written only once something in it is not the default.
+    SDL_Scancode gesture_key = SDL_SCANCODE_B;
+    GesturePad gesture_pad = GesturePad::dpad_up;
+    bool gesture_show_others = true;
+    std::array<int, 8> gesture_wheel{1, 2, 3, 4, 5, 6, 7, 8};
+    std::array<SDL_Scancode, 8> gesture_keys{};
+    bool gesture_hint_seen = false;
     // [discord] Rich Presence (discord_presence.hpp) and the application id.
     static constexpr const char* kDiscordClientId = "1560921673354453093";
     bool discord = true;
@@ -299,6 +350,9 @@ struct Settings {
 private:
     IniFile ini_;
 };
+
+// The settings before the Play rows are those of F1's preset Original.
+bool original_presentation(const Settings& settings, bool network = false);
 
 // What a start after trouble with the graphics driver offers (game_main.cpp):
 // a window, vsync, 60 pictures per second, no anti-aliasing, no smooth motion

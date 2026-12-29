@@ -51,6 +51,7 @@
 //               keeps its own queue, Engine::online_staff)
 // Unknown event types are skipped (a newer server).
 #include "dw4/engine/online.hpp"
+#include "dw4/engine/randomizer_options.hpp"
 #include "dw4/engine/online_story.hpp"
 #include "pad_wire.hpp"
 
@@ -136,6 +137,11 @@ enum class Type : std::uint8_t {
     // protocol 55 (release 0.2.6, SEAMLESS.md 6.3 "Round 026")
     chat_send = 0x1F,   // a chat line or command typed in the game (never sealed)
     staff_done = 0x20,  // the client's report of a staff operation it applied
+    // protocol 62 (release 0.4.0): presentation only, never sealed
+    gesture = 0x21,     // the own Digimon starts or stops a gesture
+    run_totals = 0x22,  // the own row of a finished dungeon's result
+    // 0x23 and 0x24 are reserved for timed runs.
+    staff_loaded = 0x25, // reply to a spawn asset hint
     // server -> client (0x80-0xBF)
     welcome = 0x80,
     sealed = 0x81,
@@ -178,6 +184,13 @@ enum class Type : std::uint8_t {
     // protocol 58 clients only (presentation and the own departure, never
     // sealed)
     follow = 0xA0,
+    // protocol 62 (release 0.4.0), to protocol 62 clients only
+    gesture_of = 0xA1,    // a member's gesture, or the relay's refusal of the own one
+    look_of = 0xA3,       // member and name style
+    entrance_of = 0xA4,   // lobby arrival, once
+    run_totals_of = 0xA5, // a member's row of the result
+    // 0xA2 is free. 0xA6 is reserved for timed runs.
+    staff_load = 0xA7,    // prefetch only, never a simulation operation
 };
 const char* type_name(Type type) noexcept;
 
@@ -335,10 +348,10 @@ inline constexpr std::uint8_t known = joinable | membership_safe | boss_lock | l
 // RoomSettings (to_wire / from_wire there).
 struct Settings {
     std::uint8_t difficulty{}, camera{}, light = 1, fast = 1;
-    std::uint32_t seed{};
-    std::uint8_t drops{}, enemies{}, zones{};
+    engine::randomizer::Run run; // world options only
     bool operator==(const Settings&) const = default;
 };
+bool valid_run(const engine::randomizer::Run& run, bool personal);
 void write_settings(Writer& w, const Settings& s);
 Settings read_settings(Reader& r);
 
@@ -616,6 +629,7 @@ struct Welcome {
     static constexpr std::uint8_t world = 8, seat_held = 16, staff = 32, equip_any = 64, kuzuhamon = 128;
     std::uint32_t wid{};
     std::uint8_t box = 1;
+    engine::randomizer::Run run{}; // the character's own, including its start weapon
 };
 struct Ticks {         // SEALED / LIVE: inst | visit | u32 first tick | u16 count | tick records
     std::uint32_t inst{}, visit{}, first{};
@@ -908,6 +922,18 @@ struct ChatResult {
 // STAFF_DONE (client): u32 op id | u8 result (engine::StaffResult) | u8
 // where (engine::StaffWhere) | i32 value (10 bytes): what the own engine did
 // with an op of the own slot (a STAFF event's or a STAFF_OP's), moved too.
+// Staff asset hints never enter the record. The original 22-byte STAFF
+// event is the only point that can change the stage.
+struct StaffLoad {
+    std::uint32_t inst{}, visit{}, id{};
+    std::uint8_t monster{};
+    bool operator==(const StaffLoad&) const = default;
+};
+struct StaffLoaded {
+    std::uint32_t inst{}, visit{}, id{};
+    std::uint8_t result{}; // ready, present, failed (engine::SpawnRead)
+    bool operator==(const StaffLoaded&) const = default;
+};
 struct StaffOpMsg {
     std::uint32_t inst{}, visit{};
     std::uint32_t id{};
@@ -946,7 +972,7 @@ struct StaffDoneMsg {
 // own with it.
 enum class PartyOpKind : std::uint8_t {
     invite = 1, accept = 2, decline = 3, leave = 4, promote = 5, remove = 6,
-    follow_yes = 7, follow_no = 9, follow_join = 10, follow_cancel = 11, follow_moved = 12,
+    follow_yes = 7, follow_no = 9, follow_join = 10, follow_cancel = 11, follow_moved = 12, rules_yes = 13, rules_no = 14,
 };
 struct PartyOp {
     PartyOpKind op{};
@@ -986,13 +1012,14 @@ enum class FollowOp : std::uint8_t {
     status = 3,       // id = request, member, name, stage = the target's, state, seconds left (0: no limit)
     end = 4,          // id = request (0: refused before one existed), member, name, stage, reason
     depart = 5,       // id = request, inst + visit = the receiver's hub visit: leave it now
+    ask = 7,          // visiting another host: inst = world, visit = question number
     knock = 6,        // member, name = who waits for the receiver's START menu, inst + visit = its stage group, state = how many wait
 };
-enum class FollowState : std::uint8_t { none = 0, waiting = 1, boss = 2, menu = 3, leaving = 4, joining = 5, no_slot = 6, nobody_alive = 7 };
+enum class FollowState : std::uint8_t { none = 0, waiting = 1, boss = 2, menu = 3, leaving = 4, joining = 5, no_slot = 6, nobody_alive = 7, rules = 8 };
 enum class FollowReason : std::uint8_t {
     none = 0, arrived = 1, cancelled = 2, not_in_party = 3, not_out = 4, offline = 5, full = 6, removed = 7, not_available = 8,
     other_data = 9, already_there = 10, others_with_you = 11, guest_elsewhere = 12, busy = 13, timed_out = 14, too_long = 15,
-    failed = 16, moved_on = 17, yourself = 18,
+    failed = 16, moved_on = 17, yourself = 18, stayed = 19,
 };
 struct Follow {
     FollowOp op{};
@@ -1001,8 +1028,66 @@ struct Follow {
     FollowReason reason{};
     std::uint16_t seconds{};
     std::string name, stage;
+    std::uint8_t rules{};
+    std::uint32_t options{};
     bool operator==(const Follow&) const = default;
 };
+
+// ---- Protocol 62 (release 0.4.0): gestures (docs/SEAMLESS.md 6.3). Drawing only: never
+// sealed, never in a snapshot or a state hash.
+// GESTURE (client, 14 bytes): u8 op (GestureOp: 0 stop, 1 ends by itself, 2 stays) | u8 gesture (its number, 0 with stop)
+// | u32 inst | u32 visit | u32 tick (the step it starts or stops at).
+// GESTURE_OF (server, 20 bytes): u32 member | u8 slot | u8 op (as GESTURE; 3: refused, to the sender alone) | u8 gesture |
+// u32 inst | u32 visit | u32 tick | u8 reason (0; with op 3: 1 too fast, 2 not available).
+// Numbers 1 to 127 are everybody's (gesture_table.hpp says which of them only a lobby has), 128 and above are extras no member hears of.
+struct GestureWire {
+    std::uint8_t op{}, gesture{};
+    std::uint32_t inst{}, visit{}, tick{};
+    bool operator==(const GestureWire&) const = default;
+};
+struct GestureOf {
+    std::uint32_t member{};
+    std::uint8_t slot{}, op{}, gesture{};
+    std::uint32_t inst{}, visit{}, tick{};
+    std::uint8_t reason{};
+    static constexpr std::uint8_t refused = 3;                      // op
+    static constexpr std::uint8_t too_fast = 1, not_available = 2;  // reason
+    bool operator==(const GestureOf&) const = default;
+};
+inline constexpr std::uint32_t kGestureFirstExtra = 128; // the first number the relay passes to nobody
+inline constexpr std::uint32_t kGestureMaxAhead = 120;   // a start or stop lies at most this many steps after the relay's newest sealed tick
+inline constexpr std::uint32_t kGestureBurst = 4;        // the relay takes this many at once, then one every 2.5 s
+
+// ---- Protocol 62: the result of a dungeon. RUN_TOTALS (client): u32 inst | u32 visit | str dungeon (1-16) | u32 ticks (the
+// run's steps) | u8 flags (1: counted from its start) | u8 players (1-4) | u32 damage | u32 defeated | u32 best hit: what the
+// own Digimon did. RUN_TOTALS_OF (server): u32 member | u8 slot | the same row, to the others of the stage group. Shown in
+// the result panel only.
+struct RunTotals {
+    std::uint32_t inst{}, visit{};
+    std::string dungeon;
+    std::uint32_t ticks{};
+    std::uint8_t flags{}, players{1};
+    std::uint32_t damage{}, defeated{}, best_hit{};
+    static constexpr std::uint8_t from_start = 1;
+    bool operator==(const RunTotals&) const = default;
+};
+struct LookOf {
+    std::uint32_t member{}, style{};
+    bool operator==(const LookOf&) const = default;
+};
+struct EntranceOf {
+    std::uint32_t member{};
+    bool operator==(const EntranceOf&) const = default;
+};
+
+struct RunTotalsOf {
+    std::uint32_t member{};
+    std::uint8_t slot{};
+    RunTotals row;
+    bool operator==(const RunTotalsOf&) const = default;
+};
+inline constexpr std::size_t kRunDungeonChars = 16;
+inline constexpr std::uint32_t kRunTotalsSeconds = 10; // the relay passes on one row per member in this time
 
 // A UTF-8 text's code points; nullopt for an invalid sequence (an overlong
 // form, a surrogate, above U+10FFFF, a cut sequence), as .NET's strict decoder.
@@ -1083,12 +1168,24 @@ std::vector<std::uint8_t> encode(const Chat&);
 std::vector<std::uint8_t> encode(const ChatResult&);
 std::vector<std::uint8_t> encode(const StaffOpMsg&);
 std::vector<std::uint8_t> encode(const StaffDoneMsg&);
+std::vector<std::uint8_t> encode(const StaffLoad&);
+std::vector<std::uint8_t> encode(const StaffLoaded&);
+StaffLoad decode_staff_load(std::span<const std::uint8_t>);
+StaffLoaded decode_staff_loaded(std::span<const std::uint8_t>);
 // Throw on the forms the relay refuses (an op outside 1-7 and 9-12, both or neither of
 // member and name, a field the op does not take; PARTY_STATE's rules).
 std::vector<std::uint8_t> encode(const PartyOp&);
 std::vector<std::uint8_t> encode(const PartyState&);
 std::vector<std::uint8_t> encode(const Follow&);
 std::vector<std::uint8_t> encode(const Offer&);
+std::vector<std::uint8_t> encode(const GestureWire&);
+std::vector<std::uint8_t> encode(const GestureOf&);
+std::vector<std::uint8_t> encode(const RunTotals&); // throws on a row the other side refuses (dungeon, players)
+std::vector<std::uint8_t> encode(const LookOf&);
+std::vector<std::uint8_t> encode(const EntranceOf&);
+LookOf decode_look_of(std::span<const std::uint8_t>);
+EntranceOf decode_entrance_of(std::span<const std::uint8_t>);
+std::vector<std::uint8_t> encode(const RunTotalsOf&);
 std::vector<std::uint8_t> encode(const Ping&);
 std::vector<std::uint8_t> encode(const NetStat&);
 std::vector<std::uint8_t> encode(const Close&);
@@ -1146,6 +1243,10 @@ PartyOp decode_party_op(std::span<const std::uint8_t>);
 PartyState decode_party_state(std::span<const std::uint8_t>);
 Follow decode_follow(std::span<const std::uint8_t>);
 Offer decode_offer(std::span<const std::uint8_t>);
+GestureWire decode_gesture(std::span<const std::uint8_t>); // the length alone: op and number are the receiver's to check
+GestureOf decode_gesture_of(std::span<const std::uint8_t>); // throws on an op above 3, a slot above 3 and a reason above 2
+RunTotals decode_run_totals(std::span<const std::uint8_t>);
+RunTotalsOf decode_run_totals_of(std::span<const std::uint8_t>);
 Ping decode_ping(std::span<const std::uint8_t>);
 NetStat decode_netstat(std::span<const std::uint8_t>);
 Close decode_close(std::span<const std::uint8_t>);

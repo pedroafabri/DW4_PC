@@ -4,7 +4,9 @@
 // the F1 Online tab (docs/SEAMLESS.md 10; round I1a, 19.5.1: no rooms): the
 // version gate, log in (remember me), register with the one-time recovery
 // code, recover, log out (here and everywhere), change the password, the
-// account with the online character's summary, the home screen (Play, the
+// account with the online character's summary, the up to four characters of
+// the account (release 0.4.0: choose, take a box, give it back, erase, bring
+// back; without boxes to show everything is as with one character), the home screen (Play, the
 // world's counts), Online > Settings (the online preferences: the new
 // instance's visibility, camera and light mode, randomizer), the
 // confirmation that ends an offline game, and the screen while the world
@@ -23,6 +25,7 @@
 // model so the UI, the tests and the test-run script (online_ui_script.hpp)
 // drive the same transitions.
 #include "api.hpp"
+#include "characters_api.hpp"
 #include "http.hpp"
 #include "lobby_api.hpp"
 
@@ -60,6 +63,10 @@ enum class Screen {
     account,
     change_password,
     reset_character,  // the online character's reset (password, a warning)
+    new_mode, create_character,
+    characters,       // "Your characters": the four boxes and what can be brought back
+    erase_character,  // password and typed name
+    bring_back,       // password
     home,             // logged in: Play, Settings, Account, Log out, the world's counts
     settings,         // Online > Settings (the online preferences)
     friends,          // account friends and requests, at home or during play
@@ -96,7 +103,6 @@ struct LobbyConfig {
     bool not_set_up = false;             // the endpoint is pinned but has no pin
     std::string refusal;                 // the CPU gate or the environment check (empty: fine)
     double world_interval = 10.0;        // the world's counts refresh while the home screen shows
-    int box = 1;                         // the box Play starts (1 until round D)
 };
 
 // What the host needs to start the session (OnlineRoom in online_run.hpp).
@@ -104,6 +110,8 @@ struct LobbyWorld {
     api::WorldEntry entry;
     std::string account, token;
     int relay_port = 52041;
+    bool several = false;        // the account shows its boxes
+    std::int64_t first = 0;      // the number of box 1's character before this Play (0: nobody)
 };
 
 class OnlineLobby {
@@ -137,8 +145,37 @@ public:
     // talk to the server for this account (the cloud backup) can share it.
     const std::string& token() const { return token_; }
     const std::optional<api::AccountInfo>& account_info() const { return info_; }
+    // The character Play starts (nothing until the list arrived; without `exists`: a new one).
     const std::optional<api::CharacterInfo>& character() const { return character_; }
     int max_difficulty() const;          // what the character select offers (the box's clears)
+
+    // The account's boxes (nothing until the list arrived).
+    const std::optional<characters_api::List>& characters() const { return characters_; }
+    // Whether the pages show them (characters_api::shows_boxes).
+    bool shows_boxes() const { return characters_ && characters_api::shows_boxes(*characters_); }
+    // The box Play starts: the player's pick, else the one played last, else the lowest living one, else box 1.
+    int chosen_box() const;
+    void choose_box(int box);            // a box somebody is in; an empty or locked one changes nothing
+    // Play for that box: an empty one is taken first, then the game's own new game follows.
+    void play_box(int box);
+    void choose_mode(characters_api::Preset preset);
+    const characters_api::Mode& creation_mode() const { return characters_api::mode(preset_); }
+    int creation_box() const { return start_box_; }
+    void create_character();
+    void give_back(int box);             // a taken box without a save
+    // The forms for one character: they keep the number they were opened for.
+    void open_erase(int box);
+    const characters_api::Box& to_erase() const { return to_erase_; }
+    void erase_character(const std::string& password, const std::string& typed_name);
+    void open_bring_back(std::int64_t character);
+    const characters_api::Ended& to_bring_back() const { return to_bring_back_; }
+    void bring_back(const std::string& password);
+    // Why an erased character cannot come back now ("": it can).
+    std::string bring_back_lock(const characters_api::Ended& ended) const;
+    void refresh_characters();
+    const std::string& characters_error() const { return characters_error_; } // the list did not load
+    // The same for the home page while there is no list, so no "Your characters" ("" when error() says it already).
+    std::string characters_missing() const { return characters_ || characters_error_ == error_ ? std::string() : characters_error_; }
     bool remembered() const { return remembered_; }
     bool busy() const;
     const std::string& busy_text() const { return busy_text_; }
@@ -167,6 +204,9 @@ public:
     bool in_world() const { return playing_; }
     // "Play: <form> Lv <n> (Box <b>)" (19.5.6), "Play: new character (Box 1)".
     std::string play_label() const;
+    // The Account pages' line while character() does not exist: a chosen box whose character is not started yet says so,
+    // because the account's other boxes can hold characters.
+    std::string no_character_text() const;
     // Play: the server is open, the account logged in, this PC may play online.
     bool can_play() const { return gate_ == Gate::open && logged_in() && config_.refusal.empty(); }
     const std::string& refusal() const { return config_.refusal; }
@@ -217,7 +257,7 @@ public:
 
 private:
     enum class Call {
-        status, me, character, login, register_account, recover, logout, logout_all, change_password, reset_character, world, prefs, put_prefs,
+        status, me, characters, take, give_back, erase, bring_back, login, register_account, recover, logout, logout_all, change_password, reset_character, world, prefs, put_prefs,
         quests, enter, leave, friends, friend_action
     };
     struct Pending {
@@ -233,7 +273,12 @@ private:
     bool handle_common(const HttpResponse& response, bool authorized);
     void become_logged_in(const std::string& account, const std::string& token, bool remember);
     void become_logged_out(const std::string& why);
+    void begin(int box);                 // play() (0: the chosen box) and play_box()
     void start_request();                // Play's request after the confirmation
+    void start_failed(const std::string& error);
+    void use_characters(characters_api::List list);
+    void choose();                       // the chosen box's summary for character()
+    void refused_character(const HttpResponse& response); // the answer's text, and the list anew where it is out of date
     void set_screen(Screen screen);
     Screen root() const;
 
@@ -254,6 +299,13 @@ private:
     std::string login_name_;             // the name typed at login / register (before the server's spelling)
     std::optional<api::AccountInfo> info_;
     std::optional<api::CharacterInfo> character_;
+    std::optional<characters_api::List> characters_;
+    std::string characters_error_;
+    double characters_at_ = -1e9;
+    int pick_ = 0;                       // the player's choice (0: none), dropped when somebody else is in the box
+    std::int64_t pick_character_ = 0;
+    characters_api::Box to_erase_;
+    characters_api::Ended to_bring_back_;
     std::string recovery_code_, recover_name_;
 
     std::optional<api::WorldCounts> counts_;
@@ -271,6 +323,11 @@ private:
 
     // Play on its way (the confirmation, then the request).
     bool start_ = false;
+    characters_api::Preset preset_ = characters_api::Preset::normal;
+    int start_box_ = 0;                  // 0: the chosen one
+    Screen start_from_ = Screen::home;
+    int asked_box_ = 0;                  // what /world/enter was asked for
+    std::int64_t asked_character_ = 0, asked_first_ = 0;
     bool offline_game_ = false;
     std::optional<LobbyWorld> ready_;
     bool playing_ = false;

@@ -1,9 +1,11 @@
 #include "campaign.hpp"
 #include "../engine/playable_forms.hpp"
+#include "campaign_story.hpp"
 #include "dw4/sim_math.hpp"
 
 #include "dw4/pad.hpp"
 #include "dw4/engine/randomizer.hpp"
+#include "dw4/engine/save_menu.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -248,23 +250,7 @@ bool holds(engine::Engine& engine, std::string_view condition, int entry) {
 //   evolve:<n>       digivolve player 1 to form n at the Digi-Lab (the
 //                    stagML12 Digi-Elf n_digilff#1, bML01004.lua)
 //   wait             let the stage scripts run (demos on arrival)
-struct Objective {
-    const char* name;
-    const char* done;
-    const char* stage;
-    const char* action;
-    // >= 0: the objective's stage counts only when entered at that player
-    // point (a part of the stage reached only from that side; the exits
-    // leading there name their point, Exit::entry).
-    int entry = -1;
-    // On a maze floor (kMazeRegions): the stage counts when the region
-    // entered reaches this region over the open links.
-    const char* region = nullptr;
-    // Gimmicks the objective needs ('|'-separated model name prefixes): the
-    // ExploreBot goes for each one not used yet first and opens the way to
-    // one it cannot reach (ExploreBot::set_wanted; without the test cheats).
-    const char* wanted = nullptr;
-};
+using campaign_story::Objective;
 constexpr Objective kObjectives[] = {
     // Phase 1. The Digi-Elf sends the new member to the Commander Room;
     // walking up to Ophanimon (matf00) plays her briefing and sets phase 2.
@@ -427,13 +413,7 @@ constexpr Objective kObjectives[] = {
 // `entry` is the target's player point the exit leads to (funcStageChange's
 // second argument, SETGENERATEPOS), given where an objective or an exit
 // depends on the side a stage was entered from; -1 = not needed.
-struct Exit {
-    const char* stage;
-    const char* mat;
-    const char* target;
-    const char* when;
-    int entry = -1;
-};
+using campaign_story::Exit;
 constexpr Exit kExits[] = {
     // Lobby (walked to; gate prompts answered).
     {"stagml11", "mate01", "stagml02", "!F424"},
@@ -549,14 +529,14 @@ std::span<const Exit> story_exits(const engine::Engine& engine) {
     static std::vector<Exit> table;
     static std::deque<std::string> names; // the remapped targets' text
     static std::uint64_t key = 0;
-    const int rule = engine.cheats().rand_zones;
+    const int rule = engine.cheats().randomizer.zones();
     const std::uint64_t now =
-        engine.cheats().zone_shuffle() ? (engine::randomizer::sub_seed(engine.cheats().rand_seed, "zones") ^ std::uint64_t(rule) << 56) | 1 : 0;
+        engine.cheats().zone_shuffle() ? (engine::randomizer::sub_seed(engine.cheats().randomizer.seed, "zones") ^ std::uint64_t(rule) << 56) | 1 : 0;
     if (!now) return kExits;
     if (now != key) {
         key = now;
         table.assign(std::begin(kExits), std::end(kExits));
-        const auto seed = engine::randomizer::sub_seed(engine.cheats().rand_seed, "zones");
+        const auto seed = engine::randomizer::sub_seed(engine.cheats().randomizer.seed, "zones");
         for (auto& exit : table) {
             auto remap = engine::randomizer::zone_remap(seed, rule, exit.stage, exit.target, 0);
             for (const auto& e : engine::randomizer::zone_entrances())
@@ -589,12 +569,7 @@ constexpr const char* kMazes[] = {"dng310f1", "dng310f2", "dng310f3"};
 // Dead-end rooms are left out. An exit of a maze floor is usable from a
 // place (floor, player point) when its mat's region is reached from the
 // point's region over the links whose condition holds.
-struct MazeRegion {
-    const char* stage;
-    const char* name;
-    const char* points; // '|'-separated player points arriving here
-    const char* mats;   // '|'-separated exit mats in it
-};
+using campaign_story::MazeRegion;
 constexpr MazeRegion kMazeRegions[] = {
     {"dng310f1", "start", "0", "matz01"},     {"dng310f1", "hall", "1|2", "matz02|matz03"},
     {"dng310f1", "west", "3", "matz04"},      {"dng310f1", "gene04", "5", "matz06"},
@@ -613,13 +588,7 @@ constexpr MazeRegion kMazeRegions[] = {
     {"dng310f3", "centre", "", "matz06"},     {"dng310f3", "westheal", "", ""},
     {"dng310f3", "x240", "", ""},             {"dng310f3", "x280", "", ""},
 };
-struct MazeLink {
-    const char* stage;
-    const char* a;
-    const char* b;
-    const char* when;
-    bool oneway = false; // only from a to b (a ledge walked off)
-};
+using campaign_story::MazeLink;
 constexpr MazeLink kMazeLinks[] = {
     // dng310f1: the doors of the waves of matg01 (doorwall01/02), matg03
     // (doorwall04), matg04 (doorwall05) and matg05 (doorwall06).
@@ -7164,7 +7133,6 @@ void CampaignBot::checkpoint_forget() {
 // (DW4_CAMPAIGN_LOAD), the title calling the saved character. nullopt: the
 // usual boot inputs.
 std::optional<CampaignBot::Output> CampaignBot::checkpoint_boot(engine::Engine& engine, int frame) {
-    (void)engine;
     const int t = frame - stage_frame_;
     Output out;
     if (stage_ == "stagis12") {
@@ -7176,9 +7144,23 @@ std::optional<CampaignBot::Output> CampaignBot::checkpoint_boot(engine::Engine& 
         static const auto presses = load_presses();
         for (const auto& press : presses)
             if (t >= press.at && t < press.at + 3) out.buttons |= press.button;
+        // The card's four boxes (0 1 / 2 3) take the input: to the place first.
+        const auto* panels = engine.get<engine::LoadIntf2Manager>();
+        const auto panel = panels ? panels->panel(0) : std::nullopt;
+        if ((out.buttons & pad_button::a) && panel && panel->state == 7 && panel->sub == 1 && panel->detail == 3 && panel->box_step == 0 &&
+            panel->box_cursor != card_place_) {
+            const int at = std::clamp(panel->box_cursor, 0, 3);
+            out.buttons = card_place_ / 2 != at / 2 ? (at / 2 == 0 ? pad_button::down : pad_button::up) : (at % 2 == 0 ? pad_button::right : pad_button::left);
+        }
         return out;
     }
     return std::nullopt;
 }
+
+// The story's lists for calculations over them (campaign_story.hpp).
+std::span<const Objective> campaign_story::objectives() { return kObjectives; }
+std::span<const Exit> campaign_story::exits() { return kExits; }
+std::span<const MazeRegion> campaign_story::maze_regions() { return kMazeRegions; }
+std::span<const MazeLink> campaign_story::maze_links() { return kMazeLinks; }
 
 } // namespace dw4::game

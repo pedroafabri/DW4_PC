@@ -33,6 +33,8 @@ in [Android](#android-ayn-thor)); every later release installs over it.
 - [Fast loading](#fast-loading)
 - [Controls](#controls)
 - [Controllers and button pictures](#controllers-and-button-pictures)
+- [Play options](#play-options)
+- [Gestures](#gestures)
 - [The START menu: loadout and discards](#the-start-menu-loadout-and-discards)
 - [The Appraisal Keeper: weapon fusion and loot boxes](#the-appraisal-keeper-weapon-fusion-and-loot-boxes)
 - [The X-Data shop: raising values](#the-x-data-shop-raising-values)
@@ -44,6 +46,8 @@ in [Android](#android-ayn-thor)); every later release installs over it.
 - [Name tags](#name-tags)
 - [Discord Rich Presence](#discord-rich-presence)
 - [Online play](#online-play)
+  - [Online Randomizer characters](#online-randomizer-characters)
+  - [Discord booster looks](#discord-booster-looks)
 - [LAN and direct play](#lan-and-direct-play)
 - [Content mods](#content-mods)
 - [Texture packs](#texture-packs)
@@ -77,7 +81,26 @@ translation) replaces a `game.tsv` of your own there: copy yours elsewhere
 first. When the online server needs a newer version, the game says *Update
 required*.
 
+**Kuzuhamon Maid Mode's model** is included in the Windows and Android
+programs built locally for release. If a release instead lists
+`kuzuhamon.dw4form` among its *Assets*, the Windows game downloads that file
+once and keeps it beside `DW4_PC.exe`. If updates are off, download it from
+that same release and put it there yourself. Until the model is available,
+she looks like Agumon. The Android version includes the model in either case.
+
 **Uninstalling.** Back up `saves\`, then delete the folder.
+
+**Is my download the real one?** When the release's text ends with *Built by
+GitHub from commit ...*, GitHub made the program from the public code, and you can
+check that your file is that one:
+
+1. Open a command prompt in the folder of the zip and enter
+   `certutil -hashfile DW4_PC-<version>-windows-x64.zip SHA256`.
+2. Open the link at the end of the release's text. The page lists the SHA-256 of
+   the files GitHub built. The long number must be the same.
+
+[RELEASE.md](RELEASE.md#how-a-player-checks-a-download) has a stricter check and
+the one for Android.
 
 ### Android (AYN Thor)
 
@@ -197,11 +220,40 @@ from a command prompt (see [Command line](#command-line)).
 
 ## The F1 menu
 
+**In the game**, press **START** and choose **Options** below Techniques.
+Left and Right turn the pages of the game's folder window. Up and Down
+move the cursor. **A** selects the next value, **X** the previous one
+and **B** returns to Status. On the sound page the volume changes in
+steps of ten. After 100 the next step returns to zero.
+
+| Page | Settings |
+| --- | --- |
+| Combat | Fight rules, aim help, shield dash, healing, charge bar and weapon window |
+| Gameplay | Menu speed, area changes, digivolution, Security Hole services, banking, fast travel and gear per form |
+| Screen | Widescreen, smooth motion, stat and item details, effect timers and boss results |
+| Players | Name tags, HP and MP numbers and arrows to team members |
+| Minimap | Map size, zoom, opacity, area fit and players |
+| Markers | Enemies, bosses, NPCs, save points, items, boxes, objects, exits and spawners |
+| Sound | Overall volume, music, effects and movies |
+
+At the title, **Option → More options** opens three quick settings in
+the original window. Use Left, Right or A to change menu speed, the global
+map or the main volume. **B** or **Return** takes you back to camera and light.
+
+These windows share settings with F1. An exclamation mark after a value
+means it is locked. Online, gear per form stays off the list. Use a safe
+spot when others are playing in the same area.
+
+**On PC**, open **F1 → Settings** and pick one page at a time. In a short
+window, the page selector moves above the settings. Saves, online services
+and the other tools keep their own tabs.
+
 **F1** (or a controller's View, Back, Share, Create or − button, unless a
-binding uses it) opens the menu over the game; settings are saved when it
-closes. While it is open the game pauses (*Pause the game while this menu is
-open*, `[menu] pause`). Online, F1 always leaves the game running. Use
-START to pause when you are alone in your instance. *Pause the game while another
+binding uses it) opens the menu over the game and closes it; settings are
+saved when it closes. (A button that opens the [gesture wheel](#gestures)
+only closes the menu.) While it is open the game pauses
+(*Pause the game while this menu is open*, `[menu] pause`). Online, F1 always
+leaves the game running. Use START to pause when you are alone in your instance. *Pause the game while another
 window is in front (Alt+Tab, minimized)* also pauses it, and mutes it, while
 another program has the focus or the window is minimized
 (`[menu] pause_unfocused`, off by default; offline only, never in a LAN or
@@ -211,10 +263,11 @@ online session).
 | --- | --- |
 | **Settings** | Language, the *Original* / *Modernized* preset, loading speed (Original / Fast), lobby fast travel, display (fullscreen, menu size, widescreen, VSync, frame limit, smooth motion, anti-aliasing, window size), graphics, the second screen's panels over the game, sound (master volume, music, effects and voices, movies), name tags, Discord, achievements, the online status box, save states (four slots), mods, the two pauses (menu open, another window in front), skip intro, and where the save and the settings file are |
 | **Controls** | The detected controllers, the button pictures, the Nintendo and GameCube layouts, the AYN Thor's controller style (with such a controller), keyboard and controller bindings |
+| **Gestures** | Twelve gestures and three online booster gestures, the wheel's eight places, its button and key, whether other players' gestures show; see [Gestures](#gestures) |
 | **Saves** | Where the save lives, the boxes of slots A and B, importing GameCube saves, the cloud backup |
 | **Online** | The online session: instance, host, members, *Leave instance*; below it the *LAN game* page (host or join a game on your network, see [LAN and direct play](#lan-and-direct-play)) |
 | **Cheats** | Session cheats (god mode, infinite MP, one-hit defeats, refills, levels and Bits per player; off by default and never saved), plus the saved rebalancing and randomizer options |
-| **Achievements** | The 117 [achievements](#achievements), and *Results* with the tables of the [results after a boss](#results-after-a-boss) |
+| **Achievements** | The 117 [achievements](#achievements), and *Results* with the tables of the [results after a boss](#results-after-a-boss) and your [best times](#best-times) |
 | **Lexicon** | The [Digimon Lexicon](#digimon-lexicon): every kind of enemy you have met |
 | **Debug** | Stage loader, player state, notes, script log |
 
@@ -223,12 +276,13 @@ right mouse button), **F5** / **F9** save / load save state 1.
 
 **Presets.** *Original* is the GameCube: 4:3, 60 fps motion, no anti-aliasing,
 the game's own textures and shadows, the intro, GameCube load times, the
-original EXP and damage rates, and the randomizer off. *Modernized* sets
+original EXP and damage rates, and the randomizer off for new games.
+A save that already has a seed keeps its settings. *Modernized* sets
 widescreen, smooth motion, 4x anti-aliasing, skip intro, fast loading and the
 Modernized graphics (a texture pack's 4x textures, 16x anisotropic filtering,
 the High shadow map). Anything else shows as *Custom*.
 
-**Language.** F1 > Settings > *Language* lists English and every language pack
+**Language.** F1 > Settings > General > *Language* lists English and every language pack
 found in `lang\<code>\` next to the program, each in its own language. The
 choice applies at once. A pack changes the game's own text (and some
 pictures); the port's menus stay English. The release comes with the German
@@ -244,7 +298,7 @@ different languages can play together. Without packs the list is greyed out.
 **The official German, Spanish and Italian text.** The European PlayStation 2
 release of the game (SLES-53405) has Bandai's own German, Spanish and Italian
 text. If you own that disc, make an image of it (an `.iso`) and choose F1 >
-Settings > Language > *Import from a PS2 PAL disc...*: the game reads the
+Settings > General > *Import from a PS2 PAL disc...*: the game reads the
 image where it is (it keeps running meanwhile; a minute at most) and adds
 *Deutsch (PAL)*, *Español (PAL)* and *Italiano (PAL)* to the list. Where the
 PS2 disc has no usable text (some memory card texts that describe the PS2
@@ -346,6 +400,9 @@ settings.ini):
   their own level or skill there, not the lowered one: that is what the item
   asks for. Nothing about the items or their rules changes (`[hud] item_needs`,
   on by default).
+- *Sell price* shows the selected item's value in Bits in the Device Folder
+  and bank description when there is space. Names keep the full width of the
+  list. Shops keep their own prices (`[hud] item_values`, on by default).
 - *Results after a boss*: the panel with everybody's numbers after a dungeon
   ([Results after a boss](#results-after-a-boss); `[hud] results`, on by
   default).
@@ -367,15 +424,28 @@ settings.ini):
 - *Window size*: 1280x960, 1440x1080, 1920x1440, 1280x720, 1920x1080,
   2560x1440, or drag the window; the size is remembered.
 
-**Second screen** (F1 > Settings > *Second screen*; `[screen2]`): *Panels over
-the game (Status, Online)* opens a small window over the game with two tabs,
-as the Android version shows them on the AYN Thor's lower screen: *Status*
-(every joined player's form, level, HP, MP, EXP and Bits, and the area) and
+**Second screen** (F1 > Settings > HUD > *Second screen*; `[screen2]`): *Panels over
+the game (Status, Online)* opens a small window over the game with tabs, as
+the Android version shows them on the AYN Thor's lower screen: *Status*
+(every joined player's form, level, HP, MP, EXP and Bits, and the area),
 *Online* (the account's state, the world's counts, the friends online and the
-running instance). It is off by default; its close button turns it off too.
-It only reads the running game and changes nothing in it. `overlay` keeps it
-on, `tab` the last tab (`status`, `online`); both are written only while they
-are not their defaults.
+running instance), *Chat* (while you play online) and *Gestures* (your wheel's
+gestures as large buttons, offline too; see [Gestures](#gestures)). It is off
+by default; its close button turns it off too. It only reads the running game
+and changes nothing in it. `overlay` keeps it on, `tab` the last tab
+(`status`, `online`, `chat`, `gestures`); both are written only while they are
+not their defaults.
+
+**MP skill progress.** Under F1 > Settings > HUD, turn on *Skill values and
+chances on the Techniques page*. In the pause menu, open the MP technique
+list. Each known technique shows the current rank and limit for your level.
+**N** is the chance of gaining a skill point on a normal hit and **C** on a
+critical hit. At the limit both chances are zero.
+
+The **Status** tab on the lower screen or in the PC overlay shows the same
+values for your own Blast, Heal and Force skills during play. When playing
+with a lower-level host, a separate line shows any reduced combat rank.
+Your actual progress is unchanged.
 
 **Graphics options** (F1 > Settings > Graphics, `[graphics]`; every change
 applies at once and nothing reaches the game itself, so online partners may
@@ -496,6 +566,9 @@ D-pad or the C-stick only, so walking with a panel open never picks another
 line, and menus take the main stick and the D-pad. With the default keys the
 left hand walks with WASD and opens the panels with Q / E, the right hand
 picks the line with the arrow keys and Space or Enter uses it.
+
+**D-pad Up** (keyboard: **B**) opens the gesture wheel while your Digimon
+stands or walks and no panel or menu is open; see [Gestures](#gestures).
 
 **Switch weapons during play.** While standing still or walking, tap
 **D-pad Right** for the next weapon or **D-pad Left** for the previous one
@@ -669,6 +742,157 @@ settings.ini keeps the choices in `[gamepad]`:
 | `gc_adapter` | `true` / `false` |
 | `thor_style` | `auto` / `standard` / `xbox` (the AYN Thor's controller style) |
 
+## Play options
+
+Open *Options > Gameplay*, *F1 > Settings > Play* on PC or *General > Play* in the console menu. Shared rules take effect when the next stage loads.
+The *Original* preset keeps the original rules offline. The host chooses the
+shared rules in a LAN game. Online, Fight rules are always set to *New*.
+Fast menus, Security Hole services, digivolving in the lobby and the full bag
+rule are also enabled for everyone. Aim help is your own choice.
+Changing presets in a network game leaves your saved choices for locked
+rules and loading speed alone. Frame limits below 30 fps apply offline.
+In a network game such a limit is raised to 30 fps for that session.
+Online, START pauses only while you are alone on the map. Neither opening
+F1 nor switching windows pauses a network game.
+
+In fast game menus, tap a direction to move one row. Hold it for half a second
+to start scrolling. The cursor stops at the last row. Release and press again
+to wrap to the first row. The same applies when scrolling up.
+
+### Fighting and healing
+
+- A charged attack deals 25% more damage. While attacking or guarding you can
+  turn slowly. Move slowly while charging and keep the direction of your attack.
+- *Aim help for shots* turns guns, cutters and bombs towards an enemy.
+  Pistols can catch enemies farther to either side up close and aim up or down
+  a slope. A target straight ahead takes priority. When a pistol shot reaches
+  an enemy within 12 units of the shooter, its chance to hit is at least 90%.
+  This bonus fades smoothly to zero at 30 units. Higher chances stay intact.
+  Shots still need to reach the enemy. Aim help is off in the Numenume River.
+- You can act sooner after a buff. Assign *Cast buffs* and *Rapid attack (hold)*
+  to spare buttons or keys in Controls. Hold the latter for repeated attacks.
+- With the new fight rules, L and R can open, switch and close the disk
+  and technique lists while you recover. The next use keeps its original
+  delay. An early press does not queue another use.
+- *Easy special attacks* starts off. Turn it on, hold guard and a direction,
+  then tap attack for a shield dash. Spin attacks still use the original
+  circular stick motion.
+- *Emergency heal* tries a disk first by default. Choose *Technique first*
+  to spend MP first when a suitable healing technique is available.
+
+### Equipment, bank and travel
+
+- Press D-pad Down on an open Security Hole for *Sell*, *Item Bank* or *Bits*.
+- Change form only in the lobby. Use the Digi-Lab or choose *Digivolve* in the
+  travel window when *Digivolve in the lobby* is enabled. Online, if you turn
+  off fast travel, D-pad Down opens the form list directly.
+- *Gear per Digimon* is available offline and on LAN. It remembers your equipment
+  just before each form change.
+  Returning to that form equips pieces you still own, including pieces in the
+  bank. If the bag is full, an eligible piece you just took off may go to the
+  bank in exchange. A missing piece stays off. You keep a usable weapon.
+  The list belongs to this device. A new device learns it as you change forms.
+  Set this option before choosing your character or starting your LAN session.
+- Each equipped weapon can have its own first Mod. The remaining places are shared.
+- *Full bag* sends equipment picked up from the ground to the bank when the
+  bag's 36 places are taken. If the bank's 96 places are also taken, the item
+  stays on the ground. Leave room in the bag for purchases and quest items.
+- Use Y in the bank to sort equipment or select the full amount of Bits.
+  *Bank Bits on departure* puts your Bits in the bank before you leave the
+  lobby and takes them back on return, up to the space available.
+- Choose *Go at once* under *Area changes* to skip the question at an exit.
+  Turning this on leaves a question already on screen for you to answer.
+  *Digivolution film* controls the scene after changing form at the Digi-Lab.
+  Online you can skip it only when you are alone in the lobby.
+
+## Gestures
+
+A gesture is a movement you ask your Digimon for: it waves, dances or falls
+on its face. It is a picture only. Your Digimon stands all the while, so a
+gesture never protects it, moves it or changes anything in the game or in
+your save.
+
+| Gesture | Chat word | How long | Where |
+| --- | --- | --- | --- |
+| Victory | `/victory` | ends by itself | everywhere |
+| Wave | `/wave` | ends by itself | everywhere |
+| Dance | `/dance` | until you stop it | everywhere |
+| Spin | `/spin` | ends by itself | everywhere |
+| Shadow Box | `/shadowbox` | ends by itself | everywhere |
+| Breakdance / Somersault | `/breakdance`, `/somersault` | ends by itself | everywhere |
+| Fist Up | `/fistup` | ends by itself | everywhere |
+| Help! | `/helpme` | until you stop it | everywhere |
+| Rest | `/rest` | until you stop it | lobby |
+| Dizzy | `/dizzy` | until you stop it | lobby |
+| Play Dead | `/playdead` | until you stop it | lobby |
+| Fight Pose | `/fightpose` | until you stop it | lobby |
+| Show-off | `/showoff` | ends by itself | online, Discord boosters |
+| Power Up | `/powerup` | ends by itself | online, Discord boosters |
+| Big Finish | `/bigfinish` | ends by itself | online, Discord boosters |
+
+The sixth depends on your form: the four rookies do a Breakdance, every
+digivolution a Somersault. Rest, Dizzy and Play Dead look like sleep, stun
+and defeat, so they stay in the lobby, where nobody can take them for the
+real thing; Fight Pose is how a Digimon stands in a field anyway. Some forms
+stand in the lobby with some weapons just as they do in a field (the four
+rookies with fists or a gun, for example): their Fight Pose is their guard.
+
+**The wheel** holds eight gestures. [Discord boosters](#discord-booster-looks)
+can put the last three on it while playing online. Kuzuhamon Maid Mode has
+no gestures.
+
+- **Controller:** hold **D-pad Up**, tilt the right stick to a gesture and let
+  the D-pad go, as quickly as you like. With one hand: tap D-pad Up without
+  touching the stick and the wheel stays; aim with the
+  stick or step round it with D-pad Left / Right, then **A** plays, **B** or
+  D-pad Up closes it.
+- **Keyboard:** hold **B**, move the mouse and let go. Or press B and then a
+  number from **1** to **8** (1 is the top, then clockwise). While this wheel
+  is open the mouse only aims; then its pointer is back where it was.
+
+A tapped wheel closes by itself after 8 seconds. While it is open your
+Digimon stands still and the game runs on. It opens while your Digimon stands
+or walks and nothing else is in front (a menu, a quick panel, a talk, a
+scene); a hit closes it. With several controllers on one machine every player
+can open it, one at a time.
+
+**Without the wheel:** the second screen's **Gestures** tab (the lower screen
+of an AYN Thor, or the window over the game) shows the wheel's gestures as
+large buttons; a tap plays one and does not pause the game. **F1 >
+Gestures** (in Android's menu **Controls > Gestures** or **Online >
+Gestures**) offers *Play* for each gesture. If the menu pauses the game,
+close it to let the gesture start. While you play online the
+[chat](#chat) takes the words from the table: `/wave` or `/gesture wave`, and
+`/gesture` alone lists them. Nothing of that is sent as a chat line, so the
+chat's limits do not count it and a mute does not stop it.
+
+**What ends one.** Walking, jumping, attacking, guarding, using an item or a
+technique, a hit, a talk, a scene, a panel or a menu of the game, and leaving
+the stage. Choosing a gesture that stays a second time stops it, another
+gesture takes over from the one before. If your Digimon does not stand within
+a second of your choice, the game says "Stand still to use a gesture."
+
+**Who sees them.** Everybody at the same screen, and online or in a LAN game
+the other players where you are: in the lobby, in a field, in a dungeon. Who
+joins later sees a gesture that stays, too. While others are with you, yours
+starts a tenth of a second after you chose it, so that it starts for all of
+you together. Online and in a LAN game you can start three at once, then one every
+3 seconds ("Wait a moment"); offline there is no limit. *Show other players'
+gestures* switches the others' off: their Digimon then just stand there. If
+one of you blocked the other, neither sees the other's gestures; a chat mute
+does not stop them.
+
+**Your own wheel** (F1 > Gestures; `[gestures]` in settings.ini): *Place 1*
+to *Place 8* are the wheel's places, clockwise from the top; a gesture that
+another place has swaps the two. *Reset the wheel* puts the first eight back.
+*Wheel button* is D-pad up, the left or the right stick pressed, View / Back
+(it no longer opens the F1 menu then, it only closes it; F1 opens it, on
+Android the Back key. On the AYN Thor this button is SELECT, which never opens
+or closes the menu; the Back key does both as before) or off. *Wheel key* (on the PC) is B, another free key or off, and under *Direct
+keys* each place can have a key that plays its gesture at once, without the
+wheel. When a control of the game, or for a key also the chat, has the same
+button or key, that one wins and the page says so.
+
 ## The START menu: loadout and discards
 
 **Favorites.** Open **START → Folder → Device Folder**, highlight a
@@ -721,6 +945,21 @@ Use **Edit Slot** to fit them to the new weapon.
 
 Armor Slot and Sub Slot work as before (boards, accessories and their
 chips were always in the START menu).
+
+**Auto Equip with Z.** In START > Folder > Device Folder, press Z (right
+shoulder by default) for a preview. Press Z again to see the Mods. A applies
+the whole preview. B cancels. You return to the same page and line.
+
+- Only identified gear your character can wear from the bag is considered.
+  Favorites take priority, even over a stronger item. Among the rest it
+  compares weapon strength, Core defense or the Board's main stat, including
+  upgrades. The first three weapons go into your sockets, strongest first
+  within each group. All three can be the same type.
+- Existing Mods stay where they fit. Spare Mods fill open slots on the
+  active weapon and Core. Any Mod that no longer fits stays in your bag.
+  Check the Mods page before confirming.
+- This is a one-time action, available online, on LAN and offline. It never
+  takes gear from the bank or turns on equipment sets for online characters.
 
 **Quick equip with Y.** In START > Folder > Device Folder the hint line
 reads *Select an Item. Y Equip* (*Wähle ein Item. Y Ausrüsten*), with the
@@ -878,9 +1117,8 @@ before the next upload is the same box when you come back. The number is
 stored in three bytes of the save box that the original game never uses
 ([SAVES.md](SAVES.md)).
 
-**Playing together.** Online and on LAN everybody needs release 0.3.2 or
-0.3.3: 0.3.2 is a required update, and 0.3.3 plays with it. Players on an
-earlier release update before they join; offline their game goes on as before.
+**Playing together.** Update every device to 0.5.0 for online or LAN play.
+Older releases can still play offline.
 
 ## The X-Data shop: raising values
 
@@ -920,8 +1158,8 @@ HP Max and MP Max at 99,999.
 
 Ability chips keep their own prices, and HP and MP are still full when you
 leave. In local co-op and on LAN the player who talks to the keeper chooses,
-pays and gets the points. A LAN game needs release 0.3.2 or 0.3.3 on every
-machine ([LAN and direct play](#lan-and-direct-play)). A save state from an
+pays and gets the points. All [LAN players](#lan-and-direct-play) need the
+same game release. A save state from an
 older release keeps the old prices for a while ([Saves](#saves)).
 
 ## Saves
@@ -966,8 +1204,27 @@ the save lives.
 
 More about the files: [SAVES.md](https://github.com/Dekirai/DW4_PC/blob/main/docs/SAVES.md).
 
-**Save states.** F5 saves and F9 loads state 1; the Settings tab has four
-slots, kept as `saves/states/state<N>.dw4state` next to the program. A state
+<a id="kuzuhamon-maid-mode-in-your-own-saves"></a>
+**Kuzuhamon Maid Mode in your own saves** (from 0.4.0). A character whose story
+has finished Normal finds her at the Digi-Lab: *Digivolve*, last page. That also
+holds for a save that finished Normal in an older release, and in its Hard and
+Very Hard stories. The game says so once. She starts at level 1 with EXP, weapon
+skills and boosts of her own.
+
+- She belongs to the save, not to the machine. In local co-op and on LAN only the
+  players whose own character has finished Normal have her, whoever hosts.
+- A GameCube, Dolphin and releases through 0.3.3 do not know her. The save works
+  there: the character goes on as the strongest of its original forms. Her
+  progress stays in the file, and back in this version you find her at the
+  Digi-Lab as you left her.
+- Save, copy into another box, import, cloud backup and save states all keep her.
+  Releases before 0.4.0 cannot load a save state that includes her. Once
+  you finish Normal, every new state includes her even if you play another form.
+- A build without her figure shows her as Agumon and says so.
+
+**Save states.** F5 saves and F9 loads state 1. Find all four slots in
+**F1 > Settings > States** on PC or under **Saves** in the controller menu.
+The program keeps them in `saves/states/state<N>.dw4state`. A state
 is the snapshot taken when the running stage loaded plus every controller
 input since, replayed on a new engine (a few hundred steps per second of play
 load in well under a second); the game is deterministic, so the loaded state
@@ -982,6 +1239,14 @@ where you pressed D-pad Down (also in a window), or into which you came by
 in 0.3.0 and 0.3.1, but those lack its repairs (the last boss's mechas, status
 effects, drops behind barriers), so the replay can differ there. States of 0.3.0
 and 0.3.1 load here and replay as they were played.
+
+Use 0.5.0 for new save states. A state remembers the Randomizer settings
+used in that stage, including any changes you made in F1 along the way.
+Loading it with F9 replays those settings even if you have since changed
+the character's settings on disk.
+
+A loaded state never changes your saves: a save you made in that stage before F5
+is not written a second time, and the box keeps what you saved in it last.
 
 A replay repeats purchases too. So a state from release 0.2.10 or older keeps
 the old prices and windows of the
@@ -1001,15 +1266,17 @@ only outside online sessions; your online character is separate from it.
 
 ## Randomizer, rebalancing and cheats
 
-All of these are in the F1 menu's Cheats tab and off by default. The online
-world has no cheats and no rebalancing; the randomizer of an online instance
-is a setting of its host, for now without shuffled item drops. A [LAN session](#lan-and-direct-play) plays with the
-host's cheats, rebalancing and randomizer.
+**Offline**, open **F1 > Cheats**. On a controller, choose *Randomizer*
+on the Cheats page. On [LAN](#lan-and-direct-play) the host chooses the
+settings for everyone before starting the session. [Online](#online-randomizer-characters),
+you choose a mode when you create a character. Cheats and rebalancing are
+unavailable online.
 
 **Cheats** (god mode, infinite MP, one-hit defeats, refills, levels and Bits
-per player) last for the session and are never saved. **Rebalancing**
-(`[gameplay]` `exp_rate`, `damage_dealt`, `damage_taken`: percent, 10-1000,
-100 = original) is saved. Both pause the achievements.
+per player) last for the session. **Rebalancing** saves your EXP and damage
+rates in `[gameplay]` (`exp_rate`, `damage_dealt`, `damage_taken`). Set each
+to 100 for the original rate. The range is 10 to 1,000 percent. Cheats and
+rebalancing pause achievements.
 
 **Quest forms for every player** (always on in this build; the Cheats page
 shows it): in the original a quest that rewards a new Digimon gives it to
@@ -1019,81 +1286,69 @@ as they were, a player who has the form already gets none, and it also works
 when player 1 has his already. A notice names who got what. In local co-op and
 in a LAN game; never in the online world. It does not pause the achievements.
 
-**The randomizer** (`settings.ini [randomizer]`; with it off the game is the
-original frame for frame): one seed drives three parts, each switched on its
-own.
+### Choosing a Randomizer mode
 
-- **Item drops** change into other items of the same kind (weapons into
-  weapons, disks into disks); key items stay. The same seed gives the same
-  drops as the item drop seed of earlier versions.
-- **Enemies** become other Digimon: every enemy of a wave drawn on its own
-  (`each`, the default: four Numemon become four different Digimon) or one
-  family per wave (`wave`). A swapped enemy keeps the original enemy's record:
-  its HP, strength, defence, EXP and the wave's drops stay, only the body, its
-  attacks and sounds change. Each enemy stage draws from a pool of up to six
-  families: its own, filled up from the whole game weighted by area (a family
-  of the stage's own area is eight times as likely as one three areas away).
-  Families a stage does not have are loaded from the smallest story stage
-  where they are ordinary enemies (their six model infos, attack effects, hit
-  and AI scripts, sound effect bank and cues), like the original's own enemy
-  packages (`stag0202/separate/e_arachne.igb`); a stage load with the
-  randomizer reads up to five such members more (no extra loading time is
-  simulated). Bosses, the one-of-a-kind mid-bosses (Blossomon, Mammothmon,
-  SkullGreymon, Scorpiomon, ShogunGekomon, Diaboromon, LordKnightmon),
-  stag0404's Imperialdramon, the boss stages (`stagBS*`), the stagGF03 fights,
-  every wave a stage script starts next to a model name (intro and demo fights
-  wait for that model), a family whose only waves in the stage are such fights
-  and every generator whose family the stage does not load itself (it never
-  spawns in the original: no RAM for it, e.g. stag0403's e_mecha3 and
-  stag0202's SkullGreymon generators) stay as they are. A wave keeps its entry
-  move when the new family has it, else the family's plain entry; when all of
-  a family's bodies are out, the next family of the pool (then the original)
-  takes the place. A swapped enemy that falls off the stage or never lands
-  (six seconds in the air or 150 units below its spawn point) is removed and
-  counts as defeated, without a drop.
-- **Loading zones** (`dungeons`): the dungeon entrances of each area are
-  shuffled among the area's dungeons (area 1: Humid Cave / Cliff Dungeon, area
-  2: Sand Labyrinth / Ancient Ruins, area 3: Geko Path / Vine Tunnel / Vein,
-  area 4: Mecha Nest / Electro Mine); an entrance may keep its own dungeon
-  (but at least one entrance leads somewhere new), so the seeds give 47
-  layouts (2 x 2 x 6 x 2 without the unchanged one), and a dungeon's way out
-  leads back to the entrance that was used. The exit prompt names the new
-  target. A game bound by an older version (where no entrance kept its own
-  dungeon, which left only two layouts) keeps playing its old layout; its bond
-  has no `zone_rule` and the F1 menu names it "rule 1". Towers, quests, the
-  fortress, boss stages, the lobby gate, Gate Disks and defeats keep their
-  targets, and every key item stays reachable (the gate in stag0301 that led
-  to the Vein still opens with the stag0301 lever and the stag0302 console,
-  whatever dungeon now lies behind it).
+| Mode | What changes |
+| --- | --- |
+| **Normal** | Original loot, enemies, starting weapons and dungeon entrances. Offline, set the seed to 0. |
+| **Randomizer: Light** | Each place has its own loot. Enemies change by wave. You start with three weapons of different styles. |
+| **Randomizer: Full** | Everything in Light, plus shuffled dungeon entrances within each area. |
 
-settings.ini: `seed` (0 = off), `drops`, `enemies` (`off`, `each`, `wave`) and
-`zones` (`off`, `dungeons`) for new games (an old `[gameplay] drop_seed`
-becomes `seed` with `drops` on).
+Offline, choose **Light** or **Full** to fill in the settings below. Both
+keep your seed if you have one and pick one if you don't. Use *New seed*
+to try another layout or enter the same seed and options as a friend to
+play the same layout. You can also change the four options separately.
 
-**The randomizer belongs to the save.** A new game binds the randomizer it
-starts with to its save: `randomizer.ini` next to the save
-(`saves/randomizer.ini` beside `saves/savedata.dat`, or beside the
-`[data] save` / `--save-file` file; the GCI root with `--card-dir`; `saves/`
-next to the program for a `[data] cards` folder, so nothing is written into a
-Dolphin folder) keeps the seed and modes per saved character (by the
-character's UNIQUE id), so changing the settings later does not change a
-running game, and `randomizer_<UNIQUE>_spoiler.txt` beside it lists the seed,
-the loading zone table and every stage's enemy pool.
+- **Loot per place** gives fields and dungeons their own selections of
+  equipment. If you find a particular weapon type in a dungeon, look for
+  it on the other floors too. Items stay in their strength range. The shuffle
+  keeps key items, signature weapons, EXP Boards and BIT Boards in place.
+- **Start weapons** gives a new character three different weapon styles.
+  The first differs from the form's usual first style. Changing this option
+  later leaves your existing equipment alone.
+- **Enemies** lets you change ordinary waves. Choose one family per
+  wave (`wave`) or, offline, let the game draw each enemy separately (`each`).
+  The new opponents bring their own attacks and sounds. Each keeps the
+  original opponent's HP, strength, defence, EXP and drop chances. The game
+  favours families from the same area and can bring in enemies from farther
+  away. Bosses and scripted story fights stay in place. If a replacement
+  falls off the map or never lands, it counts as defeated without a drop.
+- **Loading zones** (`dungeons`) shuffles dungeon entrances within each
+  area. Humid Cave and Cliff Dungeon can swap places, as can Sand Labyrinth
+  and Ancient Ruins, or Mecha Nest and Electro Mine. Geko Path, Vine
+  Tunnel and Vein can lead to any of the three. An entrance can keep its
+  original destination, but at least one changes. There are 47 layouts.
+  The exit prompt tells you where you are going. Leaving the dungeon
+  takes you back to the entrance you used. Towers, quests, the fortress,
+  boss stages, the lobby gate, Gate Disks and defeats keep their usual
+  destinations. If your old save uses the earlier rule that moved every
+  entrance, it keeps that layout.
 
-- Only a new game is bound by itself: a save from before (or one started with
-  the randomizer off) keeps playing the original game when it is called with
-  the randomizer on, and a notice says so.
-- The F1 section shows what the running save plays (the seed and modes of its
-  bond, also when the settings or the Settings tab's preset say otherwise),
-  can bind the current settings to it and can let it play the original game
-  (*Play this save without the randomizer*: its bond then says seed 0). Delete
-  a character's section in `randomizer.ini` to let it follow the settings
-  again.
-- Save states replay with the randomizer they were made with. Online, every
-  machine plays the host's randomizer and nothing is bound.
-- Randomized games are not the original game, so they count as their own
-  category wherever that matters (achievements unlock into their own list
-  with any of the three parts on).
+### Your offline save
+
+When you start a Randomizer game, player 1's character keeps those
+settings. You can change them for your next game without changing this save.
+Loading an older character that has no Randomizer settings still gives you
+the original game. A character from an older Randomizer run keeps its
+original shuffle, including the old item drops.
+
+Open **F1 > Cheats** to see which rules the current save uses. To change
+them, choose the settings you want, then select **Bind the settings below
+to this save**. To switch off the shuffle for this save, select **Play
+this save without the randomizer**. Both choices survive a restart.
+
+When you copy a save to a new device, take `randomizer.ini` with it. You'll
+find it next to `saves/savedata.dat` or your chosen save file, or in your
+GCI root with `--card-dir`. If you use `[data] cards` to play from a Dolphin
+folder, the file stays in `saves/` beside the program. Each character has
+its own entry. The optional `randomizer_<UNIQUE>_spoiler.txt` beside it
+lists the seed, loot by place, dungeon entrances and enemy pools for the
+options you chose.
+
+On LAN, everyone plays with the host's rules for that session. Your own
+offline settings and your [online characters](#online-randomizer-characters)
+stay separate. Randomizer runs have their own [best times](#best-times)
+and [achievement lists](#achievements).
 
 ## Results after a boss
 
@@ -1118,16 +1373,47 @@ there do not count. In Barbarian Cave it is the original's own clock.
   it, and an attack does not close it. The START menu, a talk, the next stage
   or a new boss closes it at once, and so does a click or tap on it, or B while
   nobody can move yet. A server notice or an offer to go along comes first.
-- **Joined later.** *Since you joined* stands in the difficulty's place, and
-  everything counts from that moment. A dash stands where this game did not
-  see all of a player since then: they came after you, left for a while or were
-  on another floor, or your game lost sync with the group and had to catch up.
-  Nothing is gold while a dash stands.
+- **Online results.** Since 0.4.0 every player's game sends its own numbers,
+  so everybody sees the same table even when you were on different floors.
+  The longest time counts. If you follow the others to
+  the next floor, the time you were on your way counts, too. Behind the name of
+  somebody who came later stands *joined later*.
+- **A dash** means a player's results are incomplete. For example, they came later, left for a
+  while or were on another floor, or your game lost sync with the group and had
+  to catch up. Nothing is gold while a dash stands. If nobody tells you the
+  numbers from before you came, *Since you joined* stands in the difficulty's
+  place, and everything counts from that moment.
 - **Again.** *F1 > Achievements > Results* keeps every table until you close
   the game.
 - **Off.** *Results after a boss* (F1 > Settings, on Android F1 > Display;
   `[hud] results`). It is only this device's picture and changes nothing in the
   game.
+
+### Best times
+
+Times under the new fight rules have a separate list. Your earlier records
+remain available with the original rules.
+
+*F1 > Achievements > Results* also lists the best times on this device, below
+the last results: a line for each dungeon and difficulty, with a time for one,
+two, three and four players. When you beat one, the panel after the boss says
+*New best time* and how much faster you were ("-0:12.4"), and the time is gold
+in the list until you close the game.
+
+A time counts when
+
+- you play the dungeon from its first floor to its end, and it was not begun
+  before you came,
+- you stay in it: a trip to the lobby or into the field ends the attempt, and
+  so does a loaded save state,
+- no cheats or rebalancing values are used, and no administrator helps.
+
+The number of players is the most there were at once, also when some of them
+left before the end. A tower counts together with the fight behind it (*Dome
+Base* ends in *Apokarimon Space*). Runs with the [randomizer](#randomizer-rebalancing-and-cheats) have
+lines of their own. The times stay in `saves/profile.dat` on this device, for
+games alone, on LAN and online alike; nobody else sees them, and they count
+with the achievements or the panel switched off, too.
 
 ## Achievements
 
@@ -1174,9 +1460,9 @@ Rules:
   defeats) or a rebalancing value other than 100% has been on in the running
   stage, after a save state was loaded in the running stage, while a save
   state replays, and in test runs. Fast loading does not matter.
-- A run with the randomizer (item drops, enemies or loading zones) unlocks
-  into its own list (shown beside the date). Signature weapons do not unlock
-  anything in such a run.
+- Randomizer runs have their own list, marked beside the unlock date.
+  Signature weapons count in the new Light and Full modes. The older
+  Randomizer rules still exclude signature weapon achievements.
 - Every defeated boss counts, the story bosses again each time you beat them.
 - The run achievements (a story clear never defeated, under 8 / 4 hours, only
   rookie forms, Very Hard alone) need a new character tracked since level 1
@@ -1223,8 +1509,9 @@ website has all of it together.
 
 ## Name tags
 
-Name, level and HP / MP bars float over the players' Digimon (Settings tab,
-*Name tags, Discord, achievements*; `settings.ini`):
+Name, level and HP / MP bars float over the players' Digimon. Open
+**F1 > Settings > Players** on PC or **General** in the controller menu
+to change them. The same choices are available in `settings.ini`.
 
 ```ini
 [hud]
@@ -1259,7 +1546,10 @@ name tag* off; the game carries your setting over.)
 Online every other player's tag shows the account name, as chat, the
 Party page and the player card do (the name of the save only until the
 account name has come in), coloured by how you know the player: party members
-green, friends blue, staff gold, everyone else white. This holds for the
+green, friends blue and staff gold. Other players can choose a colour with
+a [Discord booster look](#discord-booster-looks). A purple **R** beside a
+name identifies a [Randomizer character](#online-randomizer-characters).
+It stays visible when you hide booster looks. These tags appear for the
 players you play with in your own instance, also when you join a group that
 is already playing, as well as for those of other instances in your stage.
 For a moment while a player joins or leaves your group, its tag may show the
@@ -1323,8 +1613,8 @@ default.
 
 The project's own server (DW4Online) runs one online world. The released game
 knows the server (fixed in the build); all traffic is relayed by the server,
-so nobody opens a port, and every account plays its own online character,
-which starts from zero, separate from the local save.
+so nobody opens a port, and every account plays its own online characters,
+up to four, which start from zero, separate from the local save.
 
 ### Getting in
 
@@ -1345,30 +1635,66 @@ account screens over the title:
 
 The home screen then has:
 
-- **Play: <form> Lv <n> (Box 1)**: it ends an offline game (after asking),
-  restarts the game online with your online character (a new account starts at
-  Create Digimon; the save on this PC is not used) and takes you to **your own
-  lobby, on your own story**: NPCs, shops, quest boards and the Digi-Lab
-  behave as in single player. The character is saved on the server when the
-  save room writes, at every stage change and when you go offline.
+- **Play: <form> Lv <n> (Box <n>)**: it ends an offline game (after asking),
+  restarts the game online with the character you chose, at first the one you
+  played last. With an empty box, first [choose a mode](#online-randomizer-characters)
+  and create a Digimon. The online game leaves your local save alone.
+  You start in **your own lobby, on your own story**. NPCs, shops, quest
+  boards and the Digi-Lab work as in single player. The server saves your
+  character in the save room, at every stage change and when you go offline.
+- **Your characters**: see [below](#your-characters).
 - **Kuzuhamon Maid Mode**, a form of the online game beside the 16 of the
   original: once your account has finished the story on Normal online, you find
-  her at the Digi-Lab from your next *Play* on. She has a level, EXP, weapon
-  skills and boosts of her own, fights with Agumon's weapons and is there online
-  only: not in offline games, on LAN or in an imported save.
+  her at the Digi-Lab from your next *Play* on, with every one of your
+  [characters](#your-characters). She has a level, EXP, weapon skills and
+  boosts of her own, each character's apart, and fights with Agumon's
+  weapons. Offline she belongs to
+  [each save](#kuzuhamon-maid-mode-in-your-own-saves) by its own story; a
+  finished save does not bring her to your online characters, and the other
+  way round neither.
 - **Settings**: the visibility of the instances you start (*Public*,
-  *Friends*, *Private*), camera and light mode and the randomizer
-  of the instances you host (item drops are not shuffled online for now). Your
-  settings count at home and in every instance you host; as a guest you play
-  with the host's. The difficulty is the character's, chosen at the Game
-  Start; online there are no cheats and no rebalancing, and every stage
-  [loads fast](#fast-loading).
-- **Account** (password, online character reset, log out everywhere) and
+  *Friends*, *Private*), camera and light mode. These settings apply at home
+  and in instances you host. As a guest you play with the host's choices.
+  You choose the difficulty at Game Start and the Randomizer mode when you
+  create a character. Online there are no cheats or rebalancing, and every
+  stage [loads fast](#fast-loading).
+- **Choose a look** opens the [Discord booster](#discord-booster-looks)
+  page on the website.
+- **Account** (password, your characters, log out everywhere) and
   **Log out**, and "Online now: <n> players, <m> instances".
 
 B (or Esc) goes back a screen and from the first one back to the title menu.
 The screens work with a controller first (text fields open an on-screen
 keyboard), the keyboard and the mouse.
+
+#### Your characters
+
+An account can have up to **four online characters**, one per box. Each has
+its own form and level, items, bank, Bits and story. Friends, party, chat,
+achievements and quests belong to the account and stay the same whichever you
+play; a quest's or Discord's reward is paid once, to one of them.
+
+*Your characters* on the home screen (also under *Account*, and on the second
+screen of a handheld) lists the boxes:
+
+- **Play** starts with that character. To change to another one, go offline
+  first. You can play one character at a time, also on two devices: the one
+  you start last goes on, the other game ends and keeps what it had saved.
+- **New character** in an empty box opens the [mode selection](#online-randomizer-characters).
+  If you stopped before your first save, choose **Start** to continue or
+  **Give back** to free the box. If you give back a Randomizer box, the
+  server keeps its seed for 24 hours. Taking the same box again during
+  that time gives you the same seed.
+- **History** opens your account page on the website, with the character's
+  last saves.
+- **Erase** takes the character with its items, bank, Bits and story out of
+  its box. It asks for your password and the character's name. For **30 days**
+  you can **bring it back** with its original mode and seed if its box is
+  empty. After that it is gone for good.
+
+If a server allows one character only, the page is not there and the home
+screen looks as before. A server can also close the boxes above 1 for a while:
+their characters stay as they are.
 
 **The server's website** (its address is in the notes of each release on the
 [Releases page](https://github.com/Dekirai/DW4_PC/releases); log in with the
@@ -1381,6 +1707,15 @@ players, your online preferences (who may whisper you, whose party invites you
 get, where you play is shown to whom, the default visibility), your profile,
 your sessions, the cloud save (download or delete) and the deletion of the
 account. Its privacy page lists what the server stores and for how long.
+
+With several characters your profile shows the one you play or played
+last, with a strip that leads to the others. *Account > Online
+characters* has a card for each: its history, *Erase this character* (type its
+name and your password; leave the world with it first) and, for 30 days, *Bring
+back* into its own place while that is empty. Friends, blocks, quests, the
+Discord rewards, achievements and the leaderboard places belong to your
+account, not to one character; the quests page names the character a reward
+goes to. A leaderboard shows one line per player, with their best character.
 
 **Friends in the game.** Open **Online > Friends** at the title screen or
 **F1 > Online > Friends** during play. Enter the exact account name to send a
@@ -1404,7 +1739,47 @@ friends list (nobody, the default; your friends; everyone). *View as visitor*
 shows the profile as others see it. The leaderboards (Level, Achievement
 points, Story on Normal, Hard and Very Hard, Enemies defeated, Collection) list
 public profiles only, staff accounts not, and are read again about once a
-minute; staff can take a player off them.
+minute; staff can take a player off them. An account has one line on each:
+Level and Collection count its best character.
+
+### Online Randomizer characters
+
+1. On the Online home screen choose **Your characters** and **New character**
+   in an empty box. If the server offers one box only, start with **Play**.
+2. Choose [Normal, Randomizer: Light or Randomizer: Full](#choosing-a-randomizer-mode).
+   This choice is separate from the difficulty. You can play Light or Full
+   on Normal difficulty.
+3. Check the box number and mode. **Back** is selected first. Choose **Create**
+   to confirm, then make your Digimon. The server picks the seed for a
+   Randomizer character. Both the mode and the seed stay with that character.
+   You can use another empty box to play a different mode.
+
+The box shows **R Light** or **R Full**. A purple **R** by your name
+tells other players that you have a Randomizer character. The mark stays
+with you even while you visit a Normal host. Your existing Normal
+characters can still join friends using either Randomizer mode.
+
+**Joining a game.** The host sets the loot, enemies and dungeon entrances.
+Check the *Randomizer* label in the instance list. Before joining a
+Randomizer host for the first time, read the rules and choose **Join**.
+The question starts on **Back** and ignores input for half a second.
+Release A and B before you answer. Choose **Back** to stay where you are.
+The same question can appear when you follow someone. The server remembers
+your acceptance for that host's character and rules during your session, even
+if you reconnect. A new login, host, character or set of rules can bring
+the question back.
+
+You keep what you find and earn in the group. Your own story stays where
+you left it. A Normal host gives you the original loot, enemies and
+entrances. Returning home restores your own rules. Joining a game never
+rerolls your gear.
+
+**Times and achievements.** When you or your host play a Randomizer
+character, your run counts for the Randomizer lists. Each achievement
+gives points once across the lists. The website's *Rules* column shows the
+host's mode. Look for *Randomizer before 0.5.0* for older results.
+Level, skills, collection and Bits use shared boards. The
+[player trade](#player-trade) on the website requires two Normal characters.
 
 ### The world
 
@@ -1476,9 +1851,9 @@ Kim is in Ancient Ruins B2"):
 - When the host stays busy too long (a cutscene, a door) you enter at your
   stage instead ("Kim was busy; you entered at Goblin Pass.").
 
-- Players who take the same gate within a few seconds of you arrive together
-  (also two who both choose *New instance*), as far as the visibility each of
-  you plays with lets the other in.
+- Players who take the same gate within a few seconds of you can arrive
+  together when visibility and the [Randomizer rules](#online-randomizer-characters)
+  allow it. Taking the gate together never accepts those rules for you.
 - **Private stays private.** With *Private*, whether you choose it for the
   new instance or it is your default visibility when you choose nothing (no
   prompt came, or its answer got lost), you never land in anyone else's
@@ -1554,8 +1929,12 @@ local co-op have no such rule.
   be the stronger one.
 - **The level of the Digimon form that is played counts,** for you and for the
   host. With a strong host on a fresh level 1 form the guests play at level 1.
-- **One hit of a lowered guest takes at most 60% of an enemy's full HP,** and
-  their Power Down lowers an enemy's value by at most 40%.
+- **Damage per hit.** A lowered guest normally deals up to 60% of an enemy's
+  full HP per hit. If the host is in the same area and their regular weapon hit
+  would do more to an ordinary enemy, the limit rises to that damage, up to the
+  enemy's full HP. This lets a guest finish a weak enemy in one hit if their own
+  attack is strong enough. Bosses keep the 60% limit. A lowered guest's Power
+  Down still lowers an enemy's value by at most 40%.
 - **A fall costs what it costs at the level you play at:** a fifth of that
   level's EXP step, and of your Bits only that level's share goes into the
   capsule (level 33 of 300: 11%). The rest stays in your wallet. It does not
@@ -1626,19 +2005,27 @@ The server counts the online achievement counters it accepts in each
 period, usually in batches about a minute apart. A batch that crosses
 midnight counts in the new period. Rewards arrive automatically. If
 your wallet is full, the rest stays reserved until you have space, even
-after the next reset.
+after the next reset. If you have several online characters, a reward goes
+to the one you played when you reached the goal, once: the quests page of the
+website names it. If you erased that character meanwhile, another one of yours
+gets it.
 
 ### Player trade
 
 Leave the world and choose **Online → Player trade** to open the website.
-Both players must be friends. Each side can offer one unequipped item
+Both players must be friends and trade with **Normal** characters. A
+Randomizer character can't use the website trade, even while visiting a
+Normal host. Each side can offer one unequipped item
 from the Device Folder, wallet Bits, or both. Move bank items into the
 folder first. Weapons that the game does not let you give away (start
 weapons, weapons for one Digimon only and the unidentified weapon) can't be
 traded here either. You can cancel until both players have confirmed the same
 exchange. An offer expires after 15 minutes. If a save, reward or edit
 changed the inventory, check the new balance and start a fresh trade.
-The server transfers both offers together and keeps their history. A game
+The server transfers both offers together and keeps their history. If you
+have several online characters, choose the one that trades first. Your
+friend sees only that one. A new character can trade after one hour of play,
+and your own characters can't trade with each other. A game
 that lost its connection while you traded can't go on with the old character:
 it goes offline, and **Play** loads the new one.
 
@@ -1703,6 +2090,43 @@ Finds are what enemies, chests, crates and barrels leave. An event can be
 limited to some of the four areas. "Normal rates apply here now." then also
 appears when your group leaves them. Quest rewards count everywhere.
 
+### Discord booster looks
+
+Link Discord under **Account > Discord & boost rewards** on the website.
+Use **Check now** there or wait for the next check. If you have an active
+boost on the community server when you link, you receive **200 X-Data**
+once. Your game account also receives **5,000 Bits per UTC day** while
+boosting. Multiple boosts or characters still count once.
+
+Open **Account > Look** on the website or **Choose a look** on the Online
+home screen. While playing with booster access, open **F1 > Online** to
+see your current look and change it on the website.
+
+- Choose a **Star** or **Egg** beside your name in Sand, Jade, Mint, Peach,
+  Steel or Rose. Friends, party members and staff keep their usual name
+  colours. **No look** hides your symbol, custom colour and lobby effects.
+- With a symbol, you can have a **ring** around your Digimon's feet or a
+  **trail** behind it. The floor effects and the brief arrival effect
+  appear only in the lobby. They work even with name tags switched off.
+  Choose **Save look** on the website to apply your selections.
+- You can give your public profile a frame, a background and a favourite
+  Digimon even with a plain name. A private profile hides this on the website.
+- Turn off **Looks of other players** under **F1 > Settings > Chat**
+  on PC or **Online > Chat** in the controller menu to hide other players'
+  symbols, colours and lobby effects. The purple **R** for
+  [Randomizer characters](#online-randomizer-characters) stays visible.
+
+Online, add **Show-off**, **Power Up** or **Big Finish** to your
+[gesture wheel](#gestures), or type `/showoff`, `/powerup` or `/bigfinish`
+in chat. They work with **No look** too. Like all other gestures, they
+are unavailable in Kuzuhamon Maid Mode. Use **Show other players' gestures**
+to control whether you see other players perform them.
+
+Looks and extra gestures remain available for 72 hours after the last
+confirmed boost. Unlinking Discord ends access immediately. Your choices
+stay saved for the next boost. The 72 hours apply only to looks and
+gestures.
+
 ### Chat
 
 Online you can send text and emotes to other players. The game keeps
@@ -1752,7 +2176,8 @@ Other lines that start with `/` are commands for the server: `/help` lists
 them. In a command, **Tab** completes a player's name. `/follow` (or `/join`)
 takes you to your party's leader, `/join name` to that party member, and
 `/goto name` right to where that member stands (see **Follow your party**
-below).
+below). `/gesture name` and the gestures' words alone (`/wave`, `/helpme`)
+play one of your [gestures](#gestures); they are not sent as a line.
 
 **Parties.** Up to four players form a party with a leader. Any member can
 invite: `/invite name` in the chat, **Invite to party** on a player's card (A
@@ -1817,8 +2242,8 @@ A player who is alone in a field and has the START menu open no longer keeps
 others from arriving: the menu closes when somebody joins, and START opens it
 again afterwards.
 
-**With a controller.** No pad button is free during play, so the chat lives
-in the F1 menu: open it (View / Select, or the Thor's Back key) and go to
+**With a controller.** The chat has no controller button of its own; it is in
+the F1 menu: open it (View / Select, or the Thor's Back key) and go to
 **Online**: on the PC the **Chat** section of the Online tab, in Android's
 menu **Online > Chat** (the log, the channel and Write show while you play
 online). The page shows the chat log with the time of each line,
@@ -1888,11 +2313,12 @@ PageUp scrolls back to older ones).
 above your Digimon, over everything (also over F1), for a few seconds, and
 stays in the box as a gold line; several show one after the other.
 
-**Settings** (on the PC F1 > Settings > *Online chat*, in Android's menu
+**Settings** (on the PC F1 > Settings > *Chat*, in Android's menu
 F1 > Online > Chat; `[chat]` in settings.ini): the box on,
 auto (on, but brief while the Thor's lower screen shows the Chat tab),
 whispers and party only, or off; the line time (5 to 30 seconds or always);
-timestamps; name colours; hiding during scenes; the join and leave lines;
+timestamps; name colours; [Looks of other players](#discord-booster-looks);
+hiding during scenes; the join and leave lines;
 Global chat on or off (off hides Global lines on this machine and refuses
 `/g`); the text size; on the PC the chat key. If the chat key is also bound
 to a control on the keyboard, online it opens the chat instead (F1 shows a
@@ -1923,10 +2349,12 @@ of your online card and the server's character loads; the game tells you.
 "A moderator ended this instance." means staff closed the instance you were
 in; you go home.
 
-**Monsters from an admin** (from release 0.3.0). An admin can bring ordinary
-monsters into the stage you play in. They fight like the stage's own and give
-EXP and skill points, but no items, Bits or X-Data, and they count for no
-achievement, quest or board.
+**Monsters from an admin.** Admins can call ordinary enemies and selected
+guest bosses into fields and dungeons. You may meet enemies from other
+areas. A group can face one guest boss at a time. Summoned enemies leave
+when the stage's own boss appears. They give EXP and skill points, but
+drop no items, Bits or X-Data. They don't count for achievements, quests
+or leaderboards.
 
 Moderators and admins get their guide from the server's team; `/help` in the
 chat lists the commands your role may use.
@@ -1975,8 +2403,9 @@ profile lists them all. They count for the achievement points like any other.
   results, so a session with other players would part (math self-test:
   ...)" after you log in, and refuses LAN sessions the same way. Offline
   play is not affected.
-- Releases 0.3.2 and 0.3.3 use online protocol 61. All older releases, including 0.3.1
-  (protocol 60), get "Update required". The Android version
+- Release 0.5.0 uses client version 0.58.0 and online protocol 64.
+  If you see "Update required", update the game before connecting again.
+  The Android version
   plays online, LAN and the cloud backup with the same rules and the same
   server as the PC; its *Remember me* keeps the login protected by the
   device's Android Keystore.
@@ -2051,6 +2480,8 @@ top of the Online page).
   ask first: the game you are playing ends when the LAN game starts, and
   progress since your last save is lost, so save in the game first. Waiting
   for players pauses your game; *Cancel* lets it go on.
+- [Kuzuhamon Maid Mode](#kuzuhamon-maid-mode-in-your-own-saves) comes along
+  with the save that has her, for that player only.
 - *Leave the LAN game* (it asks first) ends it for your machine: your game
   goes back to the title with your own save, which holds what you saved in
   the LAN game. The others play on without you.
@@ -2075,8 +2506,9 @@ DW4_PC.exe --join 192.168.1.20           rem or --join host:port
 
 - `--port N` and `--net-delay N` (input delay in steps, default 3) adjust the
   session; the F1 page hosts with the default input delay of 3 steps.
-- Every machine starts the same way (the host's stage, cheats, rebalancing and
-  loading choice) and each step waits for every player's input, so the
+- Every machine starts with the host's stage, cheats, rebalancing,
+  [Randomizer](#randomizer-rebalancing-and-cheats) and loading choices.
+  Each step waits for every player's input, so the
   simulation stays identical; guests report state fingerprints and a desync
   shows on screen. All machines need the same game release and the same game
   data, mods included ("Different game data."). A guest with an older release
@@ -2102,15 +2534,9 @@ DW4_PC.exe --join 192.168.1.20           rem or --join host:port
   as the PC does since LAN version 44, so a PC and an Android
   device share a LAN game in either direction: its F1 menu's Online > LAN
   game page hosts and joins as the PC's does.
-- This modified build plays LAN version 1052 (the quest forms and all four
-  players' saves are part of the session's start), so every machine needs this build.
-- Releases 0.3.2 and 0.3.3 play LAN version 51: 0.3.2 repaired things every
-  machine of a LAN game has to compute alike (the last boss's mechas, status
-  effects, drops behind barriers), so every machine needs one of the two. A game
-  of LAN version 50 (0.3.0 and 0.3.1) or older gets the update text above. If the
-  host has the older game, yours says
-  "The host's game is older than yours: the host needs an update to play
-  together (LAN version 51, the host's 50)."
+- This is a modified build of DW4_PC 0.5.0. Release 1.0.0 uses LAN version 1054: the quest
+  forms and all four players' saves are part of the session's start. Every machine needs
+  this build. The original DW4_PC cannot join.
 
 ## Content mods
 
@@ -2274,16 +2700,17 @@ the few keys without a menu entry. Close the game before editing it.
 | `[window]` | `width`, `height` (default 1280 x 960), `fullscreen` (borderless, also F11), `widescreen`, `vsync`, `fps_limit` (0 = off), `smooth_motion`, `msaa` (2/4/8 samples, applied at start-up), `ui_scale` (the menus' size in percent, `auto`) |
 | `[audio]` | `volume` (the master volume, percent); `music` (the background music), `effects` (sound effects, voices and the ambience), `movies` (the movies' sound): percent of the master volume, 100 (the default, the original mix) is written only once changed |
 | `[menu]` | `pause` (pause while the menu is open), `pause_unfocused` (pause while another window is in front; default `false`) |
-| `[screen2]` | `overlay` (the second screen's panels over the game), `tab` (`status`, `online`); see [Display and graphics](#display-and-graphics) |
+| `[screen2]` | `overlay` (the second screen's panels over the game), `tab` (`status`, `online`, `chat`, `gestures`); see [Display and graphics](#display-and-graphics) |
 | `[preferences]` | `skip_intro` (boot straight to the title), `language` (`en` or a language pack's code) |
 | `[gameplay]` | `exp_rate`, `damage_dealt`, `damage_taken` (percent, 100 = original), `loading` (`original`, the default, or `fast`), `lobby_travel` (fast travel in the lobby, default `true`; see [Controls](#controls)) |
-| `[randomizer]` | `seed` (0 = off), `drops`, `enemies` (`off`, `each`, `wave`), `zones` (`off`, `dungeons`); see [Randomizer](#randomizer-rebalancing-and-cheats) |
+| `[randomizer]` | `seed` (0 = off), `drops` (loot per place), `start_weapon`, `enemies` (`off`, `each`, `wave`), `zones` (`off`, `dungeons`); see [Randomizer](#randomizer-rebalancing-and-cheats) |
 | `[graphics]` | `texture_quality` (`original`, `high`, `ultra`), `texture_filter` (`bilinear`, `trilinear`, `anisotropic2` ... `anisotropic16`), `lod_bias`, `sharpening` (`off`, `low`, `high`), `shadow_quality` (`original`, `high`, `ultra`), `texture_memory` (MiB) |
-| `[hud]` | `overhead_labels` (`auto`, `all`, `off`), `own_label` (your own name tag, default `true`), `label_scale`, `label_numbers`, `team_arrows` (arrows to team mates, online, default `true`); see [Name tags](#name-tags); `next_level` (`off`, `online`, `everywhere`), `weapon_preview` (the 3D weapon preview in the shops and the inventory: `alone`, the default, `held` or `off`), `charge_bar` (the bar of a held attack, default `true`), `weapon_window` (the weapon window after a [switch](#controls), default `true`), `stat_icons` (icons in status and shops, default `true`), `item_needs` (your value next to an item's needs, default `true`), `results` (the [results after a boss](#results-after-a-boss), default `true`); see [Display and graphics](#display-and-graphics) |
+| `[hud]` | `other_looks` (show other players' [booster looks](#discord-booster-looks), default `true`), `overhead_labels` (`auto`, `all`, `off`), `own_label` (your own name tag, default `true`), `label_scale`, `label_numbers`, `team_arrows` (arrows to team mates, online, default `true`); see [Name tags](#name-tags); `next_level` (`off`, `online`, `everywhere`), `weapon_preview` (the 3D weapon preview in the shops and the inventory: `alone`, the default, `held` or `off`), `charge_bar` (the bar of a held attack, default `true`), `weapon_window` (the weapon window after a [switch](#controls), default `true`), `stat_icons` (icons in status and shops, default `true`), `item_needs` (your value next to an item's needs, default `true`), `item_values` (sell price in descriptions, default `true`), `results` (the [results after a boss](#results-after-a-boss), default `true`); see [Display and graphics](#display-and-graphics) |
 | `[discord]` | `enabled`, `client_id` |
 | `[achievements]` | `enabled`, `popups` (unlock notices) |
 | `[online]` | `net_indicator` (the ping box), `follow_popup` (the question when your party's leader leaves the lobby) |
 | `[chat]` | `box` (`on`, `auto`: the Thor's default, `whispers`, `off`), `fade` (seconds a line shows, 5-30; 0 = always), `timestamps`, `name_colours`, `hide_in_scenes`, `system_lines` (join and leave lines), `global` (Global chat), `scale` (text size in percent, 100-200), `key` (the chat key, default `T`), `phrase1` to `phrase16` (the quick phrases; empty: the default line); see [Chat](#chat) |
+| `[gestures]` | `key` (the wheel's key, default `B`; empty: off), `pad` (its controller button: `dpad_up`, the default, `left_stick`, `right_stick`, `back`; empty: off), `show_others` (other players' gestures, default `true`), `wheel` (the eight places clockwise from the top, default `1,2,3,4,5,6,7,8`: IDs 1 to 12 in the order under [Gestures](#gestures), 128 for Show-off, 129 for Power Up and 130 for Big Finish. An unknown number leaves its place empty), `key1` to `key8` (a key per place that plays its gesture at once; empty, the default: none); written once changed |
 | `[lan]` | `port` (the port the LAN page hosts on, default 52040), `address` (the address it joined last); written once used |
 | `[overflow]` | No longer read (Data Overflow was removed); an old `npc` line stays in the file unused |
 | `[mods]` | `textures` (texture pack folder), `dump_textures`, `disabled` (mod ids) |

@@ -490,7 +490,7 @@ std::string ExtraFormView::missing_model(const Engine& engine) {
         const auto& player = sys->players[std::size_t(slot)];
         if (!player.joined || !engine.extra_forms_enabled(slot) || player.stats.species != extra_forms::kuzuhamon) continue;
         missing_told_ = true;
-        return std::string(extra_forms::name) + " has no model in this build and looks like Agumon here. She plays and saves as usual.";
+        return std::string(extra_forms::name) + " has no model here and looks like Agumon. She plays and saves as usual.";
     }
     return {};
 }
@@ -498,7 +498,8 @@ std::string ExtraFormView::missing_model(const Engine& engine) {
 void ExtraFormView::replace(Engine& engine, std::vector<DrawItem>& items, ShadowFrame& shadow) {
     auto* sys = engine.get<GameSystem>();
     auto* models = engine.get<ModelCtrlManager>();
-    if (!sys || !models || !loaded() || !engine.extra_forms_enabled()) return;
+    // (Offline a save window may show her while nobody in the game is her.)
+    if (!sys || !models || !loaded() || (engine.online().enabled && !engine.extra_forms_enabled())) return;
     panel_portrait(nullptr, portrait_, items); // the selected box in the save or load window
     for (int slot = 0; slot < 4; ++slot) {
         auto& p = players_[std::size_t(slot)];

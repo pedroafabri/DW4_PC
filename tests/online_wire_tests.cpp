@@ -7,6 +7,7 @@
 // the input latency statistics, the link quality and the rotated online log
 // of round 62.
 #include "online/leave_combo.hpp"
+#include "online/look.hpp"
 #include "online/net_log.hpp"
 #include "online/net_stats.hpp"
 #include "online/pacing.hpp"
@@ -137,7 +138,9 @@ void prompt_messages() {
     row.taken = 2;
     row.story_label = "Chapter 4, Hard";
     row.difficulty = 1;
-    row.settings = w::OptionRow::randomizer;
+    row.settings = w::OptionRow::randomizer | w::OptionRow::ask_rules;
+    row.rules = 2;
+    row.options = 25;
     row.ping = 41;
     row.members.push_back({"kim", 23, 4});
     o.rows.push_back(row);
@@ -179,10 +182,19 @@ void prompt_messages() {
 // participates in these fields. The existing zero-mask vectors stay intact.
 void form_permissions() {
     w::Welcome welcome{3, 41, 1, 0, w::Mode::hub, "", w::kNoTick, 0, 30, w::Welcome::kuzuhamon};
-    const auto hello = unhex("03000000 29000000 01000000 00 00 00 ffffffff 00 1e00 80 00000000 01");
+    const auto hello = unhex("03000000 29000000 01000000 00 00 00 ffffffff 00 1e00 80 00000000 01 00 00000000 00000000");
     check(w::encode(welcome) == hello && w::decode_welcome(hello).flags == w::Welcome::kuzuhamon,
           "WELCOME can grant a form independently of equipment and staff");
 
+    for (const int box : {0, 5, 255}) {
+        auto wrong = welcome;
+        wrong.box = std::uint8_t(box);
+        check(throws([&] { (void)w::decode_welcome(w::encode(wrong)); }), "WELCOME requires an actual character box");
+    }
+    welcome.run = {4242, 2, 281};
+    check(w::decode_welcome(w::encode(welcome)).run == welcome.run, "WELCOME grants a personal Full run");
+    welcome.run = welcome.run.world();
+    check(throws([&] { (void)w::encode(welcome); }), "WELCOME refuses a world in place of a personal run");
     w::TickBody join;
     join.events.push_back(w::Event{w::EventKind::join, 1, 3, {7}});
     join.events[0].kuzuhamon = true;
@@ -441,7 +453,7 @@ void follow_messages() {
 }
 
 void world_messages() {
-    w::Settings settings{1, 1, 0, 1, 4242, 1, 1, 2};
+    w::Settings settings{1, 1, 0, 1, {4242, 2, 25}};
     {
         w::Writer wr;
         w::write_settings(wr, settings);
@@ -800,6 +812,10 @@ void go_messages() {
         auto high = bytes;
         high[12] = 4;
         check(throws([&] { (void)w::decode_staff_op(high); }), "a STAFF_OP for slot 4 is refused");
+        const w::StaffLoad request{7, 2, 0x01020304, 28};
+        const w::StaffLoaded response{7, 2, 0x01020304, 1};
+        check(w::decode_staff_load(golden("STAFF_LOAD", w::encode(request))) == request, "STAFF_LOAD round trip");
+        check(w::decode_staff_loaded(golden("STAFF_LOADED", w::encode(response))) == response, "STAFF_LOADED round trip");
         const w::StaffDoneMsg done{5, 1, 2, 0x1234};
         const auto done_bytes = w::encode(done);
         golden("STAFF_DONE", done_bytes);
@@ -1170,10 +1186,11 @@ void messages() {
         for (int b = 0; b < 256; ++b)
             if (std::string(w::type_name(w::Type(b))) != "?") known += (known.empty() ? "" : " ") + std::string(w::type_name(w::Type(b)));
         check(known == "INPUT LOG HEADING BARRIER BARRIER_CHOICE SPLIT SNAPSHOT SNAPHASH READY JOIN_AT NETFP STATE INTENT STORY PRESENCE RESUME "
-                       "RATE PONG BYE PRESENCE2 STATEHASH CHECKPOINT CHECKPOINT_BAD PLAN CHOICE INSTANCE_OP PARTY_OP REPORT CHAT_SEND STAFF_DONE WELCOME "
+                       "RATE PONG BYE PRESENCE2 STATEHASH CHECKPOINT CHECKPOINT_BAD PLAN CHOICE INSTANCE_OP PARTY_OP REPORT CHAT_SEND STAFF_DONE GESTURE "
+                       "RUN_TOTALS STAFF_LOADED WELCOME "
                        "SEALED LIVE JOIN_REQ BARRIER_OK BARRIER_WAIT STATE_DATA PRESENCE RESYNC STORY_ACK ROOM PING CLOSE ROSTER REASSIGN "
                        "NETSTAT PRESENCE2 OPTIONS CHECKPOINT_ASK INSTANCE_INFO WORLD_NOTICE MEMBER_INFO PARTY_STATE OFFER SNAPSHOT_ASK CHAT CHAT_RESULT "
-                       "STAFF_OP FOLLOW",
+                       "STAFF_OP FOLLOW GESTURE_OF LOOK_OF ENTRANCE_OF RUN_TOTALS_OF STAFF_LOAD",
               "type registry: " + known);
         check(std::uint8_t(w::Type::bye) == 0x13 && std::uint8_t(w::Type::reassign) == 0x8E, "the registry's last numbers before NETSTAT");
         // Round 60's PRESENCE2: 0x14 to the relay, 0x90 back (first 0x8F, NETSTAT's since DW4Online 0.1.2).
@@ -1586,6 +1603,34 @@ void other_messages() {
                                                 7, 2}));
 }
 
+// Release 0.4.0 (protocol 63) keeps the gesture and dungeon result messages of the protocol 62 development build.
+void round_040_messages() {
+    const auto sent = [](const std::string& name, const w::GestureWire& m) { check(w::decode_gesture(golden(name, w::encode(m))) == m, name + " decodes"); };
+    sent("GESTURE", {2, 1, 0x102, 3, 1000});
+    sent("GESTURE stop", {0, 0, 0x102, 3, 1200});
+    const auto passed = [](const std::string& name, const w::GestureOf& m) { check(w::decode_gesture_of(golden(name, w::encode(m))) == m, name + " decodes"); };
+    passed("GESTURE_OF", {7, 1, 2, 1, 0x102, 3, 1000, 0});
+    passed("GESTURE_OF stop", {7, 1, 0, 0, 0x102, 3, 1200, 0});
+    passed("GESTURE_OF refused", {7, 1, w::GestureOf::refused, 1, 0x102, 3, 1000, w::GestureOf::too_fast});
+    // (The relay counts an op or a number it does not know and goes on: a bad gesture never costs the link.)
+    check(w::decode_gesture(unhex("63" "ff" "02010000" "03000000" "e8030000")).op == 0x63, "an unknown GESTURE op decodes");
+    const w::RunTotals row{0x102, 3, "dng103", 54321, w::RunTotals::from_start, 2, 123456, 87, 9999};
+    check(w::decode_run_totals(golden("RUN_TOTALS", w::encode(row))) == row, "RUN_TOTALS decodes");
+    const w::LookOf style{7, 0x153};
+    const w::EntranceOf entrance{7};
+    check(w::decode_look_of(golden("LOOK_OF", w::encode(style))) == style, "LOOK_OF decodes");
+    check(w::decode_entrance_of(golden("ENTRANCE_OF", w::encode(entrance))) == entrance, "ENTRANCE_OF decodes");
+    check(throws([] { (void)w::decode_look_of(unhex("07000000")); }) &&
+              throws([] { (void)w::decode_entrance_of(unhex("0700000000")); }), "look messages require their exact length");
+    const w::RunTotalsOf of{7, 1, row};
+    check(w::decode_run_totals_of(golden("RUN_TOTALS_OF", w::encode(of))) == of, "RUN_TOTALS_OF decodes");
+    check(w::encode(row).size() == 33, "RUN_TOTALS is 26 bytes and the dungeon");
+    check(throws([&] { auto bad = row; bad.players = 5; (void)w::encode(bad); }) && throws([&] { auto bad = row; bad.dungeon.clear(); (void)w::encode(bad); }),
+          "a row the relay refuses is not sent");
+    check(std::uint8_t(w::Type::gesture) == 0x21 && std::uint8_t(w::Type::run_totals) == 0x22 && std::uint8_t(w::Type::gesture_of) == 0xA1 &&
+              std::uint8_t(w::Type::run_totals_of) == 0xA5, "gesture and result message IDs have stayed the same since protocol 62");
+}
+
 // What wire.json's "refused" lists: payloads neither decoder may take.
 void refused_payloads() {
     using Payload = std::vector<std::uint8_t>;
@@ -1594,6 +1639,8 @@ void refused_payloads() {
         {"CHAT_SEND", [](const Payload& p) { (void)w::decode_chat_send(p); }},
         {"CHOICE", [](const Payload& p) { (void)w::decode_choice(p); }},
         {"FOLLOW", [](const Payload& p) { (void)w::decode_follow(p); }},
+        {"GESTURE", [](const Payload& p) { (void)w::decode_gesture(p); }},
+        {"GESTURE_OF", [](const Payload& p) { (void)w::decode_gesture_of(p); }},
         {"HEADING", [](const Payload& p) { (void)w::decode_heading(p); }},
         {"INSTANCE_OP", [](const Payload& p) { (void)w::decode_instance_op(p); }},
         {"JOIN_REQ", [](const Payload& p) { (void)w::decode_join_req(p); }},
@@ -1602,7 +1649,11 @@ void refused_payloads() {
         {"PARTY_STATE", [](const Payload& p) { (void)w::decode_party_state(p); }},
         {"PLAN", [](const Payload& p) { (void)w::decode_plan(p); }},
         {"REPORT", [](const Payload& p) { (void)w::decode_report(p); }},
+        {"RUN_TOTALS", [](const Payload& p) { (void)w::decode_run_totals(p); }},
+        {"RUN_TOTALS_OF", [](const Payload& p) { (void)w::decode_run_totals_of(p); }},
         {"SNAPSHOT_ASK", [](const Payload& p) { (void)w::decode_snapshot_ask(p); }},
+        {"STAFF_LOAD", [](const Payload& p) { (void)w::decode_staff_load(p); }},
+        {"STAFF_LOADED", [](const Payload& p) { (void)w::decode_staff_loaded(p); }},
         {"STAFF_DONE", [](const Payload& p) { (void)w::decode_staff_done(p); }},
         {"STAFF_OP", [](const Payload& p) { (void)w::decode_staff_op(p); }},
         {"STATE", [](const Payload& p) { (void)w::decode_state(p); }},
@@ -1644,6 +1695,9 @@ void contract_tables() {
         {"chatTextBytes", w::kChatMaxTextBytes},
         {"chunkBytes", w::kStateChunk},
         {"frameBytes", w::kMaxFrame},
+        {"gestureBurst", w::kGestureBurst},
+        {"gestureFirstExtra", w::kGestureFirstExtra},
+        {"gestureMaxAhead", w::kGestureMaxAhead},
         {"goExpiryTicks", dw4::engine::kGoExpiryTicks},
         {"inputPads", w::kMaxInputPads},
         {"logPads", w::kMaxLogPads},
@@ -1654,6 +1708,8 @@ void contract_tables() {
         {"presenceVersion", w::kPresenceVersion},
         {"presenceWeaponChars", w::kMaxWeapon},
         {"readyCheckTicks", w::kReadyCheckTicks},
+        {"runDungeonChars", w::kRunDungeonChars},
+        {"runTotalsSeconds", w::kRunTotalsSeconds},
         {"staffEventBytes", w::kStaffEventBytes},
         {"guestLevelBytes", w::kGuestLevelBytes},
         {"stageNameChars", w::kMaxStage},
@@ -1664,14 +1720,11 @@ void contract_tables() {
     chosen.difficulty = 1;
     chosen.camera_mode = 1;
     chosen.light_mode = 0;
-    chosen.rand_seed = 4242;
-    chosen.rand_enemies = 1;
-    chosen.rand_zones = 2;
-    chosen.rand_drops = true;
+    chosen.run = {4242, 2, 281};
     const auto entry = [](const RoomSettings& s) { // (protocol 44 and data 123 are the vector's, not today's)
         char text[19];
-        std::snprintf(text, sizeof text, "0x%016llx", static_cast<unsigned long long>(settings_hash(s, 44, 123)));
-        return std::pair<std::string, std::string>(settings_hash_text(s, 44, 123), text);
+        std::snprintf(text, sizeof text, "0x%016llx", static_cast<unsigned long long>(settings_hash(s, 64, 123)));
+        return std::pair<std::string, std::string>(settings_hash_text(s, 64, 123), text);
     };
     contract.settings_hash({{"chosen", entry(chosen)}, {"default", entry(RoomSettings{})}});
 }
@@ -1697,10 +1750,25 @@ int main(int argc, char** argv) {
         if (args.size() > 1) throw std::runtime_error("usage: dw4_online_wire_tests [--write] [data/online/wire.json]");
         const std::filesystem::path file = args.empty() ? std::filesystem::path(DW4_SOURCE_DIR) / "data/online/wire.json" : std::filesystem::path(args.back());
         contract.load(read_text(file), write);
+        const auto looks = json::parse(read_text(std::filesystem::path(DW4_SOURCE_DIR) / "data/online/looks.json"));
+        check(looks && (*looks)["format"].str() == "dw4-looks/1", "the look contract");
+        const auto& bits = (*looks)["bits"];
+        check(bits["randomizer"].u64() == look::randomizer && bits["extrasSelf"].u64() == look::extras &&
+              bits["firstChoiceSelf"].u64() == look::first_choice && bits["symbol"].u64() == 6 &&
+              bits["colour"].u64() == 56 && bits["floor"].u64() == 192, "public and private look bits");
+        const auto& palette = (*looks)["colours"].items;
+        check(palette.size() + 1 == look::inks.size(), "number of colours");
+        for (std::size_t n = 0; n < palette.size(); ++n) {
+            const auto& entry = palette[n].items;
+            check(entry.size() == 2 && entry[0].str().value_or("") == look::colours[n + 1], "the website's colour names");
+            const auto rgba = std::uint32_t(std::stoul(entry[1].str().value_or("0"), nullptr, 16)) * 256u + 255u;
+            check(rgba == look::inks[n + 1], "exact RGB values used by the shared colour distance tests");
+        }
         pads();
         messages();
         form_permissions();
         other_messages();
+        round_040_messages();
         refused_payloads();
         contract_tables();
         contract.finish();

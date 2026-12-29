@@ -15,6 +15,7 @@
 #include "online/chat_page.hpp"
 #include "online/http.hpp"
 #include "online/lobby.hpp"
+#include "online/look.hpp"
 
 struct ImFont;
 
@@ -26,14 +27,20 @@ struct ImFont;
 
 namespace dw4::game {
 
-// Under the randomizer of the online settings (online::online_settings).
-inline constexpr const char* kLootShuffleNote = "Item drops are not shuffled online for now.";
+// In place of the online settings' randomizer (online::online_settings).
+inline constexpr const char* kOnlineRandomizerNote =
+    "Online, choose Normal, Light or Full when you create a Digimon. The host's rules apply when you join a game.";
+// Why the offline randomizer's rows are locked: in the online world, and in a LAN game (`session`: either of them).
+inline constexpr const char* randomizer_lock(bool session, bool online_world) {
+    return !session ? "" : online_world ? "Online, choose Normal, Light or Full when you create a Digimon." : "On LAN, the host's settings apply.";
+}
 
 // The running world session as this machine's session sees it (the relay's
 // INSTANCE_INFO and the own stage group), filled by the host every frame.
 struct RoomLive {
     bool active = false;                 // the world session runs
     std::string code, name;              // (unused since round I1a)
+    std::uint32_t own_style = 0;
     std::uint32_t member = 0xFFFFFFFFu;  // the own member id
     int own_slot = 0;                    // the engine slot in the own instance
     std::uint32_t inst = 0;
@@ -47,6 +54,14 @@ struct RoomLive {
     // visibility (0 Public, 1 Friends, 2 Private), whether this member hosts it.
     std::uint32_t wid = 0, host = 0;
     std::string host_name;
+    std::string run_line;
+    // The host chooses the world. The R on a card always describes the character.
+    std::string card_rules(std::uint32_t style) const {
+        if (style & online::look::randomizer)
+            return run_line.empty() ? "Randomizer Digimon in a normal game. Results count as Randomizer."
+                                    : "Randomizer Digimon. " + run_line;
+        return run_line.empty() ? "" : "Normal Digimon. " + run_line;
+    }
     int visibility = 0;
     bool is_host = false;
     bool may_remove = false;             // round I1b: the host, or staff playing in the instance (Remove on the player card)
@@ -57,6 +72,7 @@ struct RoomLive {
         std::uint32_t inst = 0;
         int level = 0, hp = 0, max_hp = 0;
         bool connected = false, lagging = false, owner = false; // owner: the instance's host
+        std::uint32_t style = 0;
     };
     std::vector<Member> members;         // the instance's players (INSTANCE_INFO)
     // Round I1b (19.30.6): the *Go along* box: one row per offer (newest
@@ -130,10 +146,18 @@ struct PartyFacts {
         // for this member runs (its line: `line`).
         bool out = false, following = false, cancellable = false;
         std::string join_grey, line;
+        std::uint32_t style = 0;
     };
     std::vector<Row> rows;               // in the order they joined
-    // The follow popup while it shows (0: none), for the lower screen.
+    // The lower screen's follow offer, or the rules question in all three menus.
     std::uint32_t follow = 0;
+    bool rule_question = false;
+    double follow_shown_at = 0, follow_now = 0;
+    static constexpr double kRulesGuard = 0.5;
+    bool asking_rules() const { return active && connected && rule_question && follow != 0; }
+    bool can_answer() const {
+        return active && connected && follow != 0 && (!rule_question || follow_now - follow_shown_at >= kRulesGuard);
+    }
     std::string follow_text;             // "Follow kim to Dry Land?"
     std::uint32_t invite = 0;            // the open invite to this player (0: none)
     std::string invite_text;             // "kim invites you to a party."
@@ -161,8 +185,20 @@ struct PartyAsk {
     std::uint32_t promote = 0, remove = 0;
     std::uint32_t join = 0;              // *Join* on this member (the menu closes)
     bool join_cancel = false;            // *Cancel* of the running request
-    int follow = 0;                      // the lower screen's popup: 1 Follow, 2 Stay ...
-    std::uint32_t follow_id = 0;         // ... of this offer
+    int follow = 0;                      // 1 Follow / Join, 2 Stay / Back
+    std::uint32_t follow_id = 0;
+    double follow_shown_at = 0;
+    // The host sends this next frame. A reopened gate can have the same world id;
+    // it must not inherit the click. Both screens can draw in a single frame.
+    void answer_follow(const PartyFacts& f, bool yes) {
+        if (follow || !f.can_answer()) return;
+        follow = yes ? 1 : 2;
+        follow_id = f.follow;
+        follow_shown_at = f.follow_shown_at;
+    }
+    bool answers(std::uint32_t id, double shown_at) const {
+        return follow != 0 && follow_id == id && follow_shown_at == shown_at;
+    }
 };
 
 // Where the chat section shows: the F1 menu, the panels' window over the
@@ -179,13 +215,13 @@ struct OnlineUiState {
     char rec_name[32]{}, rec_code[96]{}, rec_password[160]{}, rec_again[160]{};
     char pw_current[160]{}, pw_next[160]{}, pw_again[160]{};
     char reset_password[160]{};
+    // "Your characters" (release 0.4.0): the forms of erase and bring back.
+    char erase_password[160]{}, erase_name[64]{}, bring_back_password[160]{};
     char friend_name[24]{};
     std::string friend_remove;
     // Online > Settings (round I1a): the online preferences' form, filled
     // from the server's when the screen opens.
     int set_visibility = 0, set_camera = 0, set_light = 1;
-    int rand_seed = 0, rand_enemies = 0, rand_zones = 0;
-    bool rand_drops = false; // (kept as the account has it; online_settings leaves it out of every game)
     bool settings_filled = false;
     bool leave_asked = false;            // "Go offline?" on the playing screen
     int leave_prompt_frame = -10;        // the last frame the playing screen showed "Go offline?" (its buttons take the focus when it opens)
@@ -228,6 +264,7 @@ struct OnlineUiState {
     int report_reason_requested = 0;     // (protocol 55: 5 offensive chat, the chat card's and the instance card's)
     online::Screen last_screen = online::Screen::welcome;
     bool focus_pending = false;          // put the controller's focus on the new screen's first item
+    bool focus_main = false;             // ... of "Your characters" on the chosen box, of the erase form on Keep it
     bool close_requested = false;        // out: "Play" on the playing screen (the host closes the screens)
     bool stay_requested = false;         // out: "Stay" answered B + X + START's "Go offline?" (the host closes that prompt)
     // The on-screen keyboard: a text field the controller activated.
@@ -262,6 +299,7 @@ struct OnlineUiState {
     bool chat_phrases_open = false;
     std::uint32_t chat_card_member = 0;
     std::string chat_card_name;
+    std::uint32_t chat_card_style = 0;
     int chat_card_step = 0;
     bool chat_card_focus = false;
     // The place whose Write field takes the keyboard next (Whisper on a card;
@@ -276,6 +314,7 @@ struct OnlineUiState {
     // Remove of `party_row`); the member whose Promote / Remove show there.
     PartyFacts party;
     PartyAsk party_ask;
+    double rules_focus_at = -1; // select Back once when a rules question appears in the menu
     char party_name[24]{};
     int party_step = 0;
     std::uint32_t party_row = 0;
@@ -327,11 +366,10 @@ const char* light_mode_name(int mode);
 // visibility (0 Public, 1 Friends, 2 Private), the randomizer's enemy and
 // loading zone modes.
 std::string online_play_time(std::int64_t seconds);
+void wipe_character_forms(OnlineUiState& s); // erase and bring back: nothing typed stays when the screen changes
 std::string online_clears_text(int clears);
 const char* online_difficulty_name(int difficulty);
 const char* online_visibility_name(int visibility);
-const char* online_enemy_mode_name(int mode);
-const char* online_zone_mode_name(int mode);
 
 // The screens of the lobby (the body of the F1 Online tab and of the title's
 // online screens). `live`: the running world session (nullptr when none).

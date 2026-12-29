@@ -1,5 +1,9 @@
 #include "dw4/engine/level_sync.hpp"
 #include "dw4/engine/managers.hpp"
+#include "dw4/engine/fight_rules.hpp"
+#include "dw4/engine/gear.hpp"
+#include "dw4/engine/weapon_medals.hpp"
+#include "dw4/engine/randomizer_loot.hpp"
 #include "playable_forms.hpp"
 
 #include <algorithm>
@@ -67,7 +71,7 @@ std::uint32_t random() {
 SystemRandom& generator() { return rng(); }
 
 namespace {
-int database(Engine& engine, std::string_view table, int row, std::string_view column, int fallback = 0) {
+int database(const Engine& engine, std::string_view table, int row, std::string_view column, int fallback = 0) {
     auto* db = engine.get<DatabaseManager>();
     return db ? db->number(table, row, column).value_or(fallback) : fallback;
 }
@@ -107,7 +111,7 @@ const char* bullet_name(int kind) {
 // KAIHIRITSU down) / 100) is compared with a random value below 10000.
 // (The fight reads the skill a slot plays with, Stats::fight_skill: the
 // player's own without a level cap.)
-bool player_hits(Engine& engine, const GameSystem::Stats& stats, int enemy_record, int kind, int evade_down) {
+bool player_hits(Engine& engine, const GameSystem::Stats& stats, int enemy_record, int kind, int evade_down, float pistol_distance) {
     if (kind / 10000 == 4) return true;
     auto* db = engine.get<DatabaseManager>();
     const int enemy_speed = db ? db->number("enemy", enemy_record, "SUBAYASA").value_or(1) : 1;
@@ -116,7 +120,7 @@ bool player_hits(Engine& engine, const GameSystem::Stats& stats, int enemy_recor
     const std::uint32_t roll = random() % 10000u;
     if (divisor == 0) return true;
     const int value = stats.meichuritsu * (skill * 20 + 6000 + stats.subayasa * 30) / divisor;
-    return value > int(roll);
+    return pistol_accuracy(value, pistol_distance) > int(roll);
 }
 
 // 80371524: a technique bullet carries its family (kind % 1000, the TECHn
@@ -163,6 +167,13 @@ bool player_critical(Engine& engine, const GameSystem::PlayerSlot& player, int e
     return value > int(random() % 1000u);
 }
 
+// An ordinary weapon hit before element, critical, charge and variance.
+// The level sync can read this without rolling a second attack.
+int base_weapon_damage(const GameSystem::Stats& stats, int defense) {
+    const int skill = stats.fight_skill(std::clamp(stats.weapon_skill_no, 0, 8));
+    return defense != 0 ? std::clamp((stats.tsuyosa * 6 + skill * 4) / defense, 0, 99999) : 0;
+}
+
 // P2EDAMAGE (80372EC4).
 FightResult player_damage(Engine& engine, const GameSystem::PlayerSlot& player, int enemy_record, int kind, bool critical,
                           int defense_down) {
@@ -201,8 +212,7 @@ FightResult player_damage(Engine& engine, const GameSystem::PlayerSlot& player, 
     }
     const int skill = stats.fight_skill(std::clamp(stats.weapon_skill_no, 0, 8));
     const int defense = db->number("enemy", enemy_record, "MAMORI").value_or(1) - defense_down;
-    int damage = defense != 0 ? (stats.tsuyosa * 6 + skill * 4) / defense : 0;
-    damage = std::clamp(damage, 0, 99999);
+    int damage = base_weapon_damage(stats, defense);
     // Attack attribute: the enemy's resistance may add up to the full damage again.
     if (damage != 0 && stats.attack_zokusei >= 0 && stats.attack_zokusei <= 4) {
         static const char* resist[] = {"RES_FIRE", "RES_ICE", "RES_THUNDER", "RES_DARK", "RES_POISON"};
@@ -220,6 +230,7 @@ FightResult player_damage(Engine& engine, const GameSystem::PlayerSlot& player, 
             damage += damage * bonus / 100;
         }
     }
+    if (engine.play_rules() & play_rule::kFightRules) damage = charged_damage(damage, kind, enemy_record);
     result.damage = variance(damage, result.flag);
     return result;
 }
@@ -700,7 +711,33 @@ constexpr std::int16_t kSkillUpTable[4][21][3] = {
 constexpr std::int16_t kSkillRanks[21] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 100, 300, 500, 1000, 2000, 3000, 4000, 6000, 10000};
 // 804EB13C: the shinka growth column of each weapon skill.
 constexpr const char* kSkillGrow[6] = {"BLUNT_GROW", "SLASH_GROW", "STAB_GROW", "BASH_GROW", "SHOT_GROW", "CRUSH_GROW"};
+
+// The chance in 100000 below the level's limit: a technique's from the table
+// alone, a weapon's scaled by the form's growth for that skill.
+int skill_chance(const Engine& engine, const GameSystem::Stats& stats, int skill_type, bool technique, bool critical) {
+    const int level = stats.level;
+    const int skill = stats.skill[std::size_t(skill_type)];
+    const int bracket = level <= 36 ? 0 : level <= 107 ? 1 : level <= 227 ? 2 : 3;
+    int rank = 20;
+    for (int i = 0; i < 21; ++i)
+        if (skill <= kSkillRanks[i]) {
+            rank = i;
+            break;
+        }
+    const int value = kSkillUpTable[bracket][rank][critical ? 2 : 0];
+    if (technique) return value * 100;
+    const int grow = skill_type < 6 ? database(engine, "shinka", playable_forms::stat_row(stats.species), kSkillGrow[skill_type]) : 0;
+    return value * grow * 500 / 1000;
+}
 } // namespace
+
+int skill_up_chance(const Engine& engine, int slot, int type, bool critical) {
+    const auto* sys = engine.get<GameSystem>();
+    if (!sys || slot < 0 || slot > 3 || type < 0 || type > 8) return 0;
+    const auto& stats = sys->players[std::size_t(slot)].stats;
+    if (stats.skill[std::size_t(type)] >= GameSystem::skill_limit(stats.level)) return 0;
+    return skill_chance(engine, stats, type, type >= 6, critical);
+}
 
 // P2ESKILLUP (803736C8): below the level's skill limit the weapon skill (or a
 // technique's skill) may grow by one; weapons scale the chance by the form's
@@ -719,21 +756,7 @@ void skill_up(Engine& engine, int shooter, int kind, int /*hit*/, int critical) 
     const int skill_type = std::clamp(technique ? database(engine, "pcTech", technique_row(player, kind), "SKILL") : stats.weapon_skill_no, 0, 8);
     const int skill = stats.skill[std::size_t(skill_type)];
     if (skill >= limit) return;
-    const int bracket = level <= 36 ? 0 : level <= 107 ? 1 : level <= 227 ? 2 : 3;
-    int rank = 20;
-    for (int i = 0; i < 21; ++i)
-        if (skill <= kSkillRanks[i]) {
-            rank = i;
-            break;
-        }
-    const int value = kSkillUpTable[bracket][rank][critical == 1 ? 2 : 0];
-    int chance;
-    if (technique) {
-        chance = value * 100;
-    } else {
-        const int grow = skill_type < 6 ? database(engine, "shinka", playable_forms::stat_row(stats.species), kSkillGrow[skill_type]) : 0;
-        chance = value * grow * 500 / 1000;
-    }
+    const int chance = skill_chance(engine, stats, skill_type, technique, critical == 1);
     static const bool trace = std::getenv("DW4_TRACE_SKILL") != nullptr;
     if (trace)
         engine.log("skill up chance " + std::to_string(chance) + "/100000 for skill " + std::to_string(skill_type) + " = " +
@@ -782,6 +805,8 @@ void GameSystem::set_level_cap(Engine& engine, int slot, int cap, int grade) {
     }
     player.hp = rescaled_hp(hp, max_hp, player.max_hp, player.updata[6]);
     player.mp = rescaled(mp, max_mp, player.max_mp, 0);
+    if (player.hp == player.max_hp) player.hp_rest = 0;
+    if (player.mp == player.max_mp) player.mp_rest = 0;
     engine.log("level cap slot=" + std::to_string(slot) + " " + std::to_string(cap) + "/" + std::to_string(grade) +
                " hp=" + std::to_string(player.hp) + "/" + std::to_string(player.max_hp));
 }
@@ -813,9 +838,18 @@ void GameSystem::create_player(Engine& engine, int slot) {
     player.main_pocket.assign(5, -1);
     player.sub_slot.assign(1, -1);
     static const char* initial[] = {"INI_WEAPON1", "INI_WEAPON2", "INI_WEAPON3"};
+    std::array<int, 3> weapons{};
+    for (std::size_t i = 0; i < weapons.size(); ++i)
+        weapons[i] = db->number("shinka", stats.species, initial[i]).value_or(0);
+    // WELCOME belongs to one character. A shared stage, or a direct
+    // stage start replayed by a future guest, must never use this
+    // machine's private run to synthesize a player's equipment. A real
+    // online character is created alone, before its record is shared.
+    const bool own_creation = !engine.online().enabled || (!direct_start && !engine.online_shared());
+    if (const auto run = engine.creation_run(); own_creation && run.starts()) weapons = randomizer::start_weapons(run.seed, weapons[0]);
     for (int i = 0; i < 3; ++i) {
         ItemDevice weapon;
-        weapon.record = db->number("shinka", stats.species, initial[i]).value_or(0);
+        weapon.record = weapons[std::size_t(i)];
         weapon.flag = true;
         player.power_socket[std::size_t(i)] = int(player.devices.size());
         player.devices.push_back(weapon);
@@ -1103,6 +1137,8 @@ void GameSystem::recalc_player(Engine& engine, int slot) {
     if (refill || player.hp > player.max_hp) player.hp = player.max_hp;
     player.max_mp = values.max_mp;
     if (refill || player.mp > player.max_mp) player.mp = player.max_mp;
+    if (player.hp == player.max_hp) player.hp_rest = 0;
+    if (player.mp == player.max_mp) player.mp_rest = 0;
     stats = std::move(values.stats);
     stats.real_max_hp = real_max_hp;
     stats.real_max_mp = real_max_mp;
@@ -1173,6 +1209,8 @@ void GameSystem::change_hp(Engine& engine, int slot, int delta) {
     if (player.hp == 0) return;
     if (delta < 0 && engine.god_for(slot)) return;
     player.hp = std::clamp(player.hp + delta, 0, player.max_hp);
+    if (player.hp == 0) player.hp_rest = player.mp_rest = 0;
+    if (player.hp == player.max_hp) player.hp_rest = 0;
     if (auto* models = engine.get<ModelCtrlManager>())
         if (auto* model = models->find(player.digimon, slot)) model->hp = player.hp;
     Packet percent, value;
@@ -1186,6 +1224,7 @@ void GameSystem::change_mp(Engine& engine, int slot, int delta) {
     auto& player = players[std::size_t(std::clamp(slot, 0, 3))];
     if (delta < 0 && engine.cheats().infinite_mp) return;
     player.mp = std::clamp(player.mp + delta, 0, player.max_mp);
+    if (player.mp == player.max_mp) player.mp_rest = 0;
     Packet percent, value;
     percent.floats.push_back(100.0f * float(player.mp) / float(std::max(player.max_mp, 1)));
     value.ints.push_back(player.mp);
@@ -1251,6 +1290,7 @@ bool GameSystem::apply_level_ups(Engine& engine, int slot) {
     store_species(slot);
     player.hp = player.max_hp;
     player.mp = player.max_mp;
+    player.hp_rest = player.mp_rest = 0;
     auto* models = engine.get<ModelCtrlManager>();
     std::string name = player.digimon;
     if (models)
@@ -1357,6 +1397,17 @@ bool GameSystem::weapon_usable(Engine& engine, int slot, int species, int except
     const auto& skills = player.stats.species == species ? player.stats.skill : player.base_skill[std::size_t(species)];
     for (std::size_t i = 0; i < player.devices.size(); ++i)
         if (int(i) != except && WeaponNeed(*db, player.devices[i]).fits(species, skills)) return true;
+    // Only the form picker can count a remembered weapon in the bank.
+    // The last-usable-weapon rule for sales and transfers still checks the bag.
+    if (except < 0 && player.form_sets_on) {
+        const auto& hand = player.form_sets[std::size_t(species)][0];
+        if (hand.word != gear::Reference{}.word) {
+            const auto saved = ItemDevice::unpack(hand.word);
+            for (const auto& item : player.bank_devices)
+                if (saved.type == 0 && item.type == 0 && item.record == saved.record && WeaponNeed(*db, item).fits(species, skills) &&
+                    gear::room_for_hand(engine, slot, species, item)) return true;
+        }
+    }
     return false;
 }
 
@@ -1383,6 +1434,7 @@ bool GameSystem::device_may_leave(Engine& engine, int slot, int index, bool to_b
     const auto& player = players[std::size_t(std::clamp(slot, 0, 3))];
     const auto* device = player.device(index);
     if (!device || (device->favorite && !to_bank) || !engine.get<DatabaseManager>()) return false;
+    if (!to_bank && weapon_medals::waiting(engine, *device)) return false;
     const int leaving[1] = {index};
     return folder_change_allowed(engine, slot, leaving, -1, ItemDevice{});
 }
@@ -1433,6 +1485,29 @@ bool GameSystem::folder_change_allowed(Engine& engine, int slot, std::span<const
     return true;
 }
 
+bool GameSystem::weapon_fits(Engine& engine, int slot, int species, int index) const {
+    const auto& player = players[std::size_t(std::clamp(slot, 0, 3))];
+    const auto* d = player.device(index);
+    auto* db = engine.get<DatabaseManager>();
+    if (!d || !db || species < 0 || species >= int(player.base_skill.size())) return false;
+    return WeaponNeed(*db, *d).fits(species, player.stats.species == species ? player.stats.skill : player.base_skill[std::size_t(species)]);
+}
+
+int GameSystem::strongest_weapon(Engine& engine, int slot, int species) const {
+    const auto& player = players[std::size_t(std::clamp(slot, 0, 3))];
+    auto* db = engine.get<DatabaseManager>();
+    int best = -1, strongest = 0;
+    for (std::size_t i = 0; db && i < player.devices.size(); ++i) {
+        if (!weapon_fits(engine, slot, species, int(i))) continue;
+        const int power = db->number("weapon", player.devices[i].record, "TSUYOSA").value_or(0);
+        if (best < 0 || strongest < power) {
+            best = int(i);
+            strongest = power;
+        }
+    }
+    return best;
+}
+
 void GameSystem::equip_strongest_weapon(Engine& engine, int slot) {
     auto& player = players[std::size_t(std::clamp(slot, 0, 3))];
     auto* db = engine.get<DatabaseManager>();
@@ -1441,17 +1516,7 @@ void GameSystem::equip_strongest_weapon(Engine& engine, int slot) {
         if (d.type == 0) d.flag = false;
     std::fill(player.power_socket.begin(), player.power_socket.end(), -1);
     player.weapons = {};
-    const int species = player.stats.species;
-    int best = -1, strongest = 0;
-    for (std::size_t i = 0; i < player.devices.size(); ++i) {
-        const auto& d = player.devices[i];
-        if (!WeaponNeed(*db, d).fits(species, player.stats.skill)) continue;
-        const int power = db->number("weapon", d.record, "TSUYOSA").value_or(0);
-        if (best < 0 || strongest < power) {
-            best = int(i);
-            strongest = power;
-        }
-    }
+    const int best = strongest_weapon(engine, slot, player.stats.species);
     if (best < 0) return;
     if (!player.power_socket.empty()) player.power_socket[0] = best;
     player.weapons[0] = db->text("weapon", player.devices[std::size_t(best)].record, "MODEL");
@@ -1503,6 +1568,8 @@ bool GameSystem::command(Engine& engine, Ram&, std::string_view command, Packet&
             auto& player = players[std::size_t(std::clamp(slot, 0, 3))];
             if (absolute != -1) {
                 player.hp = std::clamp(absolute, 0, player.max_hp);
+                if (player.hp == 0) player.hp_rest = player.mp_rest = 0;
+                if (player.hp == player.max_hp) player.hp_rest = 0;
                 if (auto* models = engine.get<ModelCtrlManager>())
                     if (auto* model = models->find(player.digimon, slot)) model->hp = player.hp;
                 Packet percent, value;
@@ -1535,7 +1602,7 @@ bool GameSystem::command(Engine& engine, Ram&, std::string_view command, Packet&
         // SET / ADD answer nothing.
         auto text = [&](std::size_t i) { return packet.string(i); };
         const int result = control_item(text(0), text(1), packet.integer(0, 0), text(2), packet.integer(1, 0), packet.integer(2, 0),
-                                        packet.integer(3, 0));
+                                        packet.integer(3, 0), &engine);
         if (text(0) == "BIT") {
             if (text(1) == "GET") {
                 packet.ints.clear();

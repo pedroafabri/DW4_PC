@@ -7,6 +7,7 @@
 #include "screen2.hpp"
 #include "controls.hpp"
 #include "gc_adapter.hpp"
+#include "gesture_wheel.hpp"
 #include "ghost_figures.hpp"
 #include "online/presence.hpp"
 #include "pad_host.hpp"
@@ -107,8 +108,10 @@ namespace {
 HostView* g_ui_view = nullptr;
 
 // The controller's View / Back button opens and closes the F1 menu, unless a
-// binding gives it to a game button.
-bool back_button_free(const Settings& settings) {
+// binding gives it to a game button. While it opens the gesture wheel it opens
+// no menu, but it closes one: without a keyboard nothing else does on the PC.
+bool back_button_free(const Settings& settings, bool menu_open) {
+    if (settings.gesture_pad == GesturePad::back && !menu_open) return false;
     for (const auto& inputs : settings.pad)
         for (const auto& input : inputs)
             if (input.kind == PadInput::Kind::button && input.code == SDL_GAMEPAD_BUTTON_BACK) return false;
@@ -246,6 +249,9 @@ static void results_event(HostView& view, const SDL_Event& event) {
 bool host_event(HostView& view, const SDL_Event& event) {
     auto& settings = view.settings;
     auto& capture = view.capture;
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WILL_ENTER_BACKGROUND ||
+        event.type == SDL_EVENT_RENDER_DEVICE_RESET || event.type == SDL_EVENT_WINDOW_RESIZED)
+        view.touch_rapid = {};
     // Android: the OpenGL context was lost and SDL made a new one
     // (SDL_androidevents.c): every GL object again, ImGui's too.
     if (event.type == SDL_EVENT_RENDER_DEVICE_RESET && view.draw) {
@@ -279,15 +285,26 @@ bool host_event(HostView& view, const SDL_Event& event) {
     // touch screen's tap stays a click): the Back key
     // (SDL_HINT_ANDROID_TRAP_BACK_BUTTON) opens and closes the F1 menu; a
     // tap in the window's top right corner does too, unless it lands on an
-    // open menu's window (then ImGui gets it; the menus are the only things
-    // touch works on, docs/ANDROID.md).
+    // open menu's window (then ImGui gets it).
     // (Typing for a text field of the second screen's panels: screen2.hpp.)
     if (screen2_take_event(event)) return true;
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_AC_BACK && !event.key.repeat) {
         menu_back_key(view);
         return false;
     }
-    if (event.type == SDL_EVENT_FINGER_DOWN) view.last_touch = std::chrono::steady_clock::now();
+#endif
+    if (view.touch_ui) {
+        const auto& finger = event.tfinger;
+        if (event.type == SDL_EVENT_FINGER_DOWN) {
+            view.last_touch = std::chrono::steady_clock::now();
+            if (!view.show_menu && view.touch_rapid.down(finger.touchID, finger.fingerID, finger.x, finger.y)) return true;
+        } else if (event.type == SDL_EVENT_FINGER_MOTION) {
+            if (view.touch_rapid.move(finger.touchID, finger.fingerID, finger.x, finger.y)) return true;
+        } else if (event.type == SDL_EVENT_FINGER_UP || event.type == SDL_EVENT_FINGER_CANCELED) {
+            if (view.touch_rapid.up(finger.touchID, finger.fingerID)) return true;
+        }
+    }
+#ifdef SDL_PLATFORM_ANDROID
     if (event.type == SDL_EVENT_SCREEN_KEYBOARD_SHOWN || event.type == SDL_EVENT_SCREEN_KEYBOARD_HIDDEN)
         note_screen_keyboard(event.type == SDL_EVENT_SCREEN_KEYBOARD_SHOWN);
     if (event.type == SDL_EVENT_FINGER_DOWN && view.window) {
@@ -330,6 +347,12 @@ bool host_event(HostView& view, const SDL_Event& event) {
         if (SDL_Gamepad* pad = pad_by_id(view.gamepads, event.gdevice.which))
             view.controller_log->write("- pad " + pad_log_line(pad, view.family_of(pad)));
     const bool slots_changed = pad_slots_event(view.gamepads, view.pads, event);
+    if (slots_changed) {
+        // Reset the old devices' button edges, not the current menu context.
+        const auto open = view.window_pads.open;
+        view.window_pads = {};
+        view.window_pads.open = open;
+    }
     if (view.controller_log && slots_changed && event.type == SDL_EVENT_GAMEPAD_ADDED)
         if (SDL_Gamepad* pad = pad_by_id(view.gamepads, event.gdevice.which))
             view.controller_log->write("+ pad " + pad_log_line(pad, view.family_of(pad)));
@@ -409,7 +432,7 @@ bool host_event(HostView& view, const SDL_Event& event) {
     }
     // (Android with the AYN Thor: its Back key opens F1, its SELECT stays a
     // game button; console_menu.hpp back_toggles_menu.)
-    if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK && back_button_free(settings) &&
+    if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK && back_button_free(settings, view.show_menu) &&
         back_toggles_menu(menu_platform(view), view.family_of(pad_by_id(view.gamepads, event.gbutton.which))))
         toggle_menu_by(view, "the controller's View / Back button");
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F1) toggle_menu_by(view, "F1");
@@ -535,8 +558,18 @@ std::array<HostPadInput, 4> read_live_input(HostView& view) {
     // Keyboard: the bound keys of settings.ini [keyboard]; controllers:
     // [gamepad] and the sticks.
     live[0] = keyboard_input(view.settings, SDL_GetKeyboardState(nullptr));
+    if (view.touch_rapid.held()) live[0].buttons |= kRapidHeld;
     for (std::size_t i = 0; i < view.gamepads.size() && i < 4; ++i) {
-        const auto pad = pad_input(view, view.gamepads[i]);
+        HostPadInput pad;
+        if (view.settings.menu_buttons == MenuButtons::everywhere) {
+            const PadFamily family = view.family_of(view.gamepads[i]);
+            const bool clicks = family != PadFamily::gamecube || trigger_clicks(view.gamepads[i]);
+            const auto layout = binding_state(read_pad(view.gamepads[i], family), family, view.settings.nintendo_layout, clicks);
+            static const Settings defaults; // GameCube original, as in gamecube_input.
+            pad = view.window_pads.apply(i, uses_bindings(view.settings, family) ? view.settings : defaults, layout);
+        } else {
+            pad = pad_input(view, view.gamepads[i]);
+        }
         if (i == 0) merge(live[0], pad);
         else live[i] = pad;
     }
@@ -547,6 +580,100 @@ std::array<HostPadInput, 4> read_live_input(HostView& view) {
         else view.pad_latch = false;
     }
     return live;
+}
+
+// The gesture wheel's look at the devices, beside read_live_input and with its
+// pads (view.gamepads in their order, so the menu script's virtual pad counts
+// where SDL plugged it in). It only reads their states: no event is taken,
+// pad_latch stays as it is.
+GestureWheelInput read_gesture_wheel_input(HostView& view, double now, std::uint64_t tick) {
+    GestureWheelInput input;
+    input.now = now;
+    input.tick = tick;
+    if (!view.window) return input;
+    const Settings& settings = view.settings;
+    constexpr std::uint32_t kPanels = pad_button::l | pad_button::r | pad_button::z | pad_button::start;
+    // (By its place on the pad: the binding spaces move only face buttons and
+    // triggers. A game control on the same button wins, on the pads that play
+    // through the bindings.)
+    const PadInput wheel_button = gesture_pad_input(settings.gesture_pad);
+    const bool clash = gesture_pad_clash(settings) != nullptr;
+    for (std::size_t i = 0; i < view.gamepads.size() && i < input.pads.size(); ++i) {
+        SDL_Gamepad* device = view.gamepads[i];
+        const PadFamily family = view.family_of(device);
+        const bool clicks = family != PadFamily::gamecube || trigger_clicks(device);
+        const GamepadState state = read_pad(device, family);
+        const MenuKeys menu = menu_keys(settings, family, state, clicks);
+        auto& pad = input.pads[i];
+        pad.button = wheel_button.kind == PadInput::Kind::button && !(clash && uses_bindings(settings, family)) &&
+                     state.buttons[std::size_t(wheel_button.code)];
+        pad.up = state.buttons[SDL_GAMEPAD_BUTTON_DPAD_UP];
+        pad.left = state.buttons[SDL_GAMEPAD_BUTTON_DPAD_LEFT];
+        pad.right = state.buttons[SDL_GAMEPAD_BUTTON_DPAD_RIGHT];
+        pad.play = menu.face_down;
+        pad.close = menu.face_right;
+        const auto axis = [&](SDL_GamepadAxis a, float sign) {
+            const float v = sign * state.axes[std::size_t(a)] / 32767.0f;
+            return std::abs(v) > kStickDeadzone ? std::clamp(v, -1.0f, 1.0f) : 0.0f;
+        };
+        pad.aim_x = axis(SDL_GAMEPAD_AXIS_RIGHTX, 1.0f);
+        pad.aim_y = axis(SDL_GAMEPAD_AXIS_RIGHTY, -1.0f);
+        pad.panel = (pad_input(settings, family, state, clicks).buttons & kPanels) != 0;
+    }
+    // Player 1's keyboard: the game's A and B keys, its D-pad and panel keys,
+    // the wheel's own key, the digits and the direct keys.
+    const bool* keys = SDL_GetKeyboardState(nullptr);
+    const auto down = [&](SDL_Scancode code) { return code > SDL_SCANCODE_UNKNOWN && code < SDL_SCANCODE_COUNT && keys[code]; };
+    const std::uint32_t bound = keyboard_input(settings, keys).buttons;
+    auto& first = input.pads[0];
+    first.play = first.play || (bound & pad_button::a);
+    first.close = first.close || (bound & pad_button::b);
+    first.up = first.up || (bound & pad_button::up);
+    first.left = first.left || (bound & pad_button::left);
+    first.right = first.right || (bound & pad_button::right);
+    first.panel = first.panel || (bound & kPanels);
+    input.key = !gesture_key_clash(settings) && down(settings.gesture_key);
+    for (std::size_t i = 0; i < input.digits.size(); ++i) {
+        input.digits[i] = down(SDL_Scancode(SDL_SCANCODE_1 + int(i)));
+        // (One that a game control or the chat has too stays theirs.)
+        const SDL_Scancode direct = settings.gesture_keys[i];
+        input.direct[i] = down(direct) && !gesture_key_clash(settings, direct);
+    }
+    // The mouse's way since the last pass, only while the wheel has the pointer
+    // (the way before that is dropped, so the aim starts in the middle).
+    int width = 0, height = 0;
+    float x = 0, y = 0;
+    SDL_GetWindowSize(view.window, &width, &height);
+    SDL_GetRelativeMouseState(&x, &y);
+    if (view.wheel_mouse && height > 0) {
+        input.mouse_x = x / float(height);
+        input.mouse_y = y / float(height);
+    }
+    return input;
+}
+
+void hold_gesture_mouse(HostView& view, bool on) {
+    // (A test run never touches this machine's mouse. Without the focus SDL
+    // lets go of the pointer by itself.)
+    on = on && view.window && !view.test_run;
+    if (on == view.wheel_mouse.has_value()) return;
+    if (on) {
+        std::array<float, 2> at{};
+        SDL_GetGlobalMouseState(&at[0], &at[1]);
+        SDL_SetWindowRelativeMouseMode(view.window, true);
+        SDL_GetRelativeMouseState(nullptr, nullptr); // (no jump into the window)
+        view.wheel_mouse = at;
+        return;
+    }
+    const auto at = *std::exchange(view.wheel_mouse, std::nullopt);
+    const bool focused = (SDL_GetWindowFlags(view.window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    SDL_SetWindowRelativeMouseMode(view.window, false);
+    // (Another window has the focus: the pointer is the player's there already.)
+    if (focused) SDL_WarpMouseGlobal(at[0], at[1]);
+}
+
+const char* gesture_button_clash(const HostView& view) {
+    return uses_bindings(view.settings, view.pads.player_family(0)) ? gesture_pad_clash(view.settings) : nullptr;
 }
 
 HostPadInput pad_input(const HostView& view, SDL_Gamepad* pad) { return pad_input(view.settings, view.family_of(pad), pad); }
@@ -663,7 +790,7 @@ bool note_stage(HostView& view, engine::Engine& engine, GhostFigures& ghosts) {
     return changed;
 }
 
-PictureMade make_picture(HostView& view, engine::Engine& engine, int steps, bool smooth_blending) {
+PictureMade make_picture(HostView& view, engine::Engine& engine, int steps, bool smooth_blending, const engine::PictureOverrides* overrides) {
     auto& picture = view.picture;
     // The module reload's held fields (a stage change's teardown, Engine::
     // step): the outgoing stage's managers are reset and its scene graph is
@@ -712,9 +839,9 @@ PictureMade make_picture(HostView& view, engine::Engine& engine, int steps, bool
         picture.last_picture_slot = slot;
         engine.picture_previous_view = std::nullopt;
     }
-    engine.render(picture.items, picture.camera, picture.clear, &picture.shadow);
+    engine.render(picture.items, picture.camera, picture.clear, &picture.shadow, overrides);
     view.crowns.add(engine, picture.items, picture.camera);
-    if (view.extra_forms && engine.extra_forms_enabled()) view.extra_forms->replace(engine, picture.items, picture.shadow);
+    if (view.extra_forms) view.extra_forms->replace(engine, picture.items, picture.shadow);
     dev_hide(view.dev, picture.items, picture.shadow);
     picture.items_current = true;
     return PictureMade::drawn;
@@ -773,6 +900,14 @@ PresentedScene present_scene(HostView& view, engine::Engine& engine, double accu
             *remote.cost_max =
                 std::max(*remote.cost_max, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ghost_draw_start).count());
     }
+    if (remote.lobby_floor && engine.presenting()) {
+        if (auto effect = remote.lobby_floor()) {
+            if (frame_items != &ghost_items) ghost_items = items;
+            const auto at = ghost_insert_points(ghost_items);
+            ghost_items.insert(ghost_items.begin() + std::ptrdiff_t(at.blended), std::move(*effect));
+            frame_items = &ghost_items;
+        }
+    }
     // What the port adds to the HUD (hud_insert.hpp): the Next LV line, the
     // charge bar, the weapon window and an item's needs go into one copy of
     // the list this picture presents, each right after the item of the
@@ -798,12 +933,22 @@ PresentedScene present_scene(HostView& view, engine::Engine& engine, double accu
         view.weapon_window.collect(hud, inserts);
     } else if (view.weapon_window.open()) view.weapon_window.reset();
     if (view.comfort(&ComfortOptions::item_needs)) view.item_needs.collect(hud, inserts);
+    if (view.comfort(&ComfortOptions::item_values)) view.item_values.collect(hud, inserts);
+    else view.item_values.reset();
+    if (view.comfort(&ComfortOptions::status_time)) view.status_time.collect(hud, view.comfort(&ComfortOptions::status_time_others), inserts);
+    else view.status_time.reset();
+    const engine::Node* technique_folder = nullptr;
+    if (view.comfort(&ComfortOptions::technique_values)) technique_folder = view.technique_values.collect(hud, inserts);
+    else view.technique_values.reset();
     // The results after a boss (a go-along offer and a staff message come first).
     if (view.comfort(&ComfortOptions::results)) {
         view.results.update(engine, view.slots, hud.now, view.zones.box(HudZone::group) || view.zones.box(HudZone::notice));
         view.results.collect(hud, inserts);
     } else if (view.results.open() || view.results.waiting()) view.results.reset();
-    if (!inserts.empty() && insert_after_anchors(*frame_items, inserts, hud_items) > 0) frame_items = &hud_items;
+    if (!inserts.empty() && insert_after_anchors(*frame_items, inserts, hud_items) > 0) {
+        if (technique_folder) fit_technique_folder(hud_items, technique_folder);
+        frame_items = &hud_items;
+    }
     // (The pictures in the game's own lines: at the renderer's split of a line.)
     view.stat_icons.update(&engine, view.comfort(&ComfortOptions::stat_icons));
     renderer->set_stat_icons(&view.stat_icons);
@@ -1280,14 +1425,14 @@ void finish_present(HostView& view, engine::Engine& engine, const std::function<
     }
 }
 
-void pace_presents(HostView& view) {
+void pace_presents(HostView& view, bool network) {
     if (!view.test_run) {
         if (view.window && view.last_present - view.display_asked >= std::chrono::seconds(1)) {
             view.display_asked = view.last_present;
             const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(view.window));
             view.display_hz = mode ? double(mode->refresh_rate) : 0.0;
         }
-        const auto interval = std::chrono::nanoseconds(1'000'000'000LL / held_rate(view.settings.fps_limit, view.display_hz));
+        const auto interval = std::chrono::nanoseconds(1'000'000'000LL / held_rate(view.settings.fps_limit, view.display_hz, network));
         view.next_present += interval;
         const auto now = std::chrono::steady_clock::now();
         if (view.next_present > now)
@@ -1331,9 +1476,173 @@ int texture_filters_offered(const GlRenderer::Caps& caps) {
     return count;
 }
 
+namespace {
+struct PageChoice {
+    SettingsPage page;
+    const char* key;   // DW4_MENU_SECTION
+    const char* title;
+    const char* group; // first page of each group
+};
+constexpr PageChoice pages[] = {
+    {SettingsPage::general,  "General",  "General",     "GAME"},
+    {SettingsPage::play,     "Play",     "Play",        nullptr},
+    {SettingsPage::states,   "States",   "Save states", nullptr},
+    {SettingsPage::display,  "Display",  "Display",     "PICTURE & SOUND"},
+    {SettingsPage::graphics, "Graphics", "Graphics",    nullptr},
+    {SettingsPage::hud,      "HUD",      "HUD",         nullptr},
+    {SettingsPage::minimap,  "Minimap",  "Minimap",     nullptr},
+    {SettingsPage::audio,    "Audio",    "Audio",       nullptr},
+    {SettingsPage::players,  "Players",  "Players",     "SOCIAL"},
+    {SettingsPage::chat,     "Chat",     "Chat",        nullptr},
+    {SettingsPage::updates,  "Updates",  "Updates",     "SYSTEM"},
+    {SettingsPage::mods,     "Mods",     "Mods",        nullptr},
+};
+
+const PageChoice& current_page(const HostView& view) {
+    for (const auto& page : pages)
+        if (page.page == view.settings_page) return page;
+    return pages[0];
+}
+
+// Keep enough room for both the label and the current value. On narrow
+// displays a label goes above the control, offered at the full column width.
+void field_label(const char* label, float value_width) {
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float label_width = ImGui::CalcTextSize(label).x + ImGui::GetStyle().ItemSpacing.x;
+    value_width = std::max(value_width, 10 * ImGui::GetFontSize());
+    const float split = std::max(label_width, std::min(width * .50f, width - value_width));
+    const bool beside = label_width + value_width <= width;
+    const float start = ImGui::GetCursorPosX();
+    if (beside) ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    if (beside) ImGui::SameLine(start + split);
+    ImGui::SetNextItemWidth(-1);
+}
+
+bool settings_choice(const char* label, int& value, const char* const* names, int count) {
+    float widest = 0;
+    for (int i = 0; i < count; ++i) widest = std::max(widest, ImGui::CalcTextSize(names[i]).x);
+    field_label(label, widest + ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().FramePadding.x);
+    ImGui::PushID(label);
+    const bool changed = ImGui::Combo("##choice", &value, names, count);
+    ImGui::PopID();
+    return changed;
+}
+
+bool settings_slider(const char* label, int& value, int lo, int hi, const char* format) {
+    settings_label(label);
+    ImGui::PushID(label);
+    const bool changed = ImGui::SliderInt("##slider", &value, lo, hi, format);
+    ImGui::PopID();
+    return changed;
+}
+
+bool settings_toggle(const char* label, bool& on) {
+    if (ImGui::CalcTextSize(label).x + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x <= ImGui::GetContentRegionAvail().x)
+        return ImGui::Checkbox(label, &on);
+    ImGui::PushID(label);
+    ImGui::BeginGroup();
+    bool changed = ImGui::Checkbox("##check", &on);
+    ImGui::SameLine();
+    ImGui::TextWrapped("%s", label);
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+        on = !on;
+        changed = true;
+    }
+    ImGui::EndGroup();
+    ImGui::PopID();
+    return changed;
+}
+} // namespace
+
+SettingsPage begin_settings_page(HostView& view, float scroll_y) {
+    auto& request = view.menu_section;
+    if (request == "Screen2") view.settings_page = SettingsPage::hud;
+    else if (!request.empty()) {
+        for (const auto& page : pages)
+            if (request == page.key || request == page.title) {
+                view.settings_page = page.page;
+                request.clear();
+                break;
+            }
+    }
+
+    // The full index must fit without its own scrollbar. Keep the content
+    // column wide enough for a two-column form on the default PC window.
+    const auto& style = ImGui::GetStyle();
+    const float em = ImGui::GetFontSize();
+    const auto room = ImGui::GetContentRegionAvail();
+    const float side = std::max(9.8f * em, ImGui::CalcTextSize("PICTURE & SOUND").x + 2 * style.WindowPadding.x);
+    const float height = 2 * style.WindowPadding.y + float(std::size(pages)) * ImGui::GetFrameHeightWithSpacing()
+                       + 4 * ImGui::GetTextLineHeightWithSpacing() + 3 * ImGui::GetFrameHeight() * .5f;
+    if (room.x >= side + 26 * em + style.ItemSpacing.x && room.y >= height) {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(.065f, .094f, .14f, 1));
+        ImGui::BeginChild("##categories", ImVec2(side, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
+        ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(.10f, .50f));
+        ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(.10f, .34f, .47f, 1));
+        for (const auto& page : pages) {
+            if (page.group) {
+                if (page.page != pages[0].page) ImGui::Dummy(ImVec2(0, ImGui::GetFrameHeight() * .5f - style.ItemSpacing.y));
+                ImGui::TextColored(ImVec4(.52f, .8f, .9f, 1), "%s", page.group);
+            }
+            const bool active = view.settings_page == page.page;
+            if (ImGui::Selectable(page.title, active, 0, ImVec2(0, ImGui::GetFrameHeight()))) view.settings_page = page.page;
+            if (active) {
+                const auto top = ImGui::GetItemRectMin();
+                ImGui::GetWindowDrawList()->AddRectFilled(top, ImVec2(top.x + ui_px(3), ImGui::GetItemRectMax().y),
+                                                          IM_COL32(88, 224, 240, 255));
+            }
+        }
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+    } else {
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo("##category", current_page(view).title, ImGuiComboFlags_HeightLargest)) {
+            for (const auto& page : pages) {
+                const bool active = page.page == view.settings_page;
+                if (ImGui::Selectable(page.title, active)) view.settings_page = page.page;
+                if (active) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+    }
+
+    const auto& page = current_page(view);
+    if (scroll_y >= 0) ImGui::SetNextWindowScroll(ImVec2(0, scroll_y));
+    ImGui::BeginChild(page.key, ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PushTextWrapPos(0);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x, style.ItemSpacing.y + ui_px(3)));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui_px(3));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(.52f, .9f, 1, 1));
+    ImGui::SeparatorText(page.title);
+    ImGui::PopStyleColor();
+    return page.page;
+}
+
+void end_settings_page() {
+    ImGui::PopStyleVar(2);
+    ImGui::PopTextWrapPos();
+    ImGui::EndChild();
+}
+
+void settings_label(const char* label) { field_label(label, 0); }
+
+void settings_help(const char* text) {
+    if (!text || !*text) return;
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort)) {
+        if (!ImGui::BeginTooltip()) return;
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 25);
+        ImGui::TextUnformatted(text);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+}
+
 void settings_map_section(HostView& view) {
     auto& map = view.settings.minimap;
-    if (!ImGui::CollapsingHeader("Minimap")) return;
     ImGui::PushID("global_map");
     if (bool on = map.enabled; ImGui::Checkbox("Global minimap", &on))
         ops::set_map_option(host_ops(view), &MapOptions::enabled, on);
@@ -1344,17 +1653,21 @@ void settings_map_section(HostView& view) {
     for (const auto& scale : kMapScales) {
         ImGui::BeginDisabled(map.fit && scale.value == &MapOptions::zoom);
         int value = map.*scale.value;
-        if (ImGui::SliderInt(scale.label, &value, scale.low, scale.high, "%d%%"))
+        if (settings_slider(scale.label, value, scale.low, scale.high, "%d%%"))
             ops::set_map_scale(host_ops(view), scale, value);
         ImGui::EndDisabled();
     }
     ImGui::SeparatorText("Markers");
-    if (ImGui::BeginTable("layers", 2)) {
+    float label_width = 0;
+    for (const auto& layer : kMapLayers) label_width = std::max(label_width, ImGui::CalcTextSize(layer.label).x);
+    const auto& style = ImGui::GetStyle();
+    const float cell = label_width + 2 * ImGui::GetFrameHeight() + style.ItemSpacing.x + style.ItemInnerSpacing.x + 2 * style.CellPadding.x;
+    if (ImGui::BeginTable("layers", ImGui::GetContentRegionAvail().x >= 2 * cell ? 2 : 1)) {
         for (const auto& layer : kMapLayers) {
             ImGui::TableNextColumn();
             GlobalMap::legend(layer);
             bool visible = map.*layer.visible;
-            if (ImGui::Checkbox(layer.label, &visible)) ops::set_map_option(host_ops(view), layer.visible, visible);
+            if (settings_toggle(layer.label, visible)) ops::set_map_option(host_ops(view), layer.visible, visible);
         }
         ImGui::EndTable();
     }
@@ -1362,8 +1675,18 @@ void settings_map_section(HostView& view) {
     ImGui::PopID();
 }
 
+std::string missing_model_text(const HostView& view) {
+#ifdef _WIN32
+    if (view.extra_forms && !view.extra_forms->loaded())
+        return std::string(kKuzuhamonFile.name) + ", the model of Kuzuhamon Maid Mode, is not here: she looks like Agumon. The check for updates "
+               "downloads it, or put the file from the release page beside DW4_PC.exe.";
+#else
+    (void)view;
+#endif
+    return {};
+}
+
 void settings_updates_section(HostView& view) {
-    if (!ImGui::CollapsingHeader("Updates")) return;
     bool enabled = view.settings.auto_update;
     if (ImGui::Checkbox("Automatic updates", &enabled)) ops::set_auto_update(host_ops(view), enabled);
     ImGui::TextWrapped("Check GitHub at startup. Verified updates install when you close the game.");
@@ -1371,14 +1694,45 @@ void settings_updates_section(HostView& view) {
     if (ImGui::Button("Check now")) view.updates.check();
     ImGui::EndDisabled();
     if (!view.test_run) ImGui::TextWrapped("%s", view.updates.status().c_str());
+    if (const auto text = missing_model_text(view); !text.empty()) ImGui::TextWrapped("%s", text.c_str());
 }
 
 // The comfort update's switches of one section (the table in comfort_options.hpp).
 static void comfort_checkboxes(HostView& view, ComfortPage page) {
     for (const auto& s : kComfortSwitches) {
         if (s.page != page) continue;
-        if (bool on = view.settings.comfort.*s.on; ImGui::Checkbox(s.label, &on)) ops::set_comfort(host_ops(view), s.on, on);
-        if (*s.note) ImGui::TextDisabled("%s", s.note);
+        if (bool on = view.settings.comfort.*s.on; settings_toggle(s.label, on)) ops::set_comfort(host_ops(view), s.on, on);
+        settings_help(s.note);
+    }
+}
+
+void settings_play_section(HostView&, bool online, const std::function<bool(const PlayRow&)>& shown, const std::function<const char*(const PlayRow&)>& lock,
+                           const std::function<void(const PlayRow&, bool)>& set) {
+    if (!shown || !lock || !set) return;
+    // Use the shared play table for every control, including future rows.
+    enum class Group { combat, travel, inventory };
+    const auto category = [](const PlayRow& row) {
+        if (row.on == &PlayOptions::fight_rules || row.on == &PlayOptions::aim_help ||
+            row.on == &PlayOptions::easy_specials || row.on == &PlayOptions::heal_technique) return Group::combat;
+        if (row.on == &PlayOptions::area_at_once || row.on == &PlayOptions::hole_services ||
+            row.on == &PlayOptions::lobby_digivolve || row.on == &PlayOptions::skip_film) return Group::travel;
+        return Group::inventory;
+    };
+    if (const char* reason = lock(kPlayRows[0])) ImGui::TextDisabled("%s", reason);
+    for (auto group : {Group::combat, Group::travel, Group::inventory}) {
+        if (group == Group::travel) ImGui::SeparatorText("Travel & digivolution");
+        if (group == Group::inventory) ImGui::SeparatorText("Menus & storage");
+        for (const auto& row : kPlayRows) {
+            if (category(row) != group || !play_visible(row, online)) continue;
+            const char* why = lock(row);
+            int choice = shown(row) ? 1 : 0;
+            ImGui::BeginDisabled(why != nullptr);
+            if (settings_choice(row.label, choice, row.names, 2)) set(row, choice == 1);
+            ImGui::EndDisabled();
+            if (why) settings_help((std::string(row.note) + " " + why).c_str());
+            else if (row.rule && !online) settings_help((std::string(row.note) + " From the next stage change.").c_str());
+            else settings_help(row.note);
+        }
     }
 }
 
@@ -1390,110 +1744,115 @@ void settings_travel_section(HostView& view, const std::function<std::string()>&
     ImGui::BeginDisabled(!open || !why.empty());
     if (ImGui::Button(kOpenTravel) && open) open();
     ImGui::EndDisabled();
-    if (!why.empty()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", why.c_str());
-    }
+    if (!why.empty()) ImGui::TextDisabled("%s", why.c_str());
     ImGui::PopTextWrapPos();
 }
 
-void settings_display_section(HostView& view) {
+void settings_hud_section(HostView& view) {
     auto& settings = view.settings;
-    if (ImGui::CollapsingHeader("Display", ImGuiTreeNodeFlags_DefaultOpen)) {
-#ifndef SDL_PLATFORM_ANDROID
-        // (Android: always the whole screen.)
-        if (ImGui::Checkbox("Fullscreen (F11)", &settings.fullscreen)) {
-            SDL_SetWindowFullscreen(view.window, settings.fullscreen);
-            view.settings_changed = true;
-        }
-#endif
-        {
-            // The menus' size (settings.ini ui_scale).
-            int choice = 0;
-            for (int i = 0; i < int(std::size(kUiScaleChoices)); ++i)
-                if (settings.ui_scale == kUiScaleChoices[i]) choice = i;
-            const float display_scale = view.window ? SDL_GetWindowDisplayScale(view.window) : 1.0f;
-#ifdef SDL_PLATFORM_ANDROID
-            const bool follow = true;
-#else
-            const bool follow = false;
-#endif
-            const std::string automatic =
-                "Automatic (" + std::to_string(int(std::lround(ui_scale_factor(0, display_scale, follow) * 100.0f))) + " %)";
-            if (ImGui::BeginCombo("Menu size", choice == 0 ? automatic.c_str() : (std::to_string(settings.ui_scale) + " %").c_str())) {
-                for (int i = 0; i < int(std::size(kUiScaleChoices)); ++i) {
-                    const std::string name = i == 0 ? automatic : std::to_string(kUiScaleChoices[i]) + " %";
-                    if (ImGui::Selectable(name.c_str(), i == choice) && i != choice) ops::set_ui_scale(host_ops(view), kUiScaleChoices[i]);
-                }
-                ImGui::EndCombo();
-            }
-        }
-        // (Every change through the ops: menu_ops.hpp, the console menu's too.)
-        if (bool on = settings.widescreen; ImGui::Checkbox("Widescreen (the 3D view fills wide windows, 2D stays 4:3)", &on))
-            ops::set_widescreen(host_ops(view), on);
-        {
-            // The HUD's Next LV line (hud_next_level.hpp; this machine's picture only).
-            const bool locked = view.next_level.known_missing().has_value();
-            ImGui::BeginDisabled(locked);
-            int mode = int(parse_next_level_mode(settings.next_level));
-            if (ImGui::Combo("Next level in the HUD", &mode, menu::kNextLevelNames, 3)) ops::set_next_level(host_ops(view), NextLevelMode(mode));
-            ImGui::EndDisabled();
-            ImGui::TextDisabled("%s", locked ? menu::kNextLevelLocked : "Next LV under each level in the HUD. Online: only while you play online.");
-        }
-        if (int look = int(parse_weapon_look(settings.weapon_preview)); ImGui::Combo(menu::kWeaponPreview, &look, menu::kWeaponLookNames, 3))
-            ops::set_weapon_preview(host_ops(view), WeaponLook(look));
-        ImGui::TextDisabled("%s", menu::kWeaponPreviewNote);
-        comfort_checkboxes(view, ComfortPage::screen);
-        if (bool on = settings.vsync; ImGui::Checkbox("VSync", &on)) ops::set_vsync(host_ops(view), on);
-        if (int fps = settings.fps_limit; ImGui::SliderInt("Frame limit", &fps, 0, 300, settings.fps_limit ? "%d fps" : "off"))
-            ops::set_frame_limit(host_ops(view), fps);
-        if (bool on = settings.smooth_motion; ImGui::Checkbox("Smooth motion above 60 fps", &on)) ops::set_smooth_motion(host_ops(view), on);
-        ImGui::SameLine();
-        ImGui::TextDisabled("(now %.0f fps)", g_menu_still ? 60.0 : view.present_interval > 0 ? 1.0 / view.present_interval : 0.0);
-        ImGui::TextDisabled("The game itself always runs at 60 updates per second.");
-        {
-            // (DW4_MENU_STILL: a fixed graph, test runs' pictures.)
-            static std::array<float, 240> still{};
-            if (g_menu_still) still.fill(1000.0f / 60.0f);
-            const auto& frame_times = g_menu_still ? still : view.frame_times;
-            float worst = 0, total = 0;
-            for (const float t : frame_times) {
-                worst = std::max(worst, t);
-                total += t;
-            }
-            char overlay[96];
-            std::snprintf(overlay, sizeof overlay, "avg %.2f ms  worst %.2f ms", total / float(frame_times.size()), worst);
-            ImGui::PlotLines("Frame time", frame_times.data(), int(frame_times.size()), g_menu_still ? 0 : int(view.frame_time_at % frame_times.size()),
-                             overlay, 0.0f, std::max(33.4f, worst), ImVec2(0, ui_px(48)));
-        }
-        const auto& sample_choices = menu::kMsaaValues;
-        const int offered = msaa_levels_offered();
-        int choice = 0;
-        for (int i = 0; i < offered; ++i)
-            if (settings.msaa >= sample_choices[i]) choice = i;
-        if (ImGui::Combo("Anti-aliasing (MSAA)", &choice, menu::kMsaaNames, offered)) ops::set_msaa(host_ops(view), sample_choices[choice]);
-        ImGui::TextDisabled("Anti-aliasing applies at the next start (now %dx).", view.samples > 1 ? view.samples : 0);
-#ifndef SDL_PLATFORM_ANDROID
-        static const int sizes[][2] = {{1280, 960}, {1440, 1080}, {1920, 1440}, {1280, 720}, {1920, 1080}, {2560, 1440}};
-        if (!settings.fullscreen) {
-            // The buttons wrap onto the next line instead of running past
-            // the window's edge.
-            const float line_end = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-            ImGui::TextUnformatted("Window size:");
-            for (const auto& size : sizes) {
-                const std::string label = std::to_string(size[0]) + "x" + std::to_string(size[1]);
-                const float button = ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-                if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + button <= line_end) ImGui::SameLine();
-                if (ImGui::SmallButton(label.c_str())) {
-                    SDL_SetWindowSize(view.window, size[0], size[1]);
-                    settings.width = size[0];
-                    settings.height = size[1];
-                    view.settings_changed = true;
-                }
-            }
-        }
-#endif
+    {
+        // The HUD's Next LV line (hud_next_level.hpp; this machine's picture only).
+        const bool locked = view.next_level.known_missing().has_value();
+        ImGui::BeginDisabled(locked);
+        int mode = int(parse_next_level_mode(settings.next_level));
+        if (settings_choice("Next level", mode, menu::kNextLevelNames, 3)) ops::set_next_level(host_ops(view), NextLevelMode(mode));
+        ImGui::EndDisabled();
+        if (locked) ImGui::TextDisabled("%s", menu::kNextLevelLocked);
+        else settings_help("Show Next LV under each level. Online shows it only while playing online.");
     }
+    if (int look = int(parse_weapon_look(settings.weapon_preview)); settings_choice(menu::kWeaponPreview, look, menu::kWeaponLookNames, 3))
+        ops::set_weapon_preview(host_ops(view), WeaponLook(look));
+    settings_help(menu::kWeaponPreviewNote);
+    comfort_checkboxes(view, ComfortPage::screen);
+}
+
+void settings_display_section(HostView& view, bool network) {
+    auto& settings = view.settings;
+#ifndef SDL_PLATFORM_ANDROID
+    // (Android: always the whole screen.)
+    if (ImGui::Checkbox("Fullscreen (F11)", &settings.fullscreen)) {
+        SDL_SetWindowFullscreen(view.window, settings.fullscreen);
+        view.settings_changed = true;
+    }
+#endif
+    {
+        // The menus' size (settings.ini ui_scale).
+        int choice = 0;
+        for (int i = 0; i < int(std::size(kUiScaleChoices)); ++i)
+            if (settings.ui_scale == kUiScaleChoices[i]) choice = i;
+        const float display_scale = view.window ? SDL_GetWindowDisplayScale(view.window) : 1.0f;
+#ifdef SDL_PLATFORM_ANDROID
+        const bool follow = true;
+#else
+        const bool follow = false;
+#endif
+        const std::string automatic =
+            "Automatic (" + std::to_string(int(std::lround(ui_scale_factor(0, display_scale, follow) * 100.0f))) + " %)";
+        settings_label("Menu size");
+        if (ImGui::BeginCombo("##scale", choice == 0 ? automatic.c_str() : (std::to_string(settings.ui_scale) + " %").c_str())) {
+            for (int i = 0; i < int(std::size(kUiScaleChoices)); ++i) {
+                const std::string name = i == 0 ? automatic : std::to_string(kUiScaleChoices[i]) + " %";
+                if (ImGui::Selectable(name.c_str(), i == choice) && i != choice) ops::set_ui_scale(host_ops(view), kUiScaleChoices[i]);
+            }
+            ImGui::EndCombo();
+        }
+    }
+    // (Every change through the ops: menu_ops.hpp, the console menu's too.)
+    if (bool on = settings.widescreen; ImGui::Checkbox("Widescreen", &on))
+        ops::set_widescreen(host_ops(view), on);
+    settings_help("Fill wide windows with the 3D view. The 2D picture stays 4:3.");
+    ImGui::SeparatorText("Motion");
+    if (bool on = settings.vsync; ImGui::Checkbox("VSync", &on)) ops::set_vsync(host_ops(view), on);
+    if (int fps = settings.fps_limit; settings_slider("Frame limit", fps, 0, 300, settings.fps_limit ? "%d fps" : "off"))
+        ops::set_frame_limit(host_ops(view), fps);
+    if (network && settings.fps_limit > 0 && settings.fps_limit < 30)
+        settings_help("The network session uses a 30 fps limit. Your lower limit applies offline.");
+    if (bool on = settings.smooth_motion; ImGui::Checkbox("Smooth motion above 60 fps", &on)) ops::set_smooth_motion(host_ops(view), on);
+    settings_help("The game itself always runs at 60 updates per second.");
+    ImGui::TextDisabled("Frame time (%.0f fps)", g_menu_still ? 60.0 : view.present_interval > 0 ? 1.0 / view.present_interval : 0.0);
+    {
+        // (DW4_MENU_STILL: a fixed graph, test runs' pictures.)
+        static std::array<float, 240> still{};
+        if (g_menu_still) still.fill(1000.0f / 60.0f);
+        const auto& frame_times = g_menu_still ? still : view.frame_times;
+        float worst = 0, total = 0;
+        for (const float t : frame_times) {
+            worst = std::max(worst, t);
+            total += t;
+        }
+        char overlay[96];
+        std::snprintf(overlay, sizeof overlay, "avg %.2f ms  worst %.2f ms", total / float(frame_times.size()), worst);
+        ImGui::SetNextItemWidth(-1);
+        ImGui::PlotLines("##frame_time", frame_times.data(), int(frame_times.size()), g_menu_still ? 0 : int(view.frame_time_at % frame_times.size()),
+                         overlay, 0.0f, std::max(33.4f, worst), ImVec2(0, ui_px(48)));
+    }
+    const auto& sample_choices = menu::kMsaaValues;
+    const int offered = msaa_levels_offered();
+    int choice = 0;
+    for (int i = 0; i < offered; ++i)
+        if (settings.msaa >= sample_choices[i]) choice = i;
+    if (settings_choice("Anti-aliasing (MSAA)", choice, menu::kMsaaNames, offered)) ops::set_msaa(host_ops(view), sample_choices[choice]);
+    ImGui::TextDisabled("Anti-aliasing applies at the next start (now %dx).", view.samples > 1 ? view.samples : 0);
+#ifndef SDL_PLATFORM_ANDROID
+    static const int sizes[][2] = {{1280, 960}, {1440, 1080}, {1920, 1440}, {1280, 720}, {1920, 1080}, {2560, 1440}};
+    if (!settings.fullscreen) {
+        // The buttons wrap onto the next line instead of running past
+        // the window's edge.
+        const float line_end = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        ImGui::TextUnformatted("Window size");
+        for (const auto& size : sizes) {
+            const std::string label = std::to_string(size[0]) + "x" + std::to_string(size[1]);
+            const float button = ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+            if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + button <= line_end) ImGui::SameLine();
+            if (ImGui::SmallButton(label.c_str())) {
+                SDL_SetWindowSize(view.window, size[0], size[1]);
+                settings.width = size[0];
+                settings.height = size[1];
+                view.settings_changed = true;
+            }
+        }
+    }
+#endif
 }
 
 namespace {
@@ -1510,11 +1869,6 @@ std::filesystem::path from_utf8(const char* text) {
 
 void settings_graphics_section(HostView& view, const TexturePackPanel& panel) {
     auto& settings = view.settings;
-    if (!ImGui::CollapsingHeader("Graphics", ImGuiTreeNodeFlags_DefaultOpen)) return;
-    if (view.menu_section == "Graphics") {
-        ImGui::SetScrollHereY(0.0f);
-        view.menu_section.clear();
-    }
     auto& g = settings.graphics;
     bool changed = false;
     const GlRenderer::Caps caps = view.renderer ? view.renderer->caps() : GlRenderer::Caps{};
@@ -1523,10 +1877,11 @@ void settings_graphics_section(HostView& view, const TexturePackPanel& panel) {
         static const char* names[] = {texture_quality_label(TextureQuality::original), texture_quality_label(TextureQuality::high),
                                       texture_quality_label(TextureQuality::ultra)};
         int value = int(g.texture_quality);
-        if (ImGui::Combo("Texture quality", &value, names, 3)) {
+        if (settings_choice("Texture quality", value, names, 3)) {
             g.texture_quality = TextureQuality(value);
             changed = true;
         }
+        settings_help("Original uses the game's textures. High and Ultra use a pack's 2x and 4x textures when available.");
         if (panel.loading) {
             ImGui::TextDisabled("Reading the texture pack folder %s ...", utf8(panel.folder).c_str());
         } else if (panel.pack) {
@@ -1534,12 +1889,9 @@ void settings_graphics_section(HostView& view, const TexturePackPanel& panel) {
             if (!index.error.empty())
                 ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "The texture pack is not used: %s", index.error.c_str());
             else if (index.textures.empty())
-                ImGui::TextDisabled("No texture pack in %s. Original shows the game's own textures; High and Ultra use a pack's "
-                                    "2x or 4x textures when there is one.",
-                                    utf8(panel.folder).c_str());
+                ImGui::TextDisabled("No texture pack in %s.", utf8(panel.folder).c_str());
             else
-                ImGui::TextDisabled("%s%s%zu pack textures (%s). Original shows the game's own textures; High and Ultra the pack's "
-                                    "2x or 4x level.",
+                ImGui::TextDisabled("%s%s%zu pack textures (%s).",
                                     index.name.c_str(), index.name.empty() ? "" : ": ", index.textures.size(),
                                     index.format == 2 ? "pack format 2" : "loose PNG / DDS files");
             // (Files for other devices, such as ASTC for phones: a note, not a fault.)
@@ -1560,34 +1912,34 @@ void settings_graphics_section(HostView& view, const TexturePackPanel& panel) {
                                       texture_filter_label(TextureFilter::aniso8),   texture_filter_label(TextureFilter::aniso16)};
         const int count = texture_filters_offered(caps);
         int value = std::min(int(g.texture_filter), count - 1);
-        if (ImGui::Combo("Texture filtering", &value, names, count)) {
+        if (settings_choice("Texture filtering", value, names, count)) {
             g.texture_filter = TextureFilter(value);
             changed = true;
         }
-        ImGui::TextDisabled("Bilinear samples the game's textures as the GameCube does (full size only). Trilinear gives them "
-                            "mipmaps (less shimmer on distant floors); anisotropic keeps surfaces at a slant sharp.%s",
-                            caps.anisotropic ? "" : " This GPU offers no anisotropic filtering.");
+        settings_help("Bilinear uses the original GameCube filter. Trilinear reduces shimmer. Anisotropic filtering keeps slanted surfaces sharp.");
+        if (!caps.anisotropic) ImGui::TextDisabled("Anisotropic filtering is unavailable on this GPU.");
     }
-    if (ImGui::SliderFloat("Mip LOD bias", &g.lod_bias, GraphicsOptions::kLodBiasMin, GraphicsOptions::kLodBiasMax, "%+.2f")) changed = true;
-    ImGui::TextDisabled("For mipmapped textures: below 0 sharper (may shimmer), above 0 softer.");
+    settings_label("Mip LOD bias");
+    if (ImGui::SliderFloat("##lod_bias", &g.lod_bias, GraphicsOptions::kLodBiasMin, GraphicsOptions::kLodBiasMax, "%+.2f")) changed = true;
+    settings_help("Below zero sharpens mipmapped textures and may cause shimmer. Above zero softens them.");
     {
         static const char* names[] = {sharpening_label(Sharpening::off), sharpening_label(Sharpening::low), sharpening_label(Sharpening::high)};
         int value = int(g.sharpening);
-        if (ImGui::Combo("Sharpening", &value, names, 3)) {
+        if (settings_choice("Sharpening", value, names, 3)) {
             g.sharpening = Sharpening(value);
             changed = true;
         }
-        ImGui::TextDisabled("Contrast adaptive sharpening of the game picture (not the menus).");
+        settings_help("Apply contrast adaptive sharpening to the game picture only.");
     }
     {
         static const char* names[] = {shadow_quality_label(ShadowQuality::original), shadow_quality_label(ShadowQuality::high),
                                       shadow_quality_label(ShadowQuality::ultra)};
         int value = int(g.shadow_quality);
-        if (ImGui::Combo("Shadow quality", &value, names, 3)) {
+        if (settings_choice("Shadow quality", value, names, 3)) {
             g.shadow_quality = ShadowQuality(value);
             changed = true;
         }
-        ImGui::TextDisabled("The resolution of the characters' shadow map (the game's own is 128 x 128).");
+        settings_help("The resolution of character shadows. Original uses 128 x 128.");
     }
     {
         const auto& sizes = menu::kTextureMemoryValues;
@@ -1602,20 +1954,21 @@ void settings_graphics_section(HostView& view, const TexturePackPanel& panel) {
                                other.c_str()};
         const int count = value < 0 ? 5 : 4;
         if (value < 0) value = 4;
-        if (ImGui::Combo("Texture memory", &value, names, count) && value < 4) {
+        if (settings_choice("Texture memory", value, names, count) && value < 4) {
             g.texture_memory_mb = sizes[value];
             changed = true;
         }
+        settings_help("When texture memory fills up, the least recently drawn textures make room.");
         if (view.renderer) {
             const auto s = g_menu_still ? GlRenderer::TextureStats{} : view.renderer->texture_stats();
             constexpr double mib = 1024.0 * 1024.0;
-            ImGui::TextDisabled("In use: %zu game textures (%.0f MiB), %zu pack textures (%.0f MiB)%s. The least recently drawn "
-                                "textures make room when this fills up.",
+            ImGui::TextDisabled("In use: %zu game textures (%.0f MiB), %zu pack textures (%.0f MiB)%s.",
                                 s.originals, double(s.original_bytes) / mib, s.replacements, double(s.replacement_bytes) / mib,
                                 s.pending ? ", more loading" : "");
         }
     }
     if (changed) ops::set_graphics(host_ops(view), g); // (clamped, the renderer's, settings.ini's)
+    ImGui::SeparatorText("Texture pack");
     // The pack folder (empty: mods/textures beside the program).
     {
         static char folder[1024]{};
@@ -1624,83 +1977,70 @@ void settings_graphics_section(HostView& view, const TexturePackPanel& panel) {
             const std::string text = utf8(settings.texture_pack);
             std::snprintf(folder, sizeof folder, "%s", text.c_str());
         }
-        ImGui::InputTextWithHint("Texture pack folder", "mods/textures", folder, sizeof folder);
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##texture_folder", "mods/textures", folder, sizeof folder);
         editing = ImGui::IsItemActive();
         if (ImGui::IsItemDeactivatedAfterEdit()) ops::set_texture_pack_folder(host_ops(view), from_utf8(folder), panel.reload);
+        settings_help("Pack folder with a dw4pack.tsv manifest and DDS files, or loose PNG / DDS files. See docs/TEXTURES.md.");
     }
     if (ImGui::Button("Reload texture pack") && panel.reload) panel.reload();
-    ImGui::SameLine();
-    if (bool on = settings.dump_textures; ImGui::Checkbox("Dump textures (to mods/dump/textures)", &on))
+    if (bool on = settings.dump_textures; settings_toggle("Dump textures (to mods/dump/textures)", on))
         ops::set_dump_textures(host_ops(view), on, panel.reload);
-    ImGui::TextDisabled("A pack is a folder with a dw4pack.tsv manifest and DDS files, or loose PNG / DDS files named ..._<16 hex "
-                        "digit hash>.png / .dds (docs/TEXTURES.md).");
     ImGui::PopTextWrapPos();
 }
 
 void settings_audio_section(HostView& view) {
-    if (ImGui::CollapsingHeader("Audio", ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (int volume = view.settings.volume; ImGui::SliderInt("Master volume", &volume, 0, 100, "%d%%")) ops::set_volume(host_ops(view), volume);
-        // (Under the master volume: the BGM, the sound effects and voices, the movies' sound.)
-        if (int volume = view.settings.music_volume; ImGui::SliderInt("Music", &volume, 0, 100, "%d%%"))
-            ops::set_music_volume(host_ops(view), volume);
-        if (int volume = view.settings.effects_volume; ImGui::SliderInt("Effects and voices", &volume, 0, 100, "%d%%"))
-            ops::set_effects_volume(host_ops(view), volume);
-        if (int volume = view.settings.movie_volume; ImGui::SliderInt("Movies", &volume, 0, 100, "%d%%"))
-            ops::set_movie_volume(host_ops(view), volume);
-    }
+    if (int volume = view.settings.volume; settings_slider("Master volume", volume, 0, 100, "%d%%")) ops::set_volume(host_ops(view), volume);
+    // (Under the master volume: the BGM, the sound effects and voices, the movies' sound.)
+    if (int volume = view.settings.music_volume; settings_slider("Music", volume, 0, 100, "%d%%"))
+        ops::set_music_volume(host_ops(view), volume);
+    if (int volume = view.settings.effects_volume; settings_slider("Effects and voices", volume, 0, 100, "%d%%"))
+        ops::set_effects_volume(host_ops(view), volume);
+    if (int volume = view.settings.movie_volume; settings_slider("Movies", volume, 0, 100, "%d%%"))
+        ops::set_movie_volume(host_ops(view), volume);
 }
 
 void settings_presence_section(HostView& view, const char* discord_status) {
     auto& settings = view.settings;
-#ifdef SDL_PLATFORM_ANDROID
-    // (Discord Rich Presence talks to the Discord desktop app: the PC's.)
-    const bool open = ImGui::CollapsingHeader("Name tags, achievements", ImGuiTreeNodeFlags_DefaultOpen);
-#else
-    const bool open = ImGui::CollapsingHeader("Name tags, Discord, achievements", ImGuiTreeNodeFlags_DefaultOpen);
-#endif
-    if (open) {
-        ImGui::PushTextWrapPos(0.0f);
-        // (LabelMode order: automatic, all, off.)
-        int mode = int(parse_label_mode(settings.overhead_labels));
-        if (ImGui::Combo("Name tags", &mode, menu::kLabelModeNames, IM_ARRAYSIZE(menu::kLabelModeNames)))
-            ops::set_label_mode(host_ops(view), LabelMode(mode));
-        const bool tags_off = LabelMode(mode) == LabelMode::off;
-        ImGui::BeginDisabled(tags_off);
-        if (bool on = settings.own_label; ImGui::Checkbox(menu::kOwnLabel, &on)) ops::set_own_label(host_ops(view), on);
-        ImGui::EndDisabled();
-        ImGui::TextDisabled("%s", tags_off ? menu::kOwnLabelLocked : menu::kOwnLabelNote);
-        if (int size = settings.label_scale; ImGui::SliderInt("Name tag size", &size, 50, 200, "%d%%")) ops::set_label_scale(host_ops(view), size);
-        if (bool on = settings.label_numbers; ImGui::Checkbox("HP / MP numbers on name tags", &on)) ops::set_label_numbers(host_ops(view), on);
-        ImGui::TextDisabled("Name, level, HP and MP over the players' Digimon (not in cutscenes, menus and loads).");
-        comfort_checkboxes(view, ComfortPage::name_tags);
+    // (LabelMode order: automatic, all, off.)
+    int mode = int(parse_label_mode(settings.overhead_labels));
+    if (settings_choice("Name tags", mode, menu::kLabelModeNames, IM_ARRAYSIZE(menu::kLabelModeNames)))
+        ops::set_label_mode(host_ops(view), LabelMode(mode));
+    const bool tags_off = LabelMode(mode) == LabelMode::off;
+    ImGui::BeginDisabled(tags_off);
+    if (bool on = settings.own_label; settings_toggle(menu::kOwnLabel, on)) ops::set_own_label(host_ops(view), on);
+    ImGui::EndDisabled();
+    if (tags_off) ImGui::TextDisabled("%s", menu::kOwnLabelLocked);
+    else settings_help(menu::kOwnLabelNote);
+    if (int size = settings.label_scale; settings_slider("Name tag size", size, 50, 200, "%d%%")) ops::set_label_scale(host_ops(view), size);
+    if (bool on = settings.label_numbers; settings_toggle("HP / MP numbers on name tags", on)) ops::set_label_numbers(host_ops(view), on);
+    settings_help("Display numbers during play, hidden in cutscenes, menus and loading screens.");
+    comfort_checkboxes(view, ComfortPage::name_tags);
+    ImGui::SeparatorText("Activity");
 #ifndef SDL_PLATFORM_ANDROID
-        if (bool on = settings.discord; ImGui::Checkbox("Discord Rich Presence", &on)) ops::set_discord(host_ops(view), on);
-        ImGui::SameLine();
-        ImGui::TextDisabled("(%s)", discord_status);
-        ImGui::TextDisabled("Shows your form, level, area and difficulty in Discord while the Discord app runs.");
+    if (bool on = settings.discord; settings_toggle("Discord Rich Presence", on)) ops::set_discord(host_ops(view), on);
+    settings_help("Share your form, level, area and difficulty while the Discord app runs.");
+    ImGui::TextDisabled("%s", discord_status);
 #else
-        (void)discord_status;
+    (void)discord_status;
 #endif
-        if (bool on = settings.achievements; ImGui::Checkbox("Achievements", &on)) ops::set_achievements(host_ops(view), on);
-        ImGui::SameLine();
-        if (bool on = settings.achievement_popups; ImGui::Checkbox("Unlock notices", &on)) ops::set_achievement_popups(host_ops(view), on);
-        if (bool on = settings.net_indicator; ImGui::Checkbox("Network indicator in online sessions", &on)) ops::set_net_indicator(host_ops(view), on);
-        ImGui::TextDisabled("Ping and input delay in the lower left corner while you play online (details in F1 > Online).");
-        if (bool on = settings.follow_popup; ImGui::Checkbox("Ask to follow the party leader", &on)) ops::set_follow_popup(host_ops(view), on);
-        ImGui::TextDisabled("A question when your party's leader leaves the lobby. Off: join on the Party page or with /follow.");
-        ImGui::PopTextWrapPos();
-    }
+    if (bool on = settings.achievements; settings_toggle("Achievements", on)) ops::set_achievements(host_ops(view), on);
+    if (bool on = settings.achievement_popups; settings_toggle("Unlock notices", on)) ops::set_achievement_popups(host_ops(view), on);
+    ImGui::SeparatorText("Online");
+    if (bool on = settings.net_indicator; settings_toggle("Network indicator", on)) ops::set_net_indicator(host_ops(view), on);
+    settings_help("Show ping and input delay in the lower left corner. See F1 > Online for details.");
+    if (bool on = settings.follow_popup; settings_toggle("Ask to follow the party leader", on)) ops::set_follow_popup(host_ops(view), on);
+    settings_help("Ask when the party leader leaves the lobby. If disabled, join on the Party page or use /follow.");
 }
 
 void settings_chat_section(HostView& view) {
     auto& settings = view.settings;
-    if (!ImGui::CollapsingHeader("Online chat")) return;
     ImGui::PushTextWrapPos(0.0f);
     int box = 0;
     for (int i = 0; i < 4; ++i)
         if (settings.chat_box == menu::kChatBoxWords[i]) box = i;
-    if (ImGui::Combo("Chat box", &box, menu::kChatBoxNames, 4)) ops::set_chat_box(host_ops(view), menu::kChatBoxWords[box]);
-    ImGui::TextDisabled("Off: the lines still go into the chat log.");
+    if (settings_choice("Chat box", box, menu::kChatBoxNames, 4)) ops::set_chat_box(host_ops(view), menu::kChatBoxWords[box]);
+    settings_help("When the box is hidden, messages still appear in the chat log.");
     {
         int fade = 0;
         const int n = int(std::size(menu::kChatFadeValues));
@@ -1708,17 +2048,16 @@ void settings_chat_section(HostView& view) {
             if (menu::kChatFadeValues[i] == settings.chat_fade) fade = i;
         const char* names[] = {"5 s", "10 s", "15 s", "20 s", "30 s", "Always"};
         static_assert(std::size(names) == std::size(menu::kChatFadeValues));
-        if (ImGui::Combo("Line time", &fade, names, n)) ops::set_chat_fade(host_ops(view), menu::kChatFadeValues[fade]);
+        if (settings_choice("Line time", fade, names, n)) ops::set_chat_fade(host_ops(view), menu::kChatFadeValues[fade]);
     }
-    if (bool on = settings.chat_timestamps; ImGui::Checkbox("Timestamps", &on)) ops::set_chat_timestamps(host_ops(view), on);
-    ImGui::SameLine();
-    if (bool on = settings.chat_name_colours; ImGui::Checkbox("Name colours", &on)) ops::set_chat_name_colours(host_ops(view), on);
-    if (bool on = settings.chat_hide_in_scenes; ImGui::Checkbox("Hide in scenes", &on)) ops::set_chat_hide_in_scenes(host_ops(view), on);
-    ImGui::SameLine();
-    if (bool on = settings.chat_system_lines; ImGui::Checkbox("Join and leave lines", &on)) ops::set_chat_system_lines(host_ops(view), on);
-    if (bool on = settings.chat_global; ImGui::Checkbox("Global chat", &on)) ops::set_chat_global(host_ops(view), on);
-    ImGui::TextDisabled("Lines everyone online reads (/g). Off: hidden here, /g refused.");
-    if (int size = settings.chat_scale; ImGui::SliderInt("Chat text size", &size, 100, 200, "%d%%")) ops::set_chat_scale(host_ops(view), size);
+    if (bool on = settings.chat_timestamps; settings_toggle("Timestamps", on)) ops::set_chat_timestamps(host_ops(view), on);
+    if (bool on = settings.other_looks; settings_toggle("Looks of other players", on)) ops::set_other_looks(host_ops(view), on);
+    if (bool on = settings.chat_name_colours; settings_toggle("Name colours", on)) ops::set_chat_name_colours(host_ops(view), on);
+    if (bool on = settings.chat_hide_in_scenes; settings_toggle("Hide in scenes", on)) ops::set_chat_hide_in_scenes(host_ops(view), on);
+    if (bool on = settings.chat_system_lines; settings_toggle("Join and leave lines", on)) ops::set_chat_system_lines(host_ops(view), on);
+    if (bool on = settings.chat_global; settings_toggle("Global chat", on)) ops::set_chat_global(host_ops(view), on);
+    settings_help("Everyone online can read global messages (/g). Turning this off disables sending and receiving them.");
+    if (int size = settings.chat_scale; settings_slider("Chat text size", size, 100, 200, "%d%%")) ops::set_chat_scale(host_ops(view), size);
 #ifndef SDL_PLATFORM_ANDROID
     {
         const int n = int(std::size(menu::kChatKeyNames));
@@ -1726,7 +2065,8 @@ void settings_chat_section(HostView& view) {
         for (int i = 0; i < n; ++i)
             if (SDL_GetScancodeFromName(menu::kChatKeyNames[i]) == settings.chat_key) key = i;
         const char* own = SDL_GetScancodeName(settings.chat_key);
-        if (ImGui::BeginCombo("Chat key", key >= 0 ? menu::kChatKeyNames[key] : (own && *own ? own : "?"))) {
+        settings_label("Chat key");
+        if (ImGui::BeginCombo("##chat_key", key >= 0 ? menu::kChatKeyNames[key] : (own && *own ? own : "?"))) {
             for (int i = 0; i < n; ++i)
                 if (ImGui::Selectable(menu::kChatKeyNames[i], i == key)) ops::set_chat_key(host_ops(view), SDL_GetScancodeFromName(menu::kChatKeyNames[i]));
             ImGui::EndCombo();
@@ -1765,8 +2105,9 @@ void settings_keyboard_section(HostView& view) {
         ImGui::TextDisabled("Click a key to change it, right-click to clear it.");
         ImGui::TextDisabled("As on the GameCube the main stick walks, the D-pad and the C-stick move the");
         ImGui::TextDisabled("quick panels' cursor (L / R), the main stick and the D-pad move menu cursors.");
-        ImGui::TextDisabled("D-pad left / right changes weapons, down opens the lobby's fast travel.");
-        ImGui::TextDisabled("Chips return to the Device Folder.");
+        ImGui::PushTextWrapPos(0.0f);
+        for (const char* note : {kWeaponBindHelp, kBuffBindHelp, kRapidBindHelp}) ImGui::TextDisabled("%s", note);
+        ImGui::PopTextWrapPos();
         if (const char* clash = chat_key_clash(settings)) {
             const char* key = SDL_GetScancodeName(settings.chat_key);
             ImGui::TextDisabled("Online, %s opens the chat line, not %s (Settings > Online chat).", key ? key : "?", clash);
@@ -1874,9 +2215,9 @@ void settings_controllers_section(HostView& view) {
             int gc = settings.gamecube_layout == GameCubeLayout::bindings ? 1 : 0;
             if (ImGui::Combo("GameCube controller", &gc, menu::kGameCubeNames, 2))
                 ops::set_gamecube_layout(host_ops(view), gc ? GameCubeLayout::bindings : GameCubeLayout::original);
-            int menu = settings.menu_buttons == MenuButtons::bindings ? 1 : 0;
-            if (ImGui::Combo("Menu buttons", &menu, menu::kMenuButtonNames, 2))
-                ops::set_menu_buttons(host_ops(view), menu ? MenuButtons::bindings : MenuButtons::layout);
+            int menu = int(settings.menu_buttons);
+            if (ImGui::Combo("Menu buttons", &menu, menu::kMenuButtonNames, int(std::size(menu::kMenuButtonNames))))
+                ops::set_menu_buttons(host_ops(view), MenuButtons(menu));
             prompt_text_disabled("This menu and the online screens: {OK} confirms, {BACK} goes back.");
 #ifndef SDL_PLATFORM_ANDROID
             int wii = settings.wii_driver == WiiDriver::on ? 1 : settings.wii_driver == WiiDriver::off ? 2 : 0;
@@ -1895,8 +2236,9 @@ void settings_controllers_section(HostView& view) {
         ImGui::TextDisabled("Click an input and press a controller button or trigger; right-click clears.");
 #endif
         ImGui::TextDisabled("The left stick is the main stick (walks), the right stick the C-stick.");
-        ImGui::TextDisabled("D-pad left / right changes weapons, down opens the lobby's fast travel.");
-        ImGui::TextDisabled("Chips return to the Device Folder.");
+        ImGui::PushTextWrapPos(0.0f);
+        for (const char* note : {kWeaponBindHelp, kBuffBindHelp, kRapidBindHelp}) ImGui::TextDisabled("%s", note);
+        ImGui::PopTextWrapPos();
         // The names of the inputs: the prompts' family when it is a pad,
         // else the first pad's.
         PadFamily binding_family = view.prompt_family();
@@ -2026,13 +2368,23 @@ TouchRect touch_menu_rect(float width, float height, float below) {
     return r;
 }
 
-void draw_touch_menu_button(HostView& view) {
-    if (!view.touch_ui || !view.window) return;
+void draw_touch_menu_button(HostView& view, bool rapid) {
+    if (!view.touch_ui || !view.window) {
+        view.touch_rapid = {};
+        return;
+    }
+    if (!rapid || view.show_menu || view.unfocused || view.results.open()) {
+        rapid = false;
+        view.touch_rapid = {};
+    }
     const auto now = std::chrono::steady_clock::now();
     const double since = std::chrono::duration<double>(now - view.last_touch).count();
     float alpha = 1.0f;
-    if (!view.show_menu) {
-        if (since >= kTouchButtonSeconds + 0.5) return;
+    if (!view.show_menu && !view.touch_rapid.held()) {
+        if (since >= kTouchButtonSeconds + 0.5) {
+            view.touch_rapid = {};
+            return;
+        }
         if (since > kTouchButtonSeconds) alpha = float(1.0 - (since - kTouchButtonSeconds) / 0.5);
     }
     const ImVec2 size = ImGui::GetIO().DisplaySize;
@@ -2047,6 +2399,26 @@ void draw_touch_menu_button(HostView& view) {
     const float cx = (r.x0 + r.x1) * 0.5f, cy = (r.y0 + r.y1) * 0.5f, w = side * 0.5f, gap = side * 0.17f, thick = std::max(2.0f, side * 0.07f);
     for (int i = -1; i <= 1; ++i)
         draw->AddLine(ImVec2(cx - w * 0.5f, cy + gap * float(i)), ImVec2(cx + w * 0.5f, cy + gap * float(i)), IM_COL32(240, 242, 248, a(0.95f)), thick);
+
+    // A held button stays visible. Its only effect is the same local flag
+    // as the bound key, so all weapon timings and panel checks still apply.
+    if (!rapid) return;
+    const auto box = view.touch_rapid.position(size.x, size.y, r);
+    if (!box) return;
+    view.zones.report(HudZone::touch_menu, {box->x0, box->y0, box->x1, box->y1});
+    const float d = box->x1 - box->x0;
+    const bool held = view.touch_rapid.held();
+    const ImVec2 tl(box->x0, box->y0), br(box->x1, box->y1);
+    const auto ink = IM_COL32(175, 242, 255, a(0.98f));
+    draw->AddRectFilled(tl, br, held ? IM_COL32(9, 94, 128, a(.95f)) : IM_COL32(13, 26, 39, a(.80f)), .18f * d);
+    draw->AddRect(tl, br, ink, .18f * d, 0, std::max(1.f, .035f * d));
+    for (float dx : {.27f, .52f}) {
+        const float x = tl.x + d * dx;
+        draw->AddTriangleFilled({x, tl.y + d * .16f}, {x + d * .21f, tl.y + d * .32f}, {x, tl.y + d * .48f}, ink);
+    }
+    const float font = .27f * d;
+    const float label = ImGui::GetFont()->CalcTextSizeA(font, d, 0.f, "Rapid").x;
+    draw->AddText(ImGui::GetFont(), font, {tl.x + (d - label) * .5f, tl.y + .56f * d}, ink, "Rapid");
 }
 
 // ---------------------------------------------------------------- display rate, lifecycle

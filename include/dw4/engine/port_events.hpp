@@ -95,6 +95,19 @@ struct PortEvent {
         // port_enemy names, none that /spawn made; nothing for poison, which
         // has no owner. The results after a boss (src/game/run_tracker.hpp).
         damage_dealt,
+        // slot has the additional form for the first time (offline and LAN: its
+        // own story has finished Normal): at the load of a save without her
+        // progress, or at the stage load after the end of the story. value: its
+        // UNIQUE as int32. The host's notice (src/game/form_notice.hpp).
+        extra_form_unlocked,
+        // Net wallet credit from a pickup, reward or sale. Transfers do not count.
+        gear_restored, // value: number of missing pieces, extra: form
+        bits_earned,
+        pickup_banked, // value: bank count, text: item name
+        bits_stowed,   // value: amount put away on departure
+        // A on a local option. slot: player (-1 at the title), value:
+        // game_options::Key, extra: step. The host alone owns the values.
+        option_changed,
     };
     Kind kind{};
     std::int32_t slot = -1;

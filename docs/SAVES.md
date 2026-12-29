@@ -179,7 +179,7 @@ save stays the original GCI bytes):
 | `saves/profile.dat` (next to the program) | the local achievements, their counters and the Digimon Lexicon (text, written through `.tmp` with a `.bak`; a version keeps the lines it does not know); offline unlocks stay on this PC |
 | `saves/states/state<N>.dw4state` | save states (snapshot at the stage load plus the input since; its version below) |
 | `saves/backups/` (beside the save) | the copy taken before a GC save import, and before a cloud backup download replaces the save |
-| `saves/online/<account>/online_card.dat` (next to the program) | the crash-recovery copy of an online room's memory card A (the card itself is in memory, built from the server's answer; this file is written at every save and never read for play), with `online_card.state` (the revision it was built from, play time, a save the server has not confirmed yet) and `backups/` (a cache replaced after a conflict) |
+| `saves/online/<account>/online_card.dat` (next to the program) | the crash-recovery copy of an online room's memory card A (the card itself is in memory, built from the server's answer; this file is written at every save and never read for play), with `online_card.state` (the revision it was built from, play time, a save the server has not confirmed yet) and `backups/` (a cache replaced after a conflict). It is box 1's; boxes 2 to 4 have the same files in `box2/`, `box3/` and `box4/` below it (release 0.4.0) |
 | `saves/online/<account>.token` | a remembered online login (DPAPI, this Windows user only) |
 
 A save state file is version 2, as in 0.3.1. 0.3.2 writes version 3 only for
@@ -196,13 +196,32 @@ state of 0.3.2 can end otherwise in 0.3.3, and one of 0.3.3 in 0.3.2, when a win
 opened in the very step in which a model ended (0.3.3 thaws its action). The arrival point is 100 + the place's id
 (`lobby_travel.cpp`): the ids are part of the format and never used twice.
 
+From 0.5.0 a state with an offline Randomizer bond change during the stage
+uses file version 4. F1 can change a bond between two steps without a
+controller press. After the frame number comes the count (u32), then one
+entry for each change, in order. Each entry holds the number of completed
+steps (u32), the seed (u32), rules (u8) and options (u32). A change at the
+end of the log applies after replaying the last step. F9 uses the recorded
+run even if the player subsequently changed the bond on disk. Stages
+without changes continue to use file version 2 or 3.
+
+The enclosed stage snapshot has its own version. Snapshot 50 replaces
+the old repeated seed and mode fields with one seed, rules and options
+in the order above. After the loading and play bytes a u32 length is
+reserved for a later timed run. This version accepts only zero length
+and difficulty 0 to 2. Versions 43 to 49 still read as the original
+table shuffle with the exact entrance rule of the save. Online snapshots
+of version 50 and tick states of version 50001 admit only a valid world,
+without character options. LAN 54 shares the host's whole offline run.
+
 ### Online character and cloud backup (server)
 
 The online play ([DEVELOPMENT.md](DEVELOPMENT.md#online-server-dw4online)) keeps its save on the server
-and apart from the local one: an account's **online character** is one
-3316-byte character record (the layout below) with a revision. The server
-reads the same bytes as the game (golden vectors from `src/save_data.cpp`);
-the character starts from zero and is never
+and apart from the local one: an account's **online character** (from release
+0.4.0 up to four, "Several online characters" below) is one 3316-byte
+character record (the layout below) with a revision. The server reads the same
+bytes as the game (golden vectors from `src/save_data.cpp`); a character starts
+from zero and is never
 read from or written to `savedata.dat`. The **cloud backup** is a private
 copy of the local save, uploaded and downloaded by the player at any time:
 the GCI bytes of `savedata.dat` (90176 bytes, or the bare 90112-byte file),
@@ -213,17 +232,37 @@ used for achievements.
 In the game client (docs/SEAMLESS.md 9): an online room plays from a virtual
 memory card in memory (its crash-recovery copy
 `saves/online/<account>/online_card.dat` is never read for play), built from
-the online character when the room is entered (the record in box 0, card B absent; no
-online character: an empty card and the original new game). It goes up to
+the online character when the room is entered (the record in its box's place on
+the card, card B absent; no online character: an empty card and the original
+new game). It goes up to
 the server when the save room writes it, at every stage change and when the
 member leaves the room; a save made elsewhere meanwhile is never
 overwritten (the game says so and loads the server's character). F1 > Saves >
 Cloud backup uploads and downloads the local save outside rooms (a download
 copies the current save to `backups/` first).
 
-An online account has the four boxes of a card (docs/SEAMLESS.md 9.1). A
+An online account has the four boxes of a card (docs/SEAMLESS.md 9.1, 9.3). A
 record always travels whole, in the layout below, on entering a room as in
 every upload.
+
+**Several online characters** (release 0.4.0). An account has the four boxes
+of a memory card, as many of them open as the server allows, one
+to four. A character has a number of its own that never changes and is never
+given again; box and number together name it in every request
+(`data/online/characters.json`), so a late save never lands in the character
+that took its box over. The record's `UNIQUE` does not tell characters apart.
+
+| Thing | Where |
+| --- | --- |
+| The card file and its state | `saves/online/<account>/` for box 1 (the files of the releases before go on), `saves/online/<account>/box<N>/` for box N |
+| The number in the state file | `character=<number>`; without the line (a file from before 0.4.0) it is box 1's character |
+| A save the server has not confirmed (`pending=1`) | uploaded at the next *Play* for **every** box, not only the one that is played; when its character is gone or was replaced, it is kept in that box's `backups/` |
+| The virtual card | holds only the character that is played, in its box's place |
+| Unsent achievements and counters | `saves/profile.dat` and the unsent list keep each one's character number |
+
+The visit's box never changes: another character means going offline first.
+When another device of the account plays another character, this game ends its
+visit; what it had not saved yet stays with its character and goes up later.
 
 ## Importing GC saves
 
@@ -262,10 +301,10 @@ Before writing, `import_save` copies the current save to
 `<save folder>/backups/<name>-YYYYMMDD-HHMMSS<ext>` (a GCI folder store:
 `<root>/backups`). A character already called in the running session is not
 changed; the game reads the card again at the next Call Digimon or save.
-Since 0.3.2 a box that holds the extra form (Kuzuhamon Maid Mode) is refused
-before anything is written, unless the build plays that form offline
-(development builds with its model): such a box would be locked here and would
-keep the whole slot out of a LAN game. The file's other boxes can be chosen.
+A box of the online character (a kept copy of its card) with progress of the
+additional form (Kuzuhamon Maid Mode) is refused before anything is written while
+its own story has not finished Normal; the file's other boxes can be chosen. An
+offline box brings its block along (below).
 
 User side: F1 menu, Saves tab (file dialog, preview, a box choice and a
 target box per source box, target slot A / B, "Import the chosen boxes" /
@@ -383,6 +422,52 @@ equipped, bits 12-15 kind (+8), bits 16-19 rank (+0x18; a disk's count),
 bits 20-30 value (+0x14). Weapons and armor1 use every field, armor2 has no
 rank, chips only record/flag/kind. This is `ItemDevice::pack`.
 
+## The additional form (PC, from 0.4.0)
+
+Offline and on LAN a character has Kuzuhamon Maid Mode once BASE_FLAG[406] of its
+own record is set. Daemon's last hit script sets 406 + DIFFICULTY (stagBS06), no
+script clears it, and the save room's copies for the difficulties do not touch it,
+so it means "has finished Normal" in the Hard and Very Hard stories too. The
+record says it, never a setting or the machine: `GameSystem::apply_record` at the
+load, `Engine::grant_story_forms` at a live stage load for a story that ends in the
+running game (player 1's flags are the common ones; the other players keep their
+own). A LAN game reads every record from the same cards, so all machines agree. A
+save state with an active or trained form but without the flag loses it
+(`Engine::check_story_forms`). Online only the server's grant counts.
+
+The record in the box is always one that the original can play. While she is the
+form in use it shows the character as its original form with the highest level
+(`GameSystem::original_form`: its own level, the same share of HP and MP, and a
+weapon it can hold). Her values stand in a block behind the record, in the 4876
+bytes of the box the original does not use (`src/save_forms.cpp`):
+
+| Offset (from 3316) | Field |
+| --- | --- |
+| 0 / 4 / 6 / 7 | `DW4K`, version (u16, 1), form (u8, 16), in use (u8) |
+| 8 / 12 / 16 | UNIQUE, level, EXP |
+| 20 / 56 | 9 weapon skills, 11 boosts |
+| 100 / 104 | sum of PLAYERNAME, sum of the record without BASE_FLAG, FLAGFOLDER, COUNTER and bytes 0-3 |
+| 108 | HP, MHP, MP, MMP while in use |
+| 124 / 136 | power sockets (3), equipped devices (u64, bit n: device n) |
+| 144 | sum of the words 0-143 |
+
+- *In use* counts only while the sum of the record is still the one it was
+  written with. Another program that played the character on leaves another
+  record: then the form played there goes on and she waits at the Digi-Lab.
+- The original writes a record's fields into the box it read and keeps the rest,
+  so the block comes back from a GameCube. The port up to 0.3.2 clears the box it
+  saves into and leaves the file's header alone. So bytes 0x1800-0x1A57 of the
+  8 KB header, behind the comment, the banner and the icon, hold a copy of the
+  four blocks (`DW4K`, version, then 4 x 148 bytes; for a box without one 0 and the
+  sum of its record). `settle_forms` puts a missing block back when the UNIQUE and
+  the name fit and the box was written since, at every card read and import, and
+  brings the copy up to date at every write.
+- A block that is damaged, belongs to another character or stands in a box without
+  the flag is not read. It never makes a save unreadable.
+- A save without her stays byte for byte what the original writes, the header too.
+- The online character's card keeps its own layout (`DW4F`, 100 bytes, only from
+  the server). A box with an offline block is never uploaded.
+
 ## Randomizer bond (PC option)
 
 The randomizer's seed and modes ([PLAYER_GUIDE.md](PLAYER_GUIDE.md#randomizer-rebalancing-and-cheats)) belong to a save, not
@@ -405,11 +490,27 @@ the F1 menu set to play the original game), and
 [character_1A2B3C4D]
 name=TAI
 seed=20261029
-drops=true
-enemies=each
+rules=2
+options=281
+drops=off
+enemies=wave
 zones=dungeons
 zone_rule=2
 ```
+
+This example uses Full. In 0.5.0 a new bond uses `rules=2` and an
+`options` bit mask. Light (265) gives each place its own loot, draws
+one enemy family per wave and chooses three start weapons. Full (281)
+also rearranges the dungeon entrances. The weapons are rolled only at
+creation. The card stores the three records normally, so calling a box
+or changing the bond never replaces existing equipment.
+
+The two version numbers mean different things. `zone_rule` belongs to the
+entrance table alone. A file without `rules` and `options` uses Randomizer
+rules 1, including its whole-table loot shuffle and its old entrance table.
+The new writer keeps the old enemy and entrance keys and writes `drops=off`
+so older releases keep those two options and give ordinary loot. Unknown
+rules or bits are reported and left untouched on disk.
 
 When player 1's character changes at the character select (a new game or a
 called box) the bond of its UNIQUE applies. A new game without one (the
@@ -422,5 +523,6 @@ with seed 0. Test runs bind every character to `DW4_RANDOMIZER` unless
 `DW4_RANDOMIZER_BIND=new`. Two characters can share a
 UNIQUE only when they were made in the same frame (the same value for every
 player made then); they then share the bond, which is the session's anyway.
-Online sessions use the host's settings and bind nothing (the online save is
-separate).
+Online sessions keep the character's own starting weapons and use the
+host's world rules for loot, enemies and entrances. They do not read or
+write an offline bond.
