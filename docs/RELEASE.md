@@ -1,5 +1,9 @@
 # Releases: the Windows zip and the Android APK
 
+**This is how the original project makes its releases.** This fork publishes
+the Windows zip from a tag, with its own version of `release.yml`:
+[PUBLISHING.md](PUBLISHING.md).
+
 One release number, one commit, one protocol: a DW4_PC release is the Windows
 package and the Android APK (AYN Thor), built from the same clean commit. The
 script `scripts/release.ps1` on the owner's PC checks both packages, signs the

@@ -1697,7 +1697,7 @@ screen looks as before. A server can also close the boxes above 1 for a while:
 their characters stay as they are.
 
 **The server's website** (its address is in the notes of each release on the
-[Releases page](https://github.com/Dekirai/DW4_PC/releases); log in with the
+[Releases page](https://github.com/pedroafabri/DW4_PC/releases); log in with the
 same account) shows the server's news, the patch notes of every release, the
 leaderboards, the online achievements, the open instances and the public
 profiles (`/u/<name>`: the online character with every form and its stats,
@@ -2616,7 +2616,7 @@ moving an extracted folder. With an `.rvz` the game uses the converted
 **"Windows protected your PC", or an antivirus program blocks DW4_PC.exe.** The
 program is not code-signed, so Windows does not know it yet. Choose *More
 info* > *Run anyway*. Download the game only from the
-[Releases page](https://github.com/Dekirai/DW4_PC/releases); if your antivirus
+[Releases page](https://github.com/pedroafabri/DW4_PC/releases); if your antivirus
 program still quarantines that file,
 [report it](../README.md#reporting-problems).
 

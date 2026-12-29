@@ -5,11 +5,18 @@ from your own disc image, without an emulator, and adds widescreen, high frame
 rates, modern controllers, fast loading, GameCube save import and an online
 world. An Android version runs on the AYN Thor handheld.
 
-**[Download the latest release](https://github.com/Dekirai/DW4_PC/releases)** ·
+**[Download the latest release](https://github.com/pedroafabri/DW4_PC/releases)** ·
 [Player guide](docs/PLAYER_GUIDE.md) ·
 [Troubleshooting](docs/PLAYER_GUIDE.md#troubleshooting) ·
 [Report a problem](#reporting-problems) ·
 [Discord](https://discord.gg/Ge6Csp2qrq)
+
+> [!NOTE]
+> This is a fork of [Dekirai/DW4_PC](https://github.com/Dekirai/DW4_PC) with its
+> own Windows releases for playing offline and over LAN: quest forms and LAN
+> saves for every player ([what is new](https://github.com/pedroafabri/DW4_PC/releases)). Its releases
+> do not connect to the online server, and there is no Android version. Please do
+> not report problems of this fork to the original project.
 
 > [!IMPORTANT]
 > You need your own copy of the game: the USA disc (game ID `GDJEB2`). This
@@ -48,7 +55,7 @@ bugs. Please [report them](#reporting-problems).
 
 ## Install and play
 
-1. Open the [Releases page](https://github.com/Dekirai/DW4_PC/releases). Under
+1. Open the [Releases page](https://github.com/pedroafabri/DW4_PC/releases). Under
    *Assets* of the newest release, download
    `DW4_PC-<version>-windows-x64.zip` (not *Source code*).
 2. Extract it into a folder of its own, for example `C:\Games\DW4_PC`. Do not

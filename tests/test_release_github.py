@@ -115,7 +115,7 @@ class Workflow(unittest.TestCase):
     def test_its_rules(self):
         text = read('.github', 'workflows', 'release.yml')
         uses = re.findall(r'uses: (\S+)(.*)', text)
-        self.assertEqual(len(uses), 6)
+        self.assertEqual(len(uses), 4)
         for action, comment in uses:
             self.assertRegex(action, r'^actions/[a-z-]+@[0-9a-f]{40}$')
             self.assertRegex(comment, r'^ # v\d+\.\d+\.\d+$')
@@ -123,13 +123,14 @@ class Workflow(unittest.TestCase):
         self.assertNotIn('secrets.', text)
         self.assertNotIn('pull_request', text)
         # Only the job without the repository's code may write.
-        build, draft = text.split('\n  draft:\n')
+        build, publish = text.split('\n  publish:\n')
         self.assertNotIn(': write', build)
-        self.assertNotIn('checkout@', draft)
-        self.assertNotIn('scripts/', draft)
-        self.assertIn('--draft --verify-tag', draft)
+        self.assertNotIn('checkout@', publish)
+        self.assertNotIn('scripts/', publish)
+        self.assertIn('--latest --verify-tag', publish)
+        self.assertIn("if: github.ref_type == 'tag'", publish)
         # The line at the end of the text: the owner's PC writes the same one (test_release_run.py), the player guide names it.
-        self.assertIn(r"printf '\nBuilt by GitHub from commit %s: %s\n'", draft)
+        self.assertIn(r"printf '\nBuilt by GitHub from commit %s: %s\n'", publish)
         self.assertIn('Built by GitHub from commit', ' '.join(read('docs', 'PLAYER_GUIDE.md').split()))
         self.assertEqual(build.count('persist-credentials: false'), build.count('checkout@'))
 

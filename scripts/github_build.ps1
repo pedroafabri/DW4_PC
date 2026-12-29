@@ -14,6 +14,9 @@
   -Part android: DW4_PC-<release>-android-arm64-unsigned.apk. Nobody can install it: the owner's PC adds the model and
      signs it (scripts/release.ps1 -FromGitHub).
 
+  -NoPins (this fork's releases, docs/PUBLISHING.md) builds without server pins: the game plays offline and over LAN only.
+  -Repository <owner/name> is where the published Windows game looks for its updates; without it, it never does.
+
   -DepsDir names third-party sources that are there already (a PC without network); GitHub always fetches them.
   -Offline lets Gradle download nothing.
 
@@ -26,12 +29,16 @@ param(
     # The MSVC toolset of the release (docs/RELEASE.md, "The compiler").
     [ValidatePattern('^\d+\.\d+$')][string]$VcToolset = '14.44',
     [ValidateRange(1, 64)][int]$Jobs = 4,
+    [switch]$NoPins,
+    [ValidatePattern('^([A-Za-z0-9-]+/[A-Za-z0-9._-]+)?$')][string]$Repository = '',
     [string]$DepsDir = '',
     [switch]$Offline
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $build = Join-Path $root 'build\github'
+. (Join-Path $PSScriptRoot 'release_notes.ps1')
+if ($NoPins -and $Part -ne 'windows') { throw '-NoPins builds the Windows zip only' }
 $Output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 New-Item -ItemType Directory -Force -Path $build, $Output | Out-Null
 function Write-Utf8([string]$Path, [string]$Text) { [IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false))) }
@@ -55,15 +62,19 @@ if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$release") {
 }
 $notes = Join-Path $root "docs\changelog\$release.txt"
 if ($env:GITHUB_REF_TYPE -eq 'tag' -and -not (Test-Path -LiteralPath $notes)) { throw "docs/changelog/$release.txt is missing" }
+if (Test-Path -LiteralPath $notes) {
+    $problem = Get-ChangelogHeadProblem ([IO.File]::ReadAllText($notes)) $release
+    if ($problem) { throw "docs/changelog/$release.txt: $problem" }
+}
 
 # The pins: public values, in every published program. Without them the game would refuse every server.
-$pins = if ($env:DW4_ONLINE_PINS) { @($env:DW4_ONLINE_PINS -split ',') } else {
+$pins = if ($NoPins) { @() } elseif ($env:DW4_ONLINE_PINS) { @($env:DW4_ONLINE_PINS -split ',') } else {
     $file = Join-Path $root 'local\online_pins.txt'
     if (-not (Test-Path -LiteralPath $file)) { throw 'no server pins: DW4_ONLINE_PINS (GitHub: the repository variable) or local/online_pins.txt' }
     @(Get-Content -LiteralPath $file | Where-Object { $_ -notmatch '^\s*#' })
 }
 $pins = @($pins | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-if ($pins.Count -ne 2 -or $pins[0] -ceq $pins[1] -or @($pins | Where-Object { $_ -cnotmatch '^[A-Za-z0-9+/]{43}=$' }).Count -gt 0) {
+if (-not $NoPins -and ($pins.Count -ne 2 -or $pins[0] -ceq $pins[1] -or @($pins | Where-Object { $_ -cnotmatch '^[A-Za-z0-9+/]{43}=$' }).Count -gt 0)) {
     throw "DW4_ONLINE_PINS must hold two different pins (base64 SHA-256, 44 characters each, a comma between); it holds $($pins.Count)"
 }
 $pinsFile = Join-Path $build 'online_pins.txt'
@@ -92,7 +103,7 @@ if ($Part -eq 'windows') {
     if (-not $vsRoot) { throw 'Visual Studio C++ tools were not found' }
     $vsCMake = Join-Path $vsRoot 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
     $tests = Join-Path $build 'tests'
-    $common = @('-DDW4_ONLINE_DEV=OFF', '-DDW4_ONLINE_REQUIRE_PINS=ON', '-DDW4_ONLINE_PINS=', "-DDW4_ONLINE_PINS_FILE=$($pinsFile.Replace('\', '/'))",
+    $common = @('-DDW4_ONLINE_DEV=OFF', "-DDW4_ONLINE_REQUIRE_PINS=$(if ($NoPins) { 'OFF' } else { 'ON' })", '-DDW4_ONLINE_PINS=', "-DDW4_ONLINE_PINS_FILE=$($pinsFile.Replace('\', '/'))",
         "-DDW4_PC_COMMIT=$commit", '-DDW4_EMBED_KUZUHAMON=OFF', '-DDW4_GHOST_PROBE=OFF') + $sources
     # The tests in a build of their own, as scripts/release.ps1 does it.
     $quote = { param([string]$Value) '"' + $Value + '"' }
@@ -111,8 +122,9 @@ if ($Part -eq 'windows') {
     $record['Tests'] = [string]@($text | Where-Object { $_ -match 'tests passed' })[-1]
     Invoke-Tool 'the Windows zip' {
         $global:LASTEXITCODE = 0
+        $pinned = if ($NoPins) { @{ NoPins = $true } } else { @{ PinsFile = $pinsFile } }
         & (Join-Path $PSScriptRoot 'package_windows.ps1') -Version $release -BuildDirectory (Join-Path $build 'package') -OutputDirectory $Output `
-            -PinsFile $pinsFile -VcToolset $VcToolset -Jobs $Jobs -Force -CMakeArgs ($sources + @("-DDW4_PC_COMMIT=$commit", '-DDW4_EMBED_KUZUHAMON=OFF'))
+            @pinned -VcToolset $VcToolset -Jobs $Jobs -Force -CMakeArgs ($sources + @("-DDW4_PC_COMMIT=$commit", "-DDW4_PC_REPOSITORY=$Repository", '-DDW4_EMBED_KUZUHAMON=OFF'))
     }
     if (Test-Path -LiteralPath $notes) { Copy-Item -LiteralPath $notes -Destination (Join-Path $Output 'NOTES.txt') -Force }
 } else {

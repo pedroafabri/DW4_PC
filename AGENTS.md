@@ -3,10 +3,14 @@
 This is a native C++20 port effort with an original-asset walking preview and workbench.
 Keep all source code, identifiers, comments, documentation, README content,
 commit messages and application text in English, as requested by the owner.
-Do not use GitHub Actions. The owner disabled hosted workflows to avoid consuming
-the account's Actions minutes. Build, test and package locally. Do not add,
-restore, enable or dispatch hosted workflows unless the owner explicitly changes
-this instruction. Ordinary source commits and pushes remain authorized.
+This is a fork (pedroafabri/DW4_PC). Its owner publishes releases with one GitHub
+Actions workflow, .github/workflows/release.yml: a tag v<release> builds, tests
+and publishes the Windows zip (docs/PUBLISHING.md). Add no other hosted workflow
+unless the owner asks. Tests with game data run locally, never on GitHub.
+Every new version needs a short changelog, docs/changelog/<release>.txt: a few
+bullets on what players notice, no internals. The workflow refuses a tag without
+it. The fork numbers its own releases from 1.0.0; never push the original
+project's tags to it.
 The online server is a separate project in its own repository. Do not add server
 code, database scripts, deployment files or operating details here; what a client
 must send, expect or compute belongs here (docs/DEVELOPMENT.md, "Online server").

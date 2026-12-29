@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Builds, tests, packages and publishes a release of this repository on GitHub (docs/PUBLISHING.md).
+Builds and tests a release of this repository with the game data, then pushes its tag: GitHub publishes it (docs/PUBLISHING.md).
 
 .DESCRIPTION
 The release is the commit that is checked out: its number is DW4_PC_RELEASE in CMakeLists.txt, its notes are
@@ -49,7 +49,9 @@ if ($changes.Count -gt 0) { throw "Commit or remove these first:`n$($changes -jo
 $commit = [string](Invoke-Git rev-parse HEAD)
 $notesPath = Join-Path $root "docs\changelog\$release.txt"
 if (-not (Test-Path -LiteralPath $notesPath)) { throw "The release notes are missing: docs\changelog\$release.txt" }
-$notes = Set-ChangelogDate ([System.IO.File]::ReadAllText($notesPath)) $release (Get-Date)
+$notes = [System.IO.File]::ReadAllText($notesPath)
+$notesProblem = Get-ChangelogHeadProblem $notes $release
+if ($notesProblem) { throw "docs\changelog\$release.txt: $notesProblem" }
 if (-not $GameData) {
     $discs = @(Get-ChildItem -Path (Join-Path $root 'dist\DW4_PC\*') -Include '*.iso', '*.gcm', '*.rvz' -File -ErrorAction SilentlyContinue)
     if ($discs.Count -ne 1) { throw 'Name the disc image for the tests: -GameData <file>.' }
@@ -106,14 +108,14 @@ if ($DryRun) {
     return
 }
 
-# 6. Publish: the branch, the tag, then the release with its files.
-Write-Host "Ready to push $branch and $tag to $repository and publish the release $release."
+# 6. Publish: the branch and the tag. The tag starts .github/workflows/release.yml, which builds the public code again and
+# makes the release with these notes.
+Write-Host "Ready to push $branch and $tag to $repository. GitHub then publishes the release $release."
 if (-not $Yes -and (Read-Host 'Publish it for everyone? Type yes') -ne 'yes') {
     Write-Host "Not published. The package: $zip"
     return
 }
 if (-not $tagCommit) { Invoke-Git tag -a $tag -m "DW4_PC $release" $commit | Out-Null }
 Invoke-Git push origin "HEAD:refs/heads/$branch" "refs/tags/$tag" | Out-Host
-& gh release create $tag $zip "$zip.sha256" --repo $repository --verify-tag --latest --title "DW4_PC $release" --notes-file $notesOut
-if ($LASTEXITCODE -ne 0) { throw "The tag is pushed, the release is not there yet. Run the script again." }
-Write-Host "Published: https://github.com/$repository/releases/tag/$tag"
+Write-Host "GitHub builds it now: https://github.com/$repository/actions"
+Write-Host "Then it is here: https://github.com/$repository/releases/tag/$tag"

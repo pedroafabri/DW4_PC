@@ -35,16 +35,16 @@ original `main.dol` and game data: the original `be*` managers, their
 messenger, the embedded Lua 4 stage scripts and the Alchemy (IGB) scene graphs
 run natively. No emulator, recompiled PowerPC code or original executable
 bytes are part of this repository. Users supply their own copy of the game.
-Builds and tests run locally; GitHub Actions is disabled (see
-[Local validation](#local-validation)).
+Builds and tests run locally; GitHub Actions only publishes this fork's
+releases ([PUBLISHING.md](PUBLISHING.md), [Local validation](#local-validation)).
 
 **It is not yet a complete or 1:1 playable reconstruction.** The game is
 playable from a new game to the cleared game (automated story runs, also
 without test cheats, see [ORIGINAL_BASELINE.md](ORIGINAL_BASELINE.md)), but
 smaller managers are still missing.
 
-Contributor rules (English everywhere, no game data in Git, no hosted
-workflows, the validation expected per change) are in
+Contributor rules (English everywhere, no game data in Git, one hosted
+workflow, the validation expected per change) are in
 [AGENTS.md](../AGENTS.md).
 
 ## Reconstruction status
