@@ -1,0 +1,15 @@
+Changelog (dd.mm.yyyy) - DW4_PC 0.4.0
+
+The first release of this fork, made from DW4_PC 0.3.3. It is made for playing alone, together on one PC and over LAN:
+it does not connect to the online server. Every machine of a LAN game needs this release (LAN version 1052).
+
+## New
+* A quest that rewards a new Digimon gives every player of the game one, not only player 1. Each player gets the one the
+  quest has for their own Rookie with the most EXP. This is always on.
+* LAN games keep the progress of all four players. Everyone brings their own save and gets it back when they leave the
+  LAN game: slot A is the host's save, slot B a guest's own.
+
+## Good to know
+* Save in the save room before you leave a LAN game. What was saved goes back to your own save file when you leave, so
+  after a crash the last session's saves are missing.
+* The game updates itself from this fork's releases. Extract this one over your old folder: saves and settings stay.

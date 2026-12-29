@@ -2,7 +2,10 @@ param(
     [ValidateSet('Debug', 'Release', 'RelWithDebInfo')][string]$Configuration = 'Release',
     [switch]$CoreOnly,
     [switch]$Package,
-    [ValidateRange(1,64)][int]$Jobs = 4
+    [ValidateRange(1,64)][int]$Jobs = 4,
+    # The user's disc image for the tests that play the original data (else what the build folder has).
+    [string]$GameData,
+    [ValidateRange(1,64)][int]$TestJobs = 1
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -29,11 +32,13 @@ if (-not (Test-Path -LiteralPath $cmakeExe)) { $cmakeExe = (Get-Command cmake -E
 $ctestExe = Join-Path (Split-Path $cmakeExe) 'ctest.exe'
 $buildDirectory = Join-Path $projectRoot "build\$Configuration"
 $buildApp = if ($CoreOnly) { 'OFF' } else { 'ON' }
-& $cmakeExe -S $projectRoot -B $buildDirectory -G Ninja "-DCMAKE_BUILD_TYPE=$Configuration" "-DDW4_BUILD_APP=$buildApp"
+$configure = @('-S', $projectRoot, '-B', $buildDirectory, '-G', 'Ninja', "-DCMAKE_BUILD_TYPE=$Configuration", "-DDW4_BUILD_APP=$buildApp")
+if ($GameData) { $configure += "-DDW4_TEST_DATA=$((Resolve-Path -LiteralPath $GameData).ProviderPath)" }
+& $cmakeExe @configure
 if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed.' }
 & $cmakeExe --build $buildDirectory --parallel $Jobs
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
-& $ctestExe --test-dir $buildDirectory --output-on-failure
+& $ctestExe --test-dir $buildDirectory --output-on-failure -j $TestJobs
 if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
 if ($Package) {
     # (Exactly the release layout: what an earlier -Package put there and the layout no longer has goes; saves and settings stay.)
