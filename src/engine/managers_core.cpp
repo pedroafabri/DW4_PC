@@ -4,6 +4,7 @@
 #include "dw4/animation_math.hpp"
 #include "dw4/engine/gekko_math.hpp"
 #include "dw4/engine/lobby_travel.hpp"
+#include "dw4/engine/shop_keeper.hpp"
 #include "dw4/engine/save_menu.hpp"
 #include "dw4/engine/state_archive.hpp"
 #include "dw4/igb_document.hpp"
@@ -1172,6 +1173,10 @@ bool StageCtlManager::command(Engine& engine, Ram&, std::string_view command, Pa
             engine.messenger().send(engine, "SOUND", std::nullopt, -1, "SESTOP", stop);
             engine.messenger().send(engine, "SOUND", std::nullopt, -1, "ENVSTOP", stop);
             std::string target(packet.string(0));
+            // The digivolution film ends in the Central Area, but the one the
+            // Shop Keeper's Digi-Lab started leads back to him.
+            if (engine.stage_name() == "stagml14" && shop_keeper::came_from(engine) && travel::part_of(target) == travel::Part::central)
+                target = travel::part_stage(travel::Part::terminal);
             // Randomizer: a shuffled dungeon entrance (or its way back) leads
             // to its new stage and player point (SETGENERATEPOS came first).
             // (Round I1b: a GO's departure sends I<1> after the stage, the
@@ -3319,6 +3324,9 @@ std::optional<Mat4> PlayerPointManager::point_matrix(int group, int player) cons
 
 bool PlayerPointManager::command(Engine&, Ram&, std::string_view command, Packet& packet) {
     if (command == "SETGENERATEPOS") {
+        // (stagML14's scripts send everybody to the Central Area's point 3;
+        // through the Shop Keeper's Digi-Lab the point stays his.)
+        if (stage_ == "stagml14" && point_no_ == travel::kFirstPoint + shop_keeper::kPlace) return true;
         if (!packet.ints.empty()) point_no_ = packet.ints[0];
         return true;
     }

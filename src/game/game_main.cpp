@@ -3591,8 +3591,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
                     stats.level = std::clamp(std::atoi(level), 1, 999);
                     const std::size_t form = std::size_t(std::clamp(stats.species, 0, int(player.base_level.size()) - 1));
                     player.base_level[form] = stats.level;
-                    const int below = stats.level - 1;
-                    stats.exp = (below + 140) * below * below + below * 200;
+                    stats.exp = dw4::engine::GameSystem::level_start_exp(stats.level);
                     player.base_exp[form] = stats.exp;
                     player.hp = 0;
                     sys->recalc_player(engine, 0);
@@ -5178,7 +5177,8 @@ int run(const Options& options, dw4::game::Settings& settings) {
                 for (std::size_t i = 0; i < (one_pad ? 1u : 4u); ++i) {
                     auto& sample = pads[i];
                     const bool rapid = (sample.buttons & dw4::game::kRapidHeld) != 0;
-                    sample.buttons &= ~dw4::game::kRapidHeld;
+                    if (sample.buttons & dw4::game::kTurnHeld) dw4::game::turn_in_place(sample, engine, one_pad ? own_slot() : int(i));
+                    sample.buttons &= ~(dw4::game::kRapidHeld | dw4::game::kTurnHeld);
                     if (!modern) {
                         sample.buttons &= ~(dw4::pad_button::buffs | dw4::pad_button::heal_technique);
                         combat_pads[i] = {};
@@ -5947,6 +5947,9 @@ int run(const Options& options, dw4::game::Settings& settings) {
                     view.window_pads.open[i] = net.active() || online ? i == 0 && dw4::game::game_window_open(engine, own_slot())
                                                                       : dw4::game::game_window_open(engine, int(i));
             if (steps > 0 && (label_rule().mode != dw4::game::LabelMode::off || trace_labels || view.arrows_on())) labels.capture(engine, own_slot());
+            if (steps > 0 && view.marks_on())
+                view.marks.capture(engine, view.slots, view.comfort(&dw4::game::ComfortOptions::enemy_hp),
+                                   view.comfort(&dw4::game::ComfortOptions::aim_line));
             if (discord) {
                 discord->configure(options.smoke_frames ? true : settings.discord, settings.discord_client_id);
                 const auto activity = presence_activity();
@@ -6206,7 +6209,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
                     const ImVec2 at = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
                     view.zones.report(zone, {at.x, at.y, at.x + size.x, at.y + size.y});
                 };
-                if (title_driver.covering()) view.minimap.hide();
+                if (title_driver.covering() || !scene.panes.empty()) view.minimap.hide();
                 else view.minimap.draw(engine, own_slot(), present_remote, settings.minimap, wide, height, dw4::game::results_part(view.results));
                 view.zones.report(dw4::game::HudZone::minimap, view.minimap.box());
                 // The way into the lobby fast travel, once after the update.
@@ -6608,6 +6611,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
                 // Overhead name tags over the picture, under the menus, and
                 // the arrows to team mates clear of every overlay.
                 dw4::game::draw_tags(view, scene);
+                dw4::game::draw_party_panes(scene);
                 dw4::game::report_game_zones(view.zones, engine, dw4::game::hud_frame(scene), view.weapon_window.open());
                 view.zones.report(dw4::game::HudZone::results, view.results.box(dw4::game::hud_frame(scene)).value_or(dw4::game::HudBox{}));
                 // (Not beside an online question in the middle of the screen.)

@@ -37,7 +37,7 @@ void check(bool ok, const std::string& what) {
 bool near(float a, float b, float e = 1e-3f) { return std::fabs(a - b) <= e; }
 
 // NEXTEXP (combat.cpp, 80370DBC): the cumulative EXP that reaches level + 1.
-std::int64_t nextexp(std::int64_t level) { return level >= 999 ? 0 : (level + 140) * level * level + level * 200; }
+std::int64_t nextexp(std::int64_t level) { return level >= 999 ? 0 : dw4::engine::GameSystem::level_end_exp(int(level)); }
 
 engine::GameSystem::Stats stats_at(int level, int exp) {
     engine::GameSystem::Stats s;
@@ -51,7 +51,7 @@ engine::GameSystem::Stats stats_at(int level, int exp) {
 void amounts() {
     // A player who just reached the level (the EXP of NEXTEXP of the level below).
     const auto fresh = [](int level) { return stats_at(level, int(nextexp(level - 1))); };
-    check(next_level_text(fresh(1)) == "Next LV: 341", "level 1: 341 to level 2 (" + next_level_text(fresh(1)) + ")");
+    check(next_level_text(fresh(1)) == "Next LV: 255", "level 1: 255 to level 2 (" + next_level_text(fresh(1)) + ")");
     check(next_level_amount(fresh(2)) == std::to_string(nextexp(2) - nextexp(1)), "level 2");
     check(next_level_amount(fresh(50)) == "21411", "level 50: 21411 (" + next_level_amount(fresh(50)) + ")");
     check(next_level_amount(fresh(998)) == "3264519", "level 998: the largest step, 7 digits (" + next_level_amount(fresh(998)) + ")");
@@ -145,7 +145,7 @@ void menu_foot_box() {
 
 void modes() {
     check(parse_next_level_mode("off") == NextLevelMode::off && parse_next_level_mode("Everywhere") == NextLevelMode::everywhere &&
-              parse_next_level_mode("online") == NextLevelMode::online && parse_next_level_mode("bogus") == NextLevelMode::online,
+              parse_next_level_mode("online") == NextLevelMode::online && parse_next_level_mode("bogus") == NextLevelMode::everywhere,
           "mode names");
     for (const auto mode : {NextLevelMode::off, NextLevelMode::online, NextLevelMode::everywhere})
         check(parse_next_level_mode(next_level_mode_name(mode)) == mode, "mode names round trip");

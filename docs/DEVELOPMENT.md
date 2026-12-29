@@ -422,6 +422,8 @@ player's quick panel flag).
 
 - `DW4_GOD` keeps players alive, `DW4_ONE_HIT` makes player hits defeat their
   target, `DW4_INFINITE_MP` keeps MP full.
+- `DW4_WEAPON=n` (a record of the weapon table) replaces the first weapon a
+  new player starts with.
 - `DW4_DEVICES=type:record:rank:value,...`, `DW4_DISKS=record:count,...` and
   `DW4_BITS=n`, `DW4_XDATA=n`, `DW4_LEVEL=n` and `DW4_FORMS=species,...` fill a
   new player's folders, level and forms; `DW4_BOXES=n` sets how many loot
@@ -731,6 +733,35 @@ input. The words to wait for in a client's output:
   does not show says `(hidden)`, with the mark over it or not (a window open
   on the player's side: the mark alone).
 
+### This fork's changes to the game (after 1.0.0)
+
+`GameSystem::level_end_exp` holds the whole level curve (levels 1 to 15 a
+quarter cheaper, then the original's steps); nothing else repeats the formula.
+`skill_chance` (combat.cpp) eases skills below 10, `experience_up` gives
+everybody the defeating player's share. The Save Keeper at the gate is
+`gate_keeper.hpp`: a spare `n_digilfm` of stagML11, his talk as native demo
+records, his way back as a lobby travel place. The Shop Keeper beside him is
+`shop_keeper.hpp`: his list is SUBWND program 14 (`subwnd_shops.cpp`), the
+shops are the original programs 1 to 10. `Engine::load_shop_parts` registers
+what stagML11 lacks (the stock and appraisal tables, `j_shback`, `j_shbase`,
+`j_shwin`, with the scenes of their layer groups WN02 and WN03, without which
+the models run but are not drawn) from stagML12's and stagML13's packages when
+he is placed. While
+the list or a shop out of it runs, `SubWindowManager::shops_row_` holds its
+row. The card stage and the digivolution film return to him by the player
+point. ctest `first_changes` holds them all.
+
+Turning in place: `ModelCtrlManager::update_player` and `fight::steer` read the
+C-stick (`fight::turn_stick`, never online). The rate `fight::kTurnInPlace`
+itself marks a turn under way. The button "Turn in place" is the host's alone:
+`turn_in_place` (`pad_helper.hpp`) moves the walking stick into the C-stick
+before the pads are sent or recorded.
+
+The party's menus: offline and on LAN, START with two or more players opens an
+own window (the online ones, SEAMLESS.md 5.3) under the original program's
+pause (`SubWindowManager::party_open`). `party_panes.hpp` renders the picture
+once for each local player with his view slot and draws them side by side. `data/online/staff_golden.txt` follows the curve.
+
 ### Next LV in the HUD
 
 `hud_next_level.hpp` (0.2.6): "Next LV: <amount>" under each visible panel's
@@ -739,8 +770,8 @@ level, that panel's player's EXP still needed (the status window's rule:
 into a copy of the presented list right after each panel's level digits
 (`NumberCtrlManager::geometry_node("lvnm", slot)`), in the game's NORMAL font
 (`game_font.hpp`), never into the engine's list.
-Play: `settings.ini [hud] next_level` (`next_level_mode.hpp`; online by
-default, F1 > Display "Next level in the HUD"; the row is locked when the
+Play: `settings.ini [hud] next_level` (`next_level_mode.hpp`; everywhere by
+default since this fork's 1.1.0, F1 > Display "Next level in the HUD"; the row is locked when the
 font lacks a glyph of the line, `NextLevelHud::known_missing`, checked every
 picture). Test runs: `DW4_NEXT_LEVEL=off|online|everywhere` (default off, so
 the reference pictures stay); `DW4_DRAW_DUMP` lists the engine's list,
@@ -761,6 +792,11 @@ switch on. ctest `comfort_*` holds the rules.
 - **Charge bar** (`hud_charge_bar.hpp`, `DW4_CHARGE_BAR=1`): the charge of a
   held attack, read after the step from the player model's sequence and wait
   (`SQ_ATCK1`: `Atck02` charging, `Atck03` full) and its action's "WAIT" timer.
+- **Enemies' HP bars and the laser sight** (`combat_marks.hpp`,
+  `DW4_ENEMY_HP=1`, `DW4_AIM_LINE=1`): read from the models after the step,
+  drawn by the host over the picture under the name tags, hidden behind the
+  scenery by the tags' own depth read. The line starts where the pistols'
+  attack places `x_100gunv01` and goes through `fight::aim`, as the shot does.
 - **Arrows to team mates** (`team_arrows.hpp`, `DW4_TEAM_ARROWS=1`): drawn by
   the host over the picture from the name tags' own labels (`OverheadLabels`),
   so they know nobody the tags do not. `edge_marker` finds the place at the

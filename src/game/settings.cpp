@@ -55,6 +55,7 @@ const std::array<KeyInfo, kPadKeyCount> kKeys{{
     {"C-stick right", "cstick_right", PadGroup::c_stick, Channel::c_stick, pad_direction::positive_x, {SDL_SCANCODE_KP_6}},
     {"Cast buffs", "cast_buffs", PadGroup::buttons, Channel::button, pad_button::buffs, {}},
     {"Rapid attack (hold)", "rapid_attack", PadGroup::buttons, Channel::button, kRapidHeld, {}},
+    {"Turn in place (hold)", "turn_in_place", PadGroup::buttons, Channel::button, kTurnHeld, {SDL_SCANCODE_LCTRL}},
 }};
 
 // Before the separate D-pad and C-stick inputs, [keyboard] / [gamepad] "up",
@@ -167,7 +168,7 @@ const std::array<std::array<PadInput, Settings::kKeysPerButton>, kPadKeyCount> k
     {{{B::button, SDL_GAMEPAD_BUTTON_DPAD_LEFT}}},
     {{{B::button, SDL_GAMEPAD_BUTTON_DPAD_RIGHT}}},
     {}, {}, {}, {},
-    {}, {}, // Cast buffs and rapid attack have no default binding.
+    {}, {}, {}, // Cast buffs, rapid attack and turn in place (the right stick does it) have no default binding.
 }};
 
 const char* pad_key_name(PadKey key) { return kKeys[std::size_t(key)].name; }
@@ -482,6 +483,10 @@ Settings Settings::parse(IniFile document) {
     settings.label_scale = std::clamp(ini.get_int("hud", "label_scale", settings.label_scale), 50, 200);
     settings.label_numbers = ini.get_bool("hud", "label_numbers", settings.label_numbers);
     settings.next_level = next_level_mode_name(parse_next_level_mode(ini.get_or("hud", "next_level", settings.next_level)));
+    // (Up to 1.0.0 "online" was the default and stands in every file those
+    // versions wrote, though this fork has no online play. A file without
+    // 1.1.0's enemy_hp is one of them: it takes the new default, once.)
+    if (settings.next_level == "online" && !ini.get("hud", "enemy_hp")) settings.next_level = "everywhere";
     settings.weapon_preview = weapon_look_name(parse_weapon_look(ini.get_or("hud", "weapon_preview", settings.weapon_preview)));
     for (const auto& s : kComfortSwitches) settings.comfort.*s.on = ini.get_bool(s.section, s.key, settings.comfort.*s.on);
     settings.travel_hint_shown = ini.get_bool("gameplay", "travel_hint_shown", settings.travel_hint_shown);

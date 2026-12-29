@@ -453,13 +453,15 @@ void gesture_buttons() {
     check(ui.all.size() == 12 && ui.wheel[0].id == 128 && ui.wheel[0].grey == kGestureBooster, "offline or LAN does not lose a wheel assignment");
 }
 
-// settings.ini [hud] next_level (the HUD's Next LV line): online when the
+// settings.ini [hud] next_level (the HUD's Next LV line): everywhere when the
 // key is absent, every value through the op, store and parse again, any
 // case, an unknown word falls back to the default.
 void next_level_setting() {
     auto s = Settings::parse(dw4::IniFile::parse(""));
-    check(s.next_level == "online", "next_level: online when absent");
-    check(parse_next_level_mode(s.next_level) == NextLevelMode::online, "next_level: the default parses as online");
+    check(s.next_level == "everywhere", "next_level: everywhere when absent");
+    check(parse_next_level_mode(s.next_level) == NextLevelMode::everywhere, "next_level: the default parses as everywhere");
+    check(Settings::parse(dw4::IniFile::parse("[hud]\nnext_level=online\n")).next_level == "everywhere", "next_level: 1.0.0's default is carried over");
+    check(Settings::parse(dw4::IniFile::parse("[hud]\nnext_level=online\nenemy_hp=true\n")).next_level == "online", "next_level: a choice of 1.1.0 stays");
     for (const NextLevelMode mode : {NextLevelMode::off, NextLevelMode::everywhere, NextLevelMode::online}) {
         bool changed = false;
         Recorder fx;
@@ -472,7 +474,7 @@ void next_level_setting() {
         check(parse_next_level_mode(again.next_level) == mode && again.next_level == next_level_mode_name(mode), "next_level: round trip");
     }
     check(Settings::parse(dw4::IniFile::parse("[hud]\nnext_level=Everywhere\n")).next_level == "everywhere", "next_level: any case");
-    check(Settings::parse(dw4::IniFile::parse("[hud]\nnext_level=sometimes\n")).next_level == "online", "next_level: an unknown word");
+    check(Settings::parse(dw4::IniFile::parse("[hud]\nnext_level=sometimes\n")).next_level == "everywhere", "next_level: an unknown word");
     check(Settings::parse(dw4::IniFile::parse("[hud]\nnext_level=off\n")).next_level == "off", "next_level: off");
     // Where it shows: off never, online only with the online rules, everywhere always.
     check(!next_level_shown(NextLevelMode::off, true) && !next_level_shown(NextLevelMode::online, false) &&

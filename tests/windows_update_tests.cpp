@@ -171,7 +171,8 @@ struct Installation {
     Installation() {
         check(fs::create_directory(root), "fresh test folder");
         for (const auto* folder : {"saves", "lang/de", "mods"}) fs::create_directories(root / folder);
-        for (const auto* file : {"DW4_PC.exe", "README.md", "settings.ini", "saves/save", "mods/my-mod", "lang/de/game.tsv"})
+        for (const auto* file : {"DW4_PC.exe", "README.md", "settings.ini", "saves/save", "mods/my-mod", "lang/de/game.tsv",
+                                 "Digimon World 4 (USA).iso"})
             write(root / file, "original");
     }
     Installation(const Installation&) = delete;
@@ -210,6 +211,7 @@ void apply(const Files& files) {
     const auto old_id = image_id(root);
     game.update(files);
     check(image_id(root) != old_id, "stale download can detect an installation change");
+    check(read(root / "Digimon World 4 (USA).iso") == "original", "the disc image beside the game stays");
     check(read(root / "settings.ini") == "original" && read(root / "saves/save") == "original" && read(root / "mods/my-mod") == "original",
           "settings, saves and mods preserved");
     for (const auto& [name, content] : files) check(read(root / name) == content, "new package installed");
@@ -267,7 +269,7 @@ void leftovers(const Files& files) {
     check(read(root / kGame) == mock_exe() && read(folder("previous-0.2.9-5") / kGame) == "original again", "next free name");
     check(tree(folder("previous-0.2.9")) == first && tree(folder("previous-0.2.9-2")) == second &&
           tree(folder("previous-0.2.9-3")) == third && read(folder("previous-0.2.9-4")) == "a file, not a folder", "all leftovers untouched");
-    for (const auto* file : {"settings.ini", "saves/save", "mods/my-mod"})
+    for (const auto* file : {"settings.ini", "saves/save", "mods/my-mod", "Digimon World 4 (USA).iso"})
         check(read(root / file) == "original", "settings, saves and mods preserved");
 }
 

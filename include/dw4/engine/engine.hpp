@@ -1414,6 +1414,9 @@ public:
     // Loads a common package now and registers its infos (a direct stage
     // start's weapon packages); false if it cannot be read.
     bool load_common_now(const std::string& logical_path);
+    // shop_keeper.cpp: the tables and window models of the two other parts of
+    // the lobby, during the Terminal Area's start.
+    void load_shop_parts();
     std::string folder_name() const { return stage_folder_; }
 
 private:

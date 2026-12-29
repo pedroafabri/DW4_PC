@@ -176,7 +176,8 @@ void stages(const std::filesystem::path& data) {
     check(count(MapKind::Spawner) > 0, "waiting radar generators");
 
     enter("stagml11");
-    check(count(MapKind::Npc) > 0 && !count(MapKind::Save) && !count(MapKind::Enemy), "terminal area NPCs");
+    // (The Save Keeper there is this fork's, gate_keeper.hpp.)
+    check(count(MapKind::Npc) > 0 && count(MapKind::Save) == 1 && !count(MapKind::Enemy), "terminal area NPCs");
 
     enter("stagbs06");
     check(count(MapKind::Boss) == 1, "Daemon's final form, no boss markers for its scenery");

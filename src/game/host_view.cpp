@@ -741,6 +741,7 @@ bool note_stage(HostView& view, engine::Engine& engine, GhostFigures& ghosts) {
         picture.rendered_serial = serial;
         view.interpolator.reset();
         view.labels.reset();
+        view.marks.reset();
         view.minimap.new_stage();
         view.charge_bar.reset();
         view.weapon_window.reset();
@@ -767,7 +768,10 @@ bool note_stage(HostView& view, engine::Engine& engine, GhostFigures& ghosts) {
         }
         digest ^= std::uint64_t(reinterpret_cast<std::uintptr_t>(font.get()));
         // (The weapon preview's packages, which the engine does not hold.)
-        const auto previews = view.weapon_preview.documents();
+        auto previews = view.weapon_preview.documents();
+        for (const auto& hud : view.pane_huds)
+            if (hud.weapon)
+                for (auto& document : hud.weapon->documents()) previews.push_back(std::move(document));
         for (const auto& document : previews) {
             digest *= 0x100000001b3ull;
             digest ^= std::uint64_t(reinterpret_cast<std::uintptr_t>(document.get()));
@@ -806,6 +810,7 @@ PictureMade make_picture(HostView& view, engine::Engine& engine, int steps, bool
     // reload, where the list is still whole: the kept picture covers them.)
     if (engine.held() && !engine.presenting()) {
         picture.items.clear();
+        picture.panes.clear();
         picture.shadow = {};
         picture.items_current = false;
         return PictureMade::kept;
@@ -839,6 +844,7 @@ PictureMade make_picture(HostView& view, engine::Engine& engine, int steps, bool
         picture.last_picture_slot = slot;
         engine.picture_previous_view = std::nullopt;
     }
+    make_party_panes(view, engine, overrides);
     engine.render(picture.items, picture.camera, picture.clear, &picture.shadow, overrides);
     view.crowns.add(engine, picture.items, picture.camera);
     if (view.extra_forms) view.extra_forms->replace(engine, picture.items, picture.shadow);
@@ -877,6 +883,9 @@ PresentedScene present_scene(HostView& view, engine::Engine& engine, double accu
     scene.present_alpha = present_alpha;
     // (DW4_DEV_DUMP: what the blend did, for presents.csv.)
     if (smooth_blending) view.interpolator.blend(items, camera, shadow, present_alpha, report_blend ? &scene.blend_report : nullptr);
+    if (engine.presenting() && !window_minimized(view) &&
+        present_party_panes(view, engine, scene, smooth_blending ? (1.0 - double(present_alpha)) * engine::kFieldSeconds : 0.0))
+        return scene;
     // Ghost figures (ghost_figures.hpp, the story loop online): at the
     // present's own time, into a copy of the picture's list and shadow (a held
     // field draws the list again as it is), never the simulation's.
@@ -1003,7 +1012,8 @@ PresentedScene present_scene(HostView& view, engine::Engine& engine, double accu
         // while it fills this picture.)
         const bool tags_on = !minimized && tag_rule.mode != LabelMode::off;
         const bool arrows_on = !minimized && view.arrows_on() && !tag_rule.window && !(view.show_menu && !view.menu_on_screen2);
-        if ((tags_on || arrows_on) && !OverheadLabels::hidden(engine, false)) {
+        const bool marks_on = !minimized && view.marks_on() && !view.marks.empty() && !tag_rule.window;
+        if ((tags_on || arrows_on || marks_on) && !OverheadLabels::hidden(engine, false)) {
             scene.tags_shown = tags_on;
             scene.arrows_shown = arrows_on;
             tag_view.camera = camera;
@@ -1050,7 +1060,21 @@ PresentedScene present_scene(HostView& view, engine::Engine& engine, double accu
                 for (const auto& probe : probes) pixels.push_back({int(probe.x), height - 1 - int(probe.y)});
                 probed.push_back({i, first, std::move(probes)});
             }
-            const auto depths = tags_on ? renderer->read_depths(pixels, width, height) : std::vector<std::optional<float>>{};
+            // (The combat marks' points go into the same read.)
+            std::vector<OcclusionProbe> mark_probes;
+            const std::size_t first_mark = pixels.size();
+            if (marks_on) {
+                const float blend = smooth_blending ? present_alpha : 1.0f;
+                scene.enemy_bars = view.marks.bars(blend);
+                scene.aim_beams = view.marks.beams(blend);
+                mark_probes = combat_probes(scene.enemy_bars, scene.aim_beams, tag_view);
+                for (const auto& probe : mark_probes) pixels.push_back({int(probe.x), height - 1 - int(probe.y)});
+            }
+            const auto depths = tags_on || marks_on ? renderer->read_depths(pixels, width, height) : std::vector<std::optional<float>>{};
+            take_combat_probes(scene.enemy_bars, scene.aim_beams, mark_probes, [&](std::size_t i) -> std::optional<float> {
+                const auto& depth = depths[first_mark + i];
+                return depth ? view_distance(*depth, tag_view.camera.projection) : std::nullopt;
+            });
             for (const auto& entry : probed) {
                 auto& tag = tags[entry.tag];
                 const bool hidden_now = occluded_in_picture(
@@ -1199,6 +1223,9 @@ static float tag_scale(const HostView& view, const PresentedScene& scene) {
 }
 
 void draw_tags(HostView& view, const PresentedScene& scene) {
+    // (Under the tags.)
+    draw_combat_marks(ImGui::GetBackgroundDrawList(), scene.enemy_bars, scene.aim_beams, scene.tag_view,
+                      float(scene.height) / std::max(scene.tag_view.scale_y, 1e-3f) / 960.0f);
     if (!scene.tags_shown) return;
     const auto draw = [&](const std::vector<OverheadLabel>& tags) {
         draw_overhead_labels(ImGui::GetBackgroundDrawList(), tags, scene.tag_view, scene.tag_rule, view.labels.players(), tag_scale(view, scene),

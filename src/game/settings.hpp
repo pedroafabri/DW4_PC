@@ -33,11 +33,12 @@ enum class PadKey {
     stick_up, stick_down, stick_left, stick_right,
     dpad_up, dpad_down, dpad_left, dpad_right,
     cstick_up, cstick_down, cstick_left, cstick_right,
-    cast_buffs, rapid_attack,
+    cast_buffs, rapid_attack, turn_in_place,
     count
 };
 // This local input is consumed before any pad is transmitted or recorded.
 inline constexpr std::uint32_t kRapidHeld = 1u << 16;
+inline constexpr std::uint32_t kTurnHeld = 1u << 17; // (likewise)
 constexpr std::size_t kPadKeyCount = std::size_t(PadKey::count);
 enum class PadGroup { buttons, stick, dpad, c_stick };
 const char* pad_key_name(PadKey key);      // "A", "Start", "Stick up", "D-pad up", "C-stick up", ...
@@ -228,7 +229,7 @@ struct Settings {
     bool label_numbers = false;
     // The HUD's Next LV line (hud_next_level.hpp, next_level_mode.hpp): off,
     // online (only while the engine's online rules are on) or everywhere.
-    std::string next_level = "online";
+    std::string next_level = "everywhere";
     // The 3D weapon preview in the shops and the inventory (weapon_preview.hpp,
     // weapon_preview_look.hpp): off, alone (the weapon by itself) or held (in
     // the hands of the player's own Digimon).

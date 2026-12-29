@@ -62,7 +62,8 @@ update's pictures (0.3.2: the charge bar, the weapon window, an item's needs)
 go the same way, all through one list of inserts (`hud_insert.hpp`,
 `PictureState::hud_items`); the icons in text lines are made in the renderer
 (`stat_icons.hpp`) and the arrows to team mates are drawn over the picture
-(`team_arrows.hpp`).
+(`team_arrows.hpp`), as are hurt enemies' HP bars and the pistols' laser sight
+(`combat_marks.hpp`).
 
 The 3D weapon preview (`weapon_preview.hpp`, 0.3.2) likewise: its panel goes
 into a copy of the presented list, its weapons are read on a worker thread

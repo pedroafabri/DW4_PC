@@ -19,6 +19,10 @@ int drain_share(int damage, int percent, std::uint8_t& rest);
 // Use the walking controls' view even while the sequence has no CTRL.
 // True when the yaw rate and target are for this step alone.
 float stick_heading(Engine& engine, int slot, const PadStick& stick);
+// This fork, offline and LAN: the C-stick turns a player who stands (or
+// guards, or attacks) without a step, four degrees a frame.
+inline constexpr float kTurnInPlace = 4 * 0.01745329f; // (radians, as every turn rate)
+bool turn_stick(const Engine& engine, const PadState& pad);
 bool steer(Engine& engine, ModelCtrlManager::ModelRam& ram, MotionStep& step, float frames);
 
 // After placing a weapon shot, before its sequence samples the orientation.

@@ -159,7 +159,7 @@ const std::vector<std::string_view>& online_forbidden_env() {
         "DW4_LEVEL", "DW4_BITS", "DW4_DEVICES", "DW4_DISKS", "DW4_FORMS", "DW4_XDATA", "DW4_FLAG_FOLDER",
         "DW4_CARD_RECORD", "DW4_LEVEL_ON_LOAD", "DW4_DISKS_ON_LOAD", "DW4_BOXES",
         // test run starts
-        "DW4_COUNTERS", "DW4_DIFFICULTY", "DW4_ENTRY", "DW4_PLAYERS",
+        "DW4_COUNTERS", "DW4_DIFFICULTY", "DW4_ENTRY", "DW4_PLAYERS", "DW4_WEAPON",
         // the randomizer, load timing, data and cards (the room's settings decide them online)
         "DW4_RANDOMIZER", "DW4_RANDOMIZER_SWEEP", "DW4_FAST_LOADING", "DW4_PLAY_RULES", "DW4_MODS", "DW4_CARD_DIR", "DW4_CARD_A",
         "DW4_CARD_B",
@@ -192,6 +192,7 @@ const std::vector<std::string_view>& online_presentation_env() {
         // the comfort update's pictures in a test run (comfort_options.hpp's table: this machine's HUD and text lines only)
         "DW4_CHARGE_BAR", "DW4_WEAPON_WINDOW", "DW4_STAT_ICONS", "DW4_ITEM_NEEDS", "DW4_TEAM_ARROWS",
         "DW4_ITEM_VALUES", "DW4_STATUS_TIME", "DW4_STATUS_TIME_OTHERS", "DW4_TECHNIQUE_VALUES",
+        "DW4_ENEMY_HP", "DW4_AIM_LINE",
         // Personal Play options in a test run. DW4_FORM_SETS has no effect online.
         "DW4_AIM_HELP", "DW4_AREA_QUESTION", "DW4_FORM_SETS", "DW4_EASY_SPECIALS", "DW4_HEAL_TECHNIQUE",
         // the panel with the results after a boss, and invented ones for its pictures (hud_results.hpp)

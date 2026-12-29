@@ -341,7 +341,7 @@ Slot plain(Tables& t, Slot p, int chip_grade = 0) {
                 break;
             }
     }
-    s.next_exp = s.level >= 999 ? 0 : (s.level + 140) * s.level * s.level + s.level * 200;
+    s.next_exp = s.level >= 999 ? 0 : GameSystem::level_end_exp(s.level);
     s.attack_delay = std::min(down[6] + of_weapon("DELAY"), 70);
     s.meichuritsu = of_weapon("MEICHURITSU");
     s.chimeiritsu = std::max(buff[1] - down[1] + of_weapon("CHIMEIRITSU") + of_weapon_mods("CHIMEIRITSU"), 1);

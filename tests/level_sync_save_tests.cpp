@@ -455,7 +455,7 @@ void scripted_run(World& w) {
     // One defeated enemy.
     const int start = w.p().stats.exp;
     sys.experience_up(engine, w.guest, 213);
-    check(w.p().stats.level == 200 && w.p().stats.next_exp == 13640000 && w.p().stats.exp > start && w.p().stats.exp < 13640000,
+    check(w.p().stats.level == 200 && w.p().stats.next_exp == GameSystem::level_end_exp(200) && w.p().stats.exp > start && w.p().stats.exp < GameSystem::level_end_exp(200),
           "a K.O. at level 200: level " + str(w.p().stats.level) + ", the next at " + str(w.p().stats.next_exp));
     w.keep("a K.O.");
     // A skill-up: a technique's skill, one point.
@@ -741,7 +741,7 @@ void load_and_save_again(Engine& engine, const std::vector<Kept>& kept) {
         check(form >= 0 && form < 16, k.label + ": a form, " + r.digimon);
         const auto f = std::size_t(form);
         check(r.level == k.level && r.base_level[f] == k.level && r.base_exp[f] == k.exp, k.label + ": level " + str(r.level) + ", not " + str(k.level));
-        const int next = (k.level + 140) * k.level * k.level + k.level * 200;
+        const int next = GameSystem::level_end_exp(k.level);
         check(k.next_exp == next && k.exp >= GameSystem::level_start_exp(k.level) && k.exp < next,
               k.label + ": EXP " + str(k.exp) + " belongs to level " + str(k.level));
         auto worn = [&](const char* table, int index, const char* column) {

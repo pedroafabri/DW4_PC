@@ -1,8 +1,8 @@
 #pragma once
 
 // Where the HUD's Next LV line shows (settings.ini [hud] next_level,
-// hud_next_level.hpp). The owner's answer: online by default, "everywhere" as
-// an F1 value; offline the HUD stays the original until a player picks it.
+// hud_next_level.hpp): everywhere by default since this fork's 1.1.0 (the
+// original project shows it online only); F1 has the other values.
 // Header only, so the settings and the menu's apply layer need no engine.
 
 #include <cctype>
@@ -13,20 +13,20 @@ namespace dw4::game {
 
 enum class NextLevelMode { off, online, everywhere };
 
-// "off", "online", "everywhere" (any case; anything else: online, the default).
+// "off", "online", "everywhere" (any case; anything else: everywhere, the default).
 inline NextLevelMode parse_next_level_mode(std::string_view text) {
     std::string mode(text);
     for (auto& c : mode) c = char(std::tolower(static_cast<unsigned char>(c)));
     if (mode == "off" || mode == "false" || mode == "0" || mode == "none") return NextLevelMode::off;
-    if (mode == "everywhere" || mode == "all" || mode == "on" || mode == "true" || mode == "1") return NextLevelMode::everywhere;
-    return NextLevelMode::online;
+    if (mode == "online") return NextLevelMode::online;
+    return NextLevelMode::everywhere;
 }
 
 inline const char* next_level_mode_name(NextLevelMode mode) {
     switch (mode) {
     case NextLevelMode::off: return "off";
-    case NextLevelMode::everywhere: return "everywhere";
-    default: return "online";
+    case NextLevelMode::online: return "online";
+    default: return "everywhere";
     }
 }
 

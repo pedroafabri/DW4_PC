@@ -195,7 +195,10 @@ void TextCtlManager::add_info(Engine& engine, const ObjectView& info) {
     }
 }
 
-const Node* TextCtlManager::line_node(std::string_view layer, std::string_view name) const {
+const Node* TextCtlManager::line_node(std::string_view layer, std::string_view name, int slot) const {
+    if (slot >= 0)
+        for (const auto& line : lines_)
+            if (line.slot == slot && line.layer == layer && line.name == name) return line.node;
     for (const auto& line : lines_)
         if (line.layer == layer && line.name == name) return line.node;
     return nullptr;

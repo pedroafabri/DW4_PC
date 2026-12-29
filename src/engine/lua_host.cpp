@@ -4,6 +4,8 @@
 #include "dw4/engine/level_sync.hpp"
 #include "dw4/engine/managers.hpp"
 #include "dw4/engine/fight_rules.hpp"
+#include "dw4/engine/gate_keeper.hpp"
+#include "dw4/engine/shop_keeper.hpp"
 #include "playable_forms.hpp"
 #include "dw4/engine/party_forms.hpp"
 
@@ -118,6 +120,12 @@ bool Engine::run_script(std::string_view name) {
     const bool staff = !spawn_scripts_.empty() && staff_caller();
     if (staff && name.starts_with("ded_")) return true;
     if (!lua_) install_lua();
+    // This fork's keepers at the gate have no script on the disc.
+    if (name == "n_digilfm_11.lua" || name == "n_digilff_11.lua") {
+        const auto talker = lua_->get_global("g_messPlayerNo");
+        const int player = talker.type() == Lua4Type::Number ? sim::to_i32(talker.as_number()) : 0;
+        if (gate_keeper::talk(*this, name, player) || shop_keeper::talk(*this, name, player)) return true;
+    }
     // Seamless online co-op: the gate disc's user forks off first; the
     // members who stay do not run its script (online_exits.cpp).
     if (name == "gatedisc.lua" && online_shared() && !gatedisc_fork()) return true;

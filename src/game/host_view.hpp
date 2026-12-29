@@ -26,10 +26,12 @@
 #include "global_map.hpp"
 #include "interpolation.hpp"
 #include "item_needs.hpp"
+#include "party_panes.hpp"
 #include "lexicon_pictures.hpp"
 #include "local_slots.hpp"
 #include "menu_ops.hpp"
 #include "movie_decoder.hpp"
+#include "combat_marks.hpp"
 #include "overhead_labels.hpp"
 #include "pad_family.hpp"
 #include "pad_host.hpp"
@@ -96,6 +98,7 @@ struct PictureState {
     engine::FrameCamera camera;
     engine::Vec4f clear{};
     bool items_current = false; // `items` is the draw list of the last update
+    std::vector<PartyPane> panes; // the party's own menus side by side (party_panes.hpp), none otherwise
     std::string rendered_stage;
     std::uint64_t rendered_serial{};
     std::unique_ptr<MovieDecoder> movie_decoder;
@@ -241,6 +244,7 @@ struct HostView {
     PictureState picture;
     MotionInterpolator interpolator; // smooth motion above 60 presents per second
     OverheadLabels labels;           // overhead name tags
+    CombatMarks marks;               // enemies' HP bars and the pistols' laser sight
     int trace_labels = 0;            // DW4_TRACE_LABELS
     std::set<std::uint64_t> traced_occlusion; // the labels the last picture hid (traces)
 
@@ -288,6 +292,7 @@ struct HostView {
     // its DW4_... variable turns it on).
     bool comfort(bool ComfortOptions::*which) const { return comfort_on(settings.comfort, which, test_run); }
     // The arrows to team mates: online only.
+    bool marks_on() const { return comfort(&ComfortOptions::enemy_hp) || comfort(&ComfortOptions::aim_line); }
     bool arrows_on() const { return slots.online() && comfort(&ComfortOptions::team_arrows); }
     // The clock of the port's HUD parts, seconds: a steady clock, in test
     // runs the engine's frames (the same pictures every run).
@@ -299,6 +304,13 @@ struct HostView {
     ItemValuesHud item_values;     // Sale price in the item's description
     StatusTimeHud status_time;     // the seconds at the icons of buffs and status effects
     TechniqueHud technique_values; // the Techniques page's values
+    struct PaneHud { // the same three for each player's pane (party_panes.hpp)
+        ItemNeedsHud needs;
+        ItemValuesHud values;
+        TechniqueHud techniques;
+        std::unique_ptr<WeaponPreview> weapon; // while the party's menus are open
+    };
+    std::array<PaneHud, 4> pane_huds;
     HudResults results; // the panel after a boss or a dungeon
     StatIcons stat_icons;
     TeamArrows arrows;
@@ -396,6 +408,9 @@ struct PresentedScene {
     bool tags_shown = false;   // the name tags
     bool arrows_shown = false; // the arrows to team mates; both read `tags` and `tag_view`
     std::vector<OverheadLabel> tags;
+    std::vector<EnemyBar> enemy_bars; // both empty while they are off or hidden
+    std::vector<AimBeam> aim_beams;
+    std::vector<PaneArea> panes; // the party's menus, in place of the one picture
     LabelView tag_view;
 };
 // The picture into the window: smooth motion's blend, the 4:3 screen and the

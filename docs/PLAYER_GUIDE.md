@@ -359,10 +359,9 @@ settings.ini):
 - *Next level in the HUD*: under each player's level in the HUD a line
   "Next LV: 21411" says how much EXP that player still needs for the next
   level ("----" at level 999), in the game's own font and the colour of
-  "LV". *Online* (the default) shows it only while you play online, on every
-  panel of your instance with that player's own values; *Everywhere* shows it
-  offline, in couch co-op and on LAN too; *Off* never (`[hud] next_level`:
-  `off`, `online`, `everywhere`). A guest who plays at a lower level than their
+  "LV". *Everywhere* (the default since this fork's 1.1.0) shows it for every
+  player, offline, in couch co-op and on LAN; *Online* only while you play
+  online; *Off* never (`[hud] next_level`: `off`, `online`, `everywhere`). A guest who plays at a lower level than their
   own ([Playing with a stronger friend](#the-world)) has "Own LV: 300" there
   with every choice. It is only this PC's picture: members with
   different choices play together as usual. The row is greyed if the game
@@ -386,6 +385,15 @@ settings.ini):
   it, and a normal attack shows none. Offline every player on this PC has one;
   online and on LAN you see only your own. It is only this PC's picture
   (`[hud] charge_bar`, on by default).
+- *HP bars over enemies*: an enemy that has taken damage has a small HP bar
+  over its head, bosses too. It is only this PC's picture (`[hud] enemy_hp`,
+  on by default).
+- *Laser sight for guns*: with a pistol in hand a thin line in your player
+  colour shows where the shot will go, up to the first wall. At an enemy in
+  its way it ends in a bright dot. It turns with the aim help, so what it
+  shows is what the shot does. Offline every player on this PC has one, on LAN
+  you see only your own; the lobby shows none. It is only this PC's picture
+  (`[hud] aim_line`, on by default).
 - *Icons in status and shops*: Strength, Defense, Wisdom, Spirit, Speed, BITS,
   Next Level and the HP and MP maximum have a small picture before their name,
   and the sword before a weapon's name becomes a picture of its type: axe,
@@ -551,7 +559,8 @@ stage change is over in about a third of a second of real time.
 | --- | --- | --- |
 | Main stick (walk, menus) | W / A / S / D | Left stick |
 | D-pad (menus, quick panel cursor, switch weapons; Down in the lobby: fast travel) | Arrow keys | D-pad |
-| C-stick (quick panel cursor) | Keypad 8 / 4 / 2 / 6 | Right stick |
+| C-stick (turn in place, quick panel cursor) | Keypad 8 / 4 / 2 / 6 | Right stick |
+| Turn in place (hold, with the walking keys) | Left Ctrl | (the right stick does it) |
 | A (talk, confirm, use the panel's line) | Enter, Space, K | South (Nintendo pads: the A button) |
 | B (cancel) | Backspace, L | East (Nintendo pads: the B button) |
 | X (jump) | J | West (Nintendo pads: the X button) |
@@ -2535,8 +2544,39 @@ DW4_PC.exe --join 192.168.1.20           rem or --join host:port
   device share a LAN game in either direction: its F1 menu's Online > LAN
   game page hosts and joins as the PC's does.
 - This is a modified build of DW4_PC 0.5.0. Release 1.0.0 uses LAN version 1054: the quest
-  forms and all four players' saves are part of the session's start. Every machine needs
-  this build. The original DW4_PC cannot join.
+  forms and all four players' saves are part of the session's start. Release 1.1.0 uses LAN
+  version 1055, for the changes to the game below. Every machine needs the same version. The original DW4_PC cannot join.
+
+## What this fork changes in the game
+
+- **Levels to 16** need 25 % less EXP: 28,406 in all instead of 37,875. From
+  level 16 on every level needs what it did in the original.
+- **Skills to 10** rise a third more often per hit, about 25 % fewer hits: all
+  six weapon skills and the three technique skills. From 10 on the original's
+  chances hold.
+- **EXP in a party**: every standing player gets what the one who defeated the
+  enemy gets (93 % of the enemy's EXP each with two players, 80 % with three
+  or four). In the original the others got half of that.
+- **A second Save Keeper** stands beside the Outside World Gate in the
+  Terminal Area. He opens the same save room as the one in the Central Area,
+  and you come back in front of him. The lobby's fast travel and the map list
+  him too.
+- **The Shop Keeper** beside him has every service of the lobby in one list:
+  the Weapon, Armor, Chip, Disk and Junk Shops, the bank, the Digi-Lab,
+  X-Data, the Appraisal Keeper and the Card Keeper. They are the same shops,
+  with the same stock and prices; closing one leads back to the list. A shop
+  the story keeps shut is grey there too. Quests and Prince Mamemon's trades
+  stay where they were. Offline and on LAN.
+- **Turning in place**: the right stick turns a standing player without a
+  step, also while guarding or holding a charged shot. Letting go stops the
+  turn where it is, so a short tap aims between the eight directions. On the
+  keyboard hold *Turn in place* (Left Ctrl; F1 > Controls) and use the walking
+  keys. Offline and on LAN.
+- **Everybody's own menu**: with two or more players on one PC, START opens
+  that player's menu in a part of the screen (two halves, or quarters with
+  three or four) and the others open theirs with their own START. The game
+  stays paused until the last menu closes. On LAN each PC shows its own
+  player's menu full size. The shops still serve one player at a time.
 
 ## Content mods
 
@@ -2705,7 +2745,7 @@ the few keys without a menu entry. Close the game before editing it.
 | `[gameplay]` | `exp_rate`, `damage_dealt`, `damage_taken` (percent, 100 = original), `loading` (`original`, the default, or `fast`), `lobby_travel` (fast travel in the lobby, default `true`; see [Controls](#controls)) |
 | `[randomizer]` | `seed` (0 = off), `drops` (loot per place), `start_weapon`, `enemies` (`off`, `each`, `wave`), `zones` (`off`, `dungeons`); see [Randomizer](#randomizer-rebalancing-and-cheats) |
 | `[graphics]` | `texture_quality` (`original`, `high`, `ultra`), `texture_filter` (`bilinear`, `trilinear`, `anisotropic2` ... `anisotropic16`), `lod_bias`, `sharpening` (`off`, `low`, `high`), `shadow_quality` (`original`, `high`, `ultra`), `texture_memory` (MiB) |
-| `[hud]` | `other_looks` (show other players' [booster looks](#discord-booster-looks), default `true`), `overhead_labels` (`auto`, `all`, `off`), `own_label` (your own name tag, default `true`), `label_scale`, `label_numbers`, `team_arrows` (arrows to team mates, online, default `true`); see [Name tags](#name-tags); `next_level` (`off`, `online`, `everywhere`), `weapon_preview` (the 3D weapon preview in the shops and the inventory: `alone`, the default, `held` or `off`), `charge_bar` (the bar of a held attack, default `true`), `weapon_window` (the weapon window after a [switch](#controls), default `true`), `stat_icons` (icons in status and shops, default `true`), `item_needs` (your value next to an item's needs, default `true`), `item_values` (sell price in descriptions, default `true`), `results` (the [results after a boss](#results-after-a-boss), default `true`); see [Display and graphics](#display-and-graphics) |
+| `[hud]` | `other_looks` (show other players' [booster looks](#discord-booster-looks), default `true`), `overhead_labels` (`auto`, `all`, `off`), `own_label` (your own name tag, default `true`), `label_scale`, `label_numbers`, `team_arrows` (arrows to team mates, online, default `true`); see [Name tags](#name-tags); `next_level` (`off`, `online`, `everywhere`), `weapon_preview` (the 3D weapon preview in the shops and the inventory: `alone`, the default, `held` or `off`), `charge_bar` (the bar of a held attack, default `true`), `enemy_hp` (HP bars over hurt enemies, default `true`), `aim_line` (the laser sight for pistols, default `true`), `weapon_window` (the weapon window after a [switch](#controls), default `true`), `stat_icons` (icons in status and shops, default `true`), `item_needs` (your value next to an item's needs, default `true`), `item_values` (sell price in descriptions, default `true`), `results` (the [results after a boss](#results-after-a-boss), default `true`); see [Display and graphics](#display-and-graphics) |
 | `[discord]` | `enabled`, `client_id` |
 | `[achievements]` | `enabled`, `popups` (unlock notices) |
 | `[online]` | `net_indicator` (the ping box), `follow_popup` (the question when your party's leader leaves the lobby) |

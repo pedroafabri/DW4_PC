@@ -3,7 +3,7 @@ project(DW4_PC VERSION 0.58.0 LANGUAGES C CXX)
 # The release number (docs/RELEASE.md): the tag v<release>, the packages and the notes docs/changelog/<release>.txt.
 # The game's own version above is what the online server and LAN compare; the updater compares this one with the newest
 # tag on GitHub. scripts/release.ps1 reads both lines.
-set(DW4_PC_RELEASE "1.0.0")
+set(DW4_PC_RELEASE "1.1.0")
 if(NOT DW4_PC_RELEASE MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
   message(FATAL_ERROR "DW4_PC_RELEASE must be x.y.z: ${DW4_PC_RELEASE}")
 endif()
@@ -76,7 +76,7 @@ target_sources(dw4_engine PRIVATE src/engine/level_sync.cpp src/engine/online_le
 target_sources(dw4_engine PRIVATE src/i18n/pal_import.cpp)
 # The comfort update (0.3.2): the lobby fast travel with its window, and what
 # an item asks of a player (read only, for the picture).
-target_sources(dw4_engine PRIVATE src/engine/lobby_travel.cpp src/engine/subwnd_travel.cpp src/engine/subwnd_travel_players.cpp
+target_sources(dw4_engine PRIVATE src/engine/lobby_travel.cpp src/engine/gate_keeper.cpp src/engine/shop_keeper.cpp src/engine/subwnd_shops.cpp src/engine/subwnd_travel.cpp src/engine/subwnd_travel_players.cpp
   src/engine/equipment_needs.cpp
   src/engine/text_fixes.cpp)
 # The play rules (0.4.0, Cheats::play_rules): the new fights, the game's
@@ -743,7 +743,7 @@ if(DW4_BUILD_APP)
   target_link_libraries(imgui PUBLIC SDL3::SDL3 OpenGL::GL)
   add_executable(dw4_game src/game/game_main.cpp src/game/gl_renderer.cpp src/game/gl_reset.cpp src/game/pad_family.cpp src/game/pad_host.cpp src/game/prompt_layout.cpp src/game/button_art.cpp src/game/button_prompts.cpp src/game/gc_adapter.cpp src/game/pad_usb.cpp src/game/switch2_pro.cpp src/game/movie_decoder.cpp src/game/settings.cpp src/game/graphics_options.cpp src/game/graphics_facts.cpp src/game/stream_geometry.cpp src/game/controls.cpp src/game/interpolation.cpp src/game/texture_pack.cpp src/game/texture_codec.cpp src/game/texture_stream.cpp src/game/language.cpp src/game/pal_import_job.cpp src/game/rvz.cpp src/game/netplay.cpp src/game/save_store.cpp src/game/mods.cpp src/game/test_path.cpp src/game/campaign.cpp src/game/online_script.cpp
     src/game/discord_ipc.cpp src/game/discord_presence.cpp src/game/presence_data.cpp src/game/presence_art.cpp src/game/web_export.cpp src/game/web_stat_check.cpp
-    src/game/overhead_labels.cpp src/game/overhead_labels_draw.cpp src/game/ghost_figures.cpp src/game/achievements.cpp src/game/achievement_view.cpp
+    src/game/overhead_labels.cpp src/game/overhead_labels_draw.cpp src/game/party_panes.cpp src/game/combat_marks.cpp src/game/combat_marks_draw.cpp src/game/ghost_figures.cpp src/game/achievements.cpp src/game/achievement_view.cpp
     src/game/randomizer_save.cpp src/game/randomizer_table.cpp src/game/dev_present.cpp src/game/online_run.cpp src/game/online_ui.cpp src/game/online_ui_script.cpp src/game/title_entry.cpp
     src/game/online_achievements.cpp src/game/host_view.cpp src/game/online_prompt_ui.cpp src/game/lan_page.cpp
     src/game/game_font.cpp src/game/hud_next_level.cpp src/game/weapon_preview.cpp src/game/turning_figure.cpp src/game/chat_overlay.cpp src/game/idle_tracker.cpp
@@ -918,6 +918,13 @@ if(DW4_BUILD_APP)
       src/game/presence_data.cpp)
     target_include_directories(dw4_lobby_travel_tests PRIVATE src/game)
     target_link_libraries(dw4_lobby_travel_tests PRIVATE dw4_engine SDL3::SDL3)
+    # This fork's first changes (1.1.0): the easier levels and skills, the equal
+    # EXP share, the gate's Save Keeper, the enemies' bars and the laser sight.
+    add_executable(dw4_first_changes_tests tests/first_changes_tests.cpp src/game/combat_marks.cpp src/game/overhead_labels.cpp
+      src/game/presence_data.cpp)
+    target_include_directories(dw4_first_changes_tests PRIVATE src/game)
+    target_link_libraries(dw4_first_changes_tests PRIVATE dw4_engine SDL3::SDL3)
+    add_test(NAME first_changes COMMAND dw4_first_changes_tests "${DW4_TEST_DATA}")
     foreach(section rules places arrive buttons window signs ways quick states couch)
       add_test(NAME lobby_travel_${section} COMMAND dw4_lobby_travel_tests "${DW4_TEST_DATA}" ${section})
     endforeach()

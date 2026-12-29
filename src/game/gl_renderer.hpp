@@ -216,6 +216,9 @@ public:
     std::vector<std::optional<float>> read_depths(const std::vector<std::array<int, 2>>& pixels, int window_width, int window_height);
     // The projected shadow drawn with the next render (null: none).
     void set_shadow(const engine::ShadowFrame* shadow) { shadow_ = shadow; }
+    // The next pictures stand beside one already in the window (party_panes.hpp):
+    // only their own area is cleared.
+    void set_beside(bool on) { beside_ = on; }
     // Drop the stage's GPU resources (call when the engine changed stage):
     // geometry and the textures' records by document. Textures known by
     // their pixel hash (the pack's and the game's own, when a pack streams)
@@ -508,6 +511,7 @@ private:
     // first (a few kept: switching families back and forth draws none again).
     std::vector<std::pair<std::uint64_t, unsigned>> title_variants_;
     bool id_pass_{};
+    bool beside_{}; // set_beside
     const Figure* figure_{};        // render() draws this one (draw_figure), not the window
     engine::Mat4 normal_matrix_{};  // the shader's, which a singular model matrix leaves as it is
     int figure_limit_{};            // a figure's target of this size was refused

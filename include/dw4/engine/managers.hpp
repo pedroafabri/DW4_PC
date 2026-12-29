@@ -1300,7 +1300,7 @@ public:
     bool command(Engine& engine, Ram& ram, std::string_view command, Packet& packet) override;
     // The node of a text line (layer, line name such as "ITNAMEFONT",
     // "font01"), null without (the picture filter of seamless co-op).
-    const Node* line_node(std::string_view layer, std::string_view name) const;
+    const Node* line_node(std::string_view layer, std::string_view name, int slot = -1) const; // `slot`: his own copy, if he has one
     // A loaded font ("NORMAL", "MINIMUM"), null before bectext.igb is read:
     // the host's controller prompts read its glyph cells (presentation only).
     const FontImage* font(std::string_view name) const;
@@ -2417,6 +2417,11 @@ public:
     // layers WN00 and WN01 have their own switches, also used by talks.
     static constexpr const char* status_layers[] = {"BG01", "BG02", "BG03", "GM01", "GM03"};
     bool own_status_covers_world(int slot) const;
+    // This fork, offline and LAN with two or more players: START opens the
+    // player's own status window as online, but the stage stays paused until
+    // the last one closes, and START of another player opens his beside it.
+    // The host shows them side by side (party_panes.hpp).
+    bool party_open() const { return party_; }
     // A LEAVE or the other side of a fork: the member's own window goes at
     // once (its models and lines are the member's own copies, which hide).
     void end_own_window(Engine& engine, int slot);
@@ -2441,11 +2446,21 @@ private:
         int left_hp{}, left_mp{};
     };
     Program main_;
+    // The Shop Keeper's list (shop_keeper.hpp): its row while it or a shop
+    // opened from it runs, else -1. Never set at a state-safe tick, where no
+    // window is open.
+    int shops_row_ = -1;
     std::array<Program, 4> own_;
     // The program a SUBWND command of `slot` concerns: its own window while
     // it has one, else the original program.
     Program& program_of(Engine& engine, int slot);
     void update_own(Engine& engine, int slot);
+    // The party's windows: true while one of them runs. Never at a state-safe
+    // tick, where no window is open.
+    bool party_{};
+    bool party_member(const Engine& engine, int slot) const;
+    void open_party(Engine& engine, int slot);
+    void update_party(Engine& engine);
 };
 
 // NDMWPANEL (beNDMWPanelWaza, vtable 804E71E8): the per-player quick panels
@@ -2879,7 +2894,7 @@ public:
     // is. Reads no table (Stats::real_max_hp), so it works during a load.
     PlayerSlot real_player(int slot) const;
     // P2EEXPUP (80373B48): every live player gains the enemy's EXP (the
-    // defeating player the full share), levels up past NEXTEXP with full HP/MP.
+    // same share each, see combat.cpp), levels up past NEXTEXP with full HP/MP.
     // Returns the defeating player's gain.
     int experience_up(Engine& engine, int killer, int enemy_record);
     // Levels past NEXTEXP: full HP / MP, the level-up effect and HUD numbers.
@@ -2912,11 +2927,18 @@ public:
     // stay: level 1 and start values for a form never reached). -1 for a
     // species outside the 16 forms, else 1 when new, 0 when reached already.
     int cheat_form(int slot, int species);
-    // NEXTEXP (80370DBC) of the level below: the EXP a level starts at.
-    static int level_start_exp(int level) {
-        const int below = std::clamp(level, 1, 999) - 1;
-        return (below + 140) * below * below + below * 200;
+    // The EXP that ends a level, the one place of the curve. NEXTEXP
+    // (80370DBC) is (level + 140) * level^2 + level * 200. This fork asks a
+    // quarter less up to level 16; from there on every level costs what it
+    // did, so the total stays lower by what the first 15 levels saved.
+    static constexpr int kEasyLevels = 15; // the levels that cost less (1 to 15: the way to 16)
+    static constexpr int level_end_exp(int level) {
+        constexpr auto original = [](int l) { return (l + 140) * l * l + l * 200; };
+        if (level <= kEasyLevels) return original(level) * 3 / 4;
+        return original(level) - (original(kEasyLevels) - original(kEasyLevels) * 3 / 4);
     }
+    // The EXP a level starts at.
+    static int level_start_exp(int level) { return level_end_exp(std::clamp(level, 1, 999) - 1); }
     // P2ESKILLUP's skill limit of a level (803736C8): 30 per level up to 36,
     // 20 per level + 360 to 107, 10 per level + 1430 to 227, 8 per level + 1884.
     static int skill_limit(int level) {

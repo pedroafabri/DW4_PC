@@ -1,5 +1,6 @@
 #include "subwnd_windows.hpp"
 #include "form_change.hpp"
+#include "dw4/engine/shop_keeper.hpp"
 
 #include "dw4/engine/boost_price.hpp"
 #include "dw4/engine/gear.hpp"
@@ -1283,7 +1284,8 @@ struct ShopJunk : Window {
                 static const int thresholds[] = {1000, 6000, 26000, 86000, 206000, 456000, 956000, 1956000, 3956000};
                 for (const int threshold : thresholds)
                     if (before < threshold && total >= threshold) {
-                        engine.run_script("junkexit.lua");
+                        // (It shuts the shop until the next visit of the Terminal Area.)
+                        if (!shop_keeper::stands(engine)) engine.run_script("junkexit.lua");
                         set_sub(3);
                         return;
                     }
@@ -3319,7 +3321,9 @@ struct ShopLab : Window {
             clear_lines(engine);
             close_children();
             next_state(3);
-            if (demo && engine.skip_film()) {
+            if (demo && shop_keeper::stands(engine)) {
+                shop_keeper::leave_lab(engine, !engine.skip_film());
+            } else if (demo && engine.skip_film()) {
                 // The film ends by clearing the evolution flag and returning
                 // to point 3. Reload even in this room to rebuild the actors.
                 engine.flags()[364] = 0;

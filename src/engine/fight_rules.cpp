@@ -66,15 +66,19 @@ float stick_heading(Engine& engine, int slot, const PadStick& stick) {
     return heading;
 }
 
+bool turn_stick(const Engine& engine, const PadState& pad) { return !engine.online().enabled && pad.right_directions.held != 0; }
+
 bool steer(Engine& engine, ModelRam& ram, MotionStep& step, float frames) {
     const bool attack = ram.seq_name == "SQ_ATCK1";
     if (!attack && ram.seq_name != "SQ_GUARD" && ram.seq_name != "SQ_GUARD2") return false;
     if (!ram.control_enabled || ram.frozen || ram.ride || !ram.on_ground || frames <= 0.0f) return false;
     if (ram.status && (ram.status->timer[3] || ram.status->timer[8] || ram.status->timer[9])) return false;
     const auto& pad = engine.player_pad(ram.index);
-    if (!pad.left_directions.held) return false;
-    const float heading = stick_heading(engine, ram.index, pad.left);
-    if (attack && (ram.wait_name == "Atck02" || ram.wait_name == "Atck03")) {
+    // (The C-stick turns here as well, also while a charged shot is held.)
+    const bool walks = pad.left_directions.held != 0;
+    if (!walks && (ram.panel_open || !turn_stick(engine, pad))) return false;
+    const float heading = stick_heading(engine, ram.index, walks ? pad.left : pad.right);
+    if (walks && attack && (ram.wait_name == "Atck02" || ram.wait_name == "Atck03")) {
         // Express the camera-relative step in the unturned model's axes.
         // This takes the same wall, floor and fall path as a walking step.
         const float local = heading - ram.applied[1];

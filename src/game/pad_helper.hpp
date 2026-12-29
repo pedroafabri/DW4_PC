@@ -10,6 +10,20 @@
 
 namespace dw4::game {
 
+// The button "Turn in place": while it is held the walking stick (or keys)
+// moves the C-stick instead, which turns a standing player (fight::turn_stick).
+// Only where the player walks: windows, talks and quick panels keep the stick.
+inline void turn_in_place(PadSample& pad, const engine::Engine& engine, int slot) {
+    const auto* models = engine.get<engine::ModelCtrlManager>();
+    const auto* actor = models ? models->player(slot) : nullptr;
+    const auto* windows = engine.get<engine::SubWindowManager>();
+    if (!actor || !actor->control_enabled || actor->panel_open || actor->frozen || engine.online().enabled || !engine.pad_input_enabled() ||
+        engine.own_input_held(slot) || (windows && windows->window_open()))
+        return;
+    if (pad.left.x != 0 || pad.left.y != 0) pad.right = pad.left;
+    pad.left = {};
+}
+
 class PadHelper {
 public:
     // Only the last simulated picture is available, even on a delayed link.

@@ -1372,6 +1372,19 @@ void ModelCtrlManager::update_player(Engine& engine, ModelRam& ram) {
     // activation radius _enaLen 0.4 and covers every angle above it, so a
     // stick at 0.3 neither steps nor turns. There is no other magnitude test.
     ram.key_input = ram.control_enabled && pad.left_directions.held != 0;
+    // This fork: the C-stick turns a standing player without a step. Letting
+    // go stops the turn where it is, so a tap aims between the stick's eight
+    // directions; the rate itself tells that a turn of ours is under way.
+    // (With a quick panel up the C-stick is the panel's.)
+    const bool turning = ram.control_enabled && !ram.key_input && !ram.panel_open && ram.seq_name == "SQ_WAIT" && fight::turn_stick(engine, pad);
+    if (!turning && ram.turn_rate_y == fight::kTurnInPlace) {
+        ram.desired[1] = ram.applied[1];
+        ram.turn_rate_y = 7.0f;
+    }
+    if (turning) {
+        ram.desired[1] = fight::stick_heading(engine, ram.index, pad.right);
+        ram.turn_rate_y = fight::kTurnInPlace;
+    }
     if (ram.key_input) {
         ram.desired[1] = fight::stick_heading(engine, ram.index, pad.left);
     }

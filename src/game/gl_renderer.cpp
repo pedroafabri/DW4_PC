@@ -2648,7 +2648,7 @@ void GlRenderer::render(const std::vector<engine::DrawItem>& items, const engine
     glClearColor(0, 0, 0, 1);
     glDepthMask(GL_TRUE);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    if (!beside_) glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_SCISSOR_TEST);
     glScissor(wide.x, wide.y, wide.width, wide.height);
     // The GX copy clear colour each picture starts from is igClearAttr's

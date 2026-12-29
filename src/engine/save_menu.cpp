@@ -1,6 +1,8 @@
 // The save room (docs/SAVES.md): SAVECTRL, the SAVEINTF_ALL panels and the
 // memory card helpers they share with the character select.
 #include "dw4/engine/save_menu.hpp"
+#include "dw4/engine/gate_keeper.hpp"
+#include "dw4/engine/lobby_travel.hpp"
 #include "menu_text.hpp"
 
 #include <algorithm>
@@ -1461,7 +1463,10 @@ void SaveCtrlManager::update(Engine& engine) {
                 int joined = 0;
                 for (const auto& p : common_.players) joined += p.joined ? 1 : 0;
                 Packet stage;
-                if (joined > 0) {
+                if (joined > 0 && gate_keeper::came_from(engine)) {
+                    // (Back to the keeper at the gate: the point stays his.)
+                    stage.strings.emplace_back(travel::part_stage(travel::Part::terminal));
+                } else if (joined > 0) {
                     Packet point;
                     point.ints.push_back(2);
                     engine.messenger().send(engine, "PLAYERPOINT", std::nullopt, -1, "SETGENERATEPOS", point);

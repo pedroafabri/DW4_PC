@@ -1,6 +1,8 @@
 #include "subwnd_travel.hpp"
 #include "subwnd_hole.hpp"
 #include "dw4/engine/security_hole.hpp"
+#include "subwnd_shops.hpp"
+#include "dw4/engine/shop_keeper.hpp"
 #include "subwnd_windows.hpp"
 
 #include "dw4/engine/game_options.hpp"
@@ -1265,6 +1267,14 @@ SubWindowManager::Stock* SubWindowManager::shop_stock(int program) {
     return program >= 6 && program <= 9 ? &stocks_[std::size_t(program - 6)] : nullptr;
 }
 
+// The junk shop's stock by the Bits donated so far, -1 before the first.
+static int junk_tier(int donated) {
+    static const int levels[] = {1000, 6000, 26000, 86000, 206000, 456000, 956000, 1956000, 3956000};
+    int row = -1;
+    while (row + 1 < 9 && donated >= levels[row + 1]) ++row;
+    return row;
+}
+
 void SubWindowManager::fill_stocks(Engine& engine) {
     auto* sys = engine.get<GameSystem>();
     auto* db = engine.get<DatabaseManager>();
@@ -1335,11 +1345,9 @@ void SubWindowManager::fill_stocks(Engine& engine) {
             else stocks_[2].push_back(ItemDevice{3, record});
         }
     } else if (main_.program == 9 && stocks_[3].empty()) {
-        static const int levels[] = {1000, 6000, 26000, 86000, 206000, 456000, 956000, 1956000, 3956000};
         const int count = engine.counters()[1];
         junk_counter_ = count;
-        int row = -1;
-        while (row + 1 < 9 && count >= levels[row + 1]) ++row;
+        const int row = junk_tier(count);
         if (row >= 0) {
             for (int i = 0; i < 36; ++i) {
                 const int record = cell("shopJunk", row, column(i));
@@ -1358,6 +1366,8 @@ void SubWindowManager::clear_stage(Engine&) {
     // (The original program's player and kept values outlive the stage.)
     main_.window.reset();
     main_.running = false;
+    shops_row_ = -1;
+    party_ = false;
     for (auto& own : own_) own = Program{};
 }
 
@@ -1480,8 +1490,8 @@ bool SubWindowManager::command(Engine& engine, Ram&, std::string_view command, P
     if (command == "GENERATE") {
         // The pad and lobby share controls, never the form selection path.
         static const char* const programs[] = {"STATUS", "XDATA", "LABO", "BANK", "CNOS", "DISK", "WPU", "APU", "CHIP", "JUNK", "CARD",
-                                                travel::kProgramName, hole::kProgramName, hole::kLobbyProgramName};
-        static_assert(std::size(programs) == std::size_t(hole::kLobbyProgram) + 1);
+                                                travel::kProgramName, hole::kProgramName, hole::kLobbyProgramName, shop_keeper::kProgramName};
+        static_assert(std::size(programs) == std::size_t(shop_keeper::kProgram) + 1);
         int program = 0;
         const auto name = packet.string(0);
         for (int i = 0; i < int(std::size(programs)); ++i)
@@ -1489,6 +1499,7 @@ bool SubWindowManager::command(Engine& engine, Ram&, std::string_view command, P
         const int player = packet.integer(0, 0);
         if (name == "LABO" && !engine.main_lobby()) return false;
         if (program == travel::kProgram && !travel::part_of(engine.stage_name())) return false;
+        if (program == shop_keeper::kProgram && !shop_keeper::stands(engine)) return false;
         if (program == hole::kProgram && !hole::offered(engine, player)) return false;
         if (program == hole::kLobbyProgram &&
             (!hole::lobby_available(engine) || travel::would_open(engine, player) != travel::Answer::opens)) return false;
@@ -1516,6 +1527,19 @@ bool SubWindowManager::command(Engine& engine, Ram&, std::string_view command, P
             }
         }
         if (main_.running) return true;
+        if (party_) return true;
+        if (program == 0 && party_member(engine, player)) {
+            int members = 0;
+            for (int slot = 0; slot < 4; ++slot) members += party_member(engine, slot) ? 1 : 0;
+            if (members > 1) {
+                party_ = true;
+                for (const char* category : {"MODELCTRL", "GENERATER"}) freeze(category);
+                messenger.pause(engine, true);
+                freeze("SOUND");
+                open_party(engine, player);
+                return true;
+            }
+        }
         main_.program = program;
         main_.player = player;
         main_.running = true;
@@ -1551,7 +1575,7 @@ bool SubWindowManager::command(Engine& engine, Ram&, std::string_view command, P
                 messenger.post(engine.time() + kFrameNs, "SUBWND", std::nullopt, -1, "REMOVE", {});
             }
         };
-        if (scope >= 0) {
+        if (scope >= 0 && !party_) {
             close_own(scope);
             return true;
         }
@@ -1574,6 +1598,7 @@ bool SubWindowManager::command(Engine& engine, Ram&, std::string_view command, P
         bool run = main_.running;
         const int whose = scope >= 0 ? scope : engine.trigger_slot();
         if (!run && whose >= 0 && whose < 4) run = own_[std::size_t(whose)].running;
+        run = run || party_;
         packet.bools.push_back(run ? 1 : 0);
         return true;
     }
@@ -1665,6 +1690,7 @@ bool SubWindowManager::command(Engine& engine, Ram&, std::string_view command, P
 void SubWindowManager::update(Engine& engine) {
     for (int slot = 0; slot < 4; ++slot)
         if (own_[std::size_t(slot)].running) update_own(engine, slot);
+    if (party_) update_party(engine);
     if (!main_.running) return;
     auto& messenger = engine.messenger();
     if (main_.state == 0) {
@@ -1694,16 +1720,22 @@ void SubWindowManager::update(Engine& engine) {
             main_.window->player = main_.player;
         } else {
             // The lobby programs play the shop music (RM_NSHOP).
-            main_.window = subwnd::make_shop_program(main_.program);
+            const bool list = main_.program == shop_keeper::kProgram;
+            main_.window = list ? subwnd::make_shops_window(shops_row_) : subwnd::make_shop_program(main_.program);
             main_.window->manager = this;
             main_.window->player = main_.player;
-            for (const char* command : {"BGMSTOP", "ENVSTOP"}) {
+            // (Through the Shop Keeper's list and its shops it plays on.)
+            const bool playing = shops_row_ >= 0;
+            if (list && !playing) shops_row_ = 0;
+            if (!playing) for (const char* command : {"BGMSTOP", "ENVSTOP"}) {
                 Packet p;
                 messenger.send(engine, "SOUND", std::nullopt, -1, command, p);
             }
-            Packet music;
-            music.strings.emplace_back("RM_NSHOP");
-            messenger.send(engine, "SOUND", std::nullopt, -1, "PLAY", music);
+            if (!playing) {
+                Packet music;
+                music.strings.emplace_back("RM_NSHOP");
+                messenger.send(engine, "SOUND", std::nullopt, -1, "PLAY", music);
+            }
         }
         ++main_.state;
     }
@@ -1737,11 +1769,13 @@ void SubWindowManager::update(Engine& engine) {
         Packet reset;
         messenger.send(engine, "STAGECTL", std::nullopt, -1, "ISRESETSTART", reset);
         if (!reset.boolean(0)) {
+            // (In through the Shop Keeper: back to him, the point stays his.)
+            const bool his = shop_keeper::came_from(engine);
             Packet point;
             point.ints.push_back(4);
-            messenger.send(engine, "PLAYERPOINT", std::nullopt, -1, "SETGENERATEPOS", point);
+            if (!his) messenger.send(engine, "PLAYERPOINT", std::nullopt, -1, "SETGENERATEPOS", point);
             Packet next;
-            next.strings.emplace_back("stagML12");
+            next.strings.emplace_back(his ? "stagML11" : "stagML12");
             messenger.send(engine, "STAGECTL", std::nullopt, -1, "NEXTSTAGE", next);
         }
         return;
@@ -1769,6 +1803,27 @@ void SubWindowManager::update(Engine& engine) {
         if (lobby && choice >= 0) hole::change_form(engine, main_.player, choice);
         return;
     }
+    if (main_.program == shop_keeper::kProgram) {
+        main_.program = 0; // (as the fast travel's)
+        shops_row_ = choice;
+        if (choice >= 0) shop_keeper::enter(engine, main_.player, choice);
+        else shop_keeper::leave(engine);
+        if (!main_.running) shops_row_ = -1;
+        return;
+    }
+    if (shops_row_ >= 0) { // a shop of his list: the list again, on its row
+        if (main_.program == shop_keeper::kJunk && junk_tier(junk_counter_) != junk_tier(engine.counters()[1])) stocks_[3].clear();
+        main_.program = 0;
+        if (engine.pending_stage() || engine.demo().running() || !shop_keeper::stands(engine)) {
+            shops_row_ = -1;
+            return;
+        }
+        Packet window;
+        window.ints.push_back(main_.player);
+        window.strings.emplace_back(shop_keeper::kProgramName);
+        messenger.send(engine, "SUBWND", std::nullopt, 0, "GENERATE", window);
+        return;
+    }
     if (main_.program != 0) engine.run_script("shopexit.lua");
 }
 
@@ -1779,6 +1834,45 @@ void SubWindowManager::update(Engine& engine) {
 // meanwhile: HP / MP changes between two runs carry into the values
 // OFPREVIEW restores and into the window's HP / MP lines, and a member
 // defeated in its window leaves it.
+bool SubWindowManager::party_member(const Engine& engine, int slot) const {
+    if (engine.online().enabled || slot < 0 || slot > 3) return false;
+    const auto* sys = engine.get<GameSystem>();
+    const auto* models = engine.get<ModelCtrlManager>();
+    const auto* actor = models ? models->player(slot) : nullptr;
+    return sys && sys->players[std::size_t(slot)].joined && sys->players[std::size_t(slot)].hp > 0 && actor && actor->generated;
+}
+
+void SubWindowManager::open_party(Engine&, int slot) {
+    auto& own = own_[std::size_t(slot)];
+    own = Program{};
+    own.player = slot;
+    own.running = true;
+}
+
+// After the members' windows ran: another member's START opens his, and the
+// last one to close lets the stage go on (as the end of update() does).
+void SubWindowManager::update_party(Engine& engine) {
+    bool open = false;
+    for (const auto& own : own_) open = open || own.running;
+    auto& messenger = engine.messenger();
+    if (open) {
+        for (int slot = 0; slot < 4; ++slot) {
+            const auto& pad = engine.pads()[std::size_t(slot)];
+            if (own_[std::size_t(slot)].running || !(pad.buttons.trigger & pad_button::start) || (pad.buttons.held & ~pad_button::start) ||
+                !party_member(engine, slot))
+                continue;
+            open_party(engine, slot);
+        }
+        return;
+    }
+    party_ = false;
+    for (const char* category : {"SOUND", "GENERATER", "MODELCTRL"}) {
+        Packet p;
+        messenger.send(engine, category, std::nullopt, -1, "OFFREEZE", p);
+    }
+    messenger.pause(engine, false);
+}
+
 void SubWindowManager::update_own(Engine& engine, int slot) {
     auto& own = own_[std::size_t(slot)];
     auto* sys = engine.get<GameSystem>();

@@ -709,6 +709,7 @@ constexpr std::int16_t kSkillUpTable[4][21][3] = {
     {{1, 0, 1}, {1, 0, 2}, {2, 1, 2}, {2, 1, 3}, {3, 2, 4}, {4, 2, 5}, {6, 3, 7}, {7, 4, 9}, {10, 6, 12}, {13, 7, 16}, {16, 9, 20}, {20, 12, 25}, {25, 15, 32}, {32, 19, 40}, {40, 24, 50}, {50, 30, 63}, {63, 37, 79}, {79, 47, 98}, {102, 61, 128}, {128, 77, 160}, {160, 96, 200}},
 };
 constexpr std::int16_t kSkillRanks[21] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 100, 300, 500, 1000, 2000, 3000, 4000, 6000, 10000};
+constexpr int kEasySkill = 10; // skills below it rise faster (skill_chance)
 // 804EB13C: the shinka growth column of each weapon skill.
 constexpr const char* kSkillGrow[6] = {"BLUNT_GROW", "SLASH_GROW", "STAB_GROW", "BASH_GROW", "SHOT_GROW", "CRUSH_GROW"};
 
@@ -725,9 +726,12 @@ int skill_chance(const Engine& engine, const GameSystem::Stats& stats, int skill
             break;
         }
     const int value = kSkillUpTable[bracket][rank][critical ? 2 : 0];
-    if (technique) return value * 100;
+    // The table is slowest at the start. This fork makes every skill's way to
+    // 10 a quarter shorter: the chance is a third higher.
+    const auto eased = [&](int chance) { return skill < kEasySkill ? chance * 4 / 3 : chance; };
+    if (technique) return eased(value * 100);
     const int grow = skill_type < 6 ? database(engine, "shinka", playable_forms::stat_row(stats.species), kSkillGrow[skill_type]) : 0;
-    return value * grow * 500 / 1000;
+    return eased(value * grow * 500 / 1000);
 }
 } // namespace
 
@@ -847,6 +851,8 @@ void GameSystem::create_player(Engine& engine, int slot) {
     // online character is created alone, before its record is shared.
     const bool own_creation = !engine.online().enabled || (!direct_start && !engine.online_shared());
     if (const auto run = engine.creation_run(); own_creation && run.starts()) weapons = randomizer::start_weapons(run.seed, weapons[0]);
+    // DW4_WEAPON=record: the weapon a test run starts with in hand.
+    if (const char* record = std::getenv("DW4_WEAPON")) weapons[0] = std::clamp(std::atoi(record), 0, int(db->rows("weapon")) - 1);
     for (int i = 0; i < 3; ++i) {
         ItemDevice weapon;
         weapon.record = weapons[std::size_t(i)];
@@ -901,8 +907,7 @@ void GameSystem::create_player(Engine& engine, int slot) {
         stats.level = std::clamp(std::atoi(level), 1, 999);
         player.base_level[std::size_t(std::clamp(stats.species, 0, 15))] = stats.level;
         // The EXP that reaches the level (NEXTEXP of the level below).
-        const int below = stats.level - 1;
-        stats.exp = (below + 140) * below * below + below * 200;
+        stats.exp = level_start_exp(stats.level);
         player.base_exp[std::size_t(std::clamp(stats.species, 0, 15))] = stats.exp;
     }
     player.hp = 0; // RECALCPLAYER refills HP and MP from 0
@@ -1047,8 +1052,8 @@ Derived derive(const DatabaseManager& db, const GameSystem::PlayerSlot& player, 
         if (learned < 0) continue;
         out.wazalist.push_back(base + (cap > 0 ? std::clamp(rank_at(stats.fight_skill(skill_type)), 0, learned) : learned));
     }
-    // NEXTEXP (80370DBC): (level + 140) * level^2 + level * 200; none at 999.
-    stats.next_exp = stats.level >= 999 ? 0 : (stats.level + 140) * stats.level * stats.level + stats.level * 200;
+    // NEXTEXP (80370DBC); none at 999.
+    stats.next_exp = stats.level >= 999 ? 0 : GameSystem::level_end_exp(stats.level);
 
     stats.attack_delay = std::min(down[6] + own(own_weapon, "DELAY"), 70);
     stats.meichuritsu = own(own_weapon, "MEICHURITSU");
@@ -1195,9 +1200,8 @@ void GameSystem::store_bit_chip(int slot) {
     // The EXP that reaches this level and the one before (NEXTEXP of the
     // levels below): a fifth of the step is lost, never below this level.
     // (Level 1 has no step.)
-    auto reaches = [](int l) { return (l - 1) * 200 + (l + 139) * (l - 1) * (l - 1); };
-    const int reach = reaches(level);
-    const int step = fights_at > 1 ? reaches(fights_at) - reaches(fights_at - 1) : 0;
+    const int reach = level_start_exp(level);
+    const int step = fights_at > 1 ? level_start_exp(fights_at) - level_start_exp(fights_at - 1) : 0;
     const int exp = player.stats.exp;
     const int kept = std::max(exp - 2 * step / 10, reach);
     chip.exp = exp - kept;
@@ -1246,14 +1250,15 @@ int GameSystem::experience_up(Engine& engine, int killer, int enemy_record) {
         if (stats.level >= 999) continue;
         int exp = enemy_exp;
         if (stats.exp_rate != 0) exp = exp * (stats.exp_rate + 100) / 100;
-        // Party size scaling, then the defeating player keeps twice the share.
+        // Party size scaling. The original then gave the defeating player
+        // twice the others' share; in this fork everybody gets that one.
         switch (joined) {
         case 2: exp = exp * 140 / 3; break;
         case 3: exp = exp * 160 / 4; break;
         case 4: exp = exp * 200 / 5; break;
         default: exp = exp * 100 / 2; break;
         }
-        exp = slot == killer ? exp / 50 : exp / 100;
+        exp /= 50;
         // Rebalancing option: the EXP rate.
         if (engine.cheats().exp_rate != 100) exp = int(std::int64_t(exp) * engine.cheats().exp_rate / 100);
         // Multiply the actual award after the original party split and
@@ -1325,8 +1330,7 @@ void GameSystem::cheat_levels(Engine& engine, int slot, int levels) {
     auto& stats = player.stats;
     const int target = std::clamp(stats.level + levels, 1, 999);
     // The EXP that reaches the level (NEXTEXP of the level below).
-    const int below = target - 1;
-    stats.exp = std::max(stats.exp, (below + 140) * below * below + below * 200);
+    stats.exp = std::max(stats.exp, level_start_exp(target));
     apply_level_ups(engine, slot);
 }
 

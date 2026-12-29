@@ -31,6 +31,8 @@ struct ComfortOptions {
     bool status_time = kComfortDefault;        // hud_status_time.hpp (0.4.0)
     bool status_time_others = kComfortDefault; // the same for the other players
     bool technique_values = kComfortDefault;   // hud_technique.hpp (0.4.0)
+    bool enemy_hp = kComfortDefault;           // combat_marks.hpp (fork 1.1.0)
+    bool aim_line = kComfortDefault;           // combat_marks.hpp (fork 1.1.0)
 };
 
 // Where a switch stands in the menus.
@@ -54,6 +56,10 @@ struct ComfortSwitch {
 inline constexpr ComfortSwitch kComfortSwitches[] = {
     {&ComfortOptions::charge_bar, "hud", "charge_bar", "DW4_CHARGE_BAR", "display.charge_bar", "Charge bar in the HUD",
      "Shows how far a held attack is charged.", ComfortPage::screen},
+    {&ComfortOptions::enemy_hp, "hud", "enemy_hp", "DW4_ENEMY_HP", "display.enemy_hp", "HP bars over enemies",
+     "Over an enemy that has taken damage.", ComfortPage::screen},
+    {&ComfortOptions::aim_line, "hud", "aim_line", "DW4_AIM_LINE", "display.aim_line", "Laser sight for guns",
+     "Shows where a pistol shot will go, with the aim help too.", ComfortPage::screen},
     {&ComfortOptions::weapon_window, "hud", "weapon_window", "DW4_WEAPON_WINDOW", "display.weapon_window", "Weapon window when switching", "",
      ComfortPage::screen},
     {&ComfortOptions::stat_icons, "hud", "stat_icons", "DW4_STAT_ICONS", "display.stat_icons", "Icons in status and shops", "",

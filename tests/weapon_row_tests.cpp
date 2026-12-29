@@ -143,12 +143,15 @@ std::u16string plain(std::u16string text) {
 class Lines {
 public:
     explicit Lines(Engine& engine) : engine_(engine) {}
+    // Whose own window is read (the party's menus), -1 the shared one. A copy
+    // gets its geometry with its first text, so its way is looked up anew.
+    int slot = -1;
     std::u16string shown(const std::string& layer, const std::string& name) {
         const auto* text = engine_.get<TextCtlManager>();
-        const Node* line = text ? text->line_node(layer, name) : nullptr;
+        const Node* line = text ? text->line_node(layer, name, slot) : nullptr;
         if (!line) return {};
         auto& way = ways_[layer + "/" + name];
-        if (way.line != line) way = find(line, layer + "/" + name);
+        if (way.line != line || slot >= 0) way = find(line, layer + "/" + name);
         for (const auto& [node, index] : way.steps)
             if (!node->child_enabled(index)) return {};
         if (!way.geometry) return {};
@@ -259,7 +262,7 @@ struct Rig {
     // --- a step ------------------------------------------------------------
     std::optional<int> cursor(int player) {
         for (const auto& s : engine->get<SelectCtrlManager>()->open_selects())
-            if (s.name == "i_stcursor01" && s.index == player) return s.cursor;
+            if (s.index == player && (s.name == "i_stcursor01" || (windows().party_open() && s.name.starts_with("i_stcursor01") && Engine::own_copy_slot(s.name) == player))) return s.cursor;
         return std::nullopt;
     }
     void step(std::uint32_t buttons = 0) {
@@ -269,6 +272,7 @@ struct Rig {
         engine->step(pads);
         if (!engine->held()) engine->traverse_scene();
         if (!watching) return;
+        lines->slot = windows().party_open() ? pad : -1;
         if (calls > 0) {
             ask();
             watch();
@@ -327,10 +331,14 @@ struct Rig {
     // --- the host ----------------------------------------------------------
     void ask() {
         const auto& windows_ = std::as_const(windows());
-        row = windows_.weapon_row(*engine, 0);
+        // The party's menus (START with two players): each view has its own
+        // window, so the presser's is asked. A shared one answers all alike.
+        const bool own = windows_.party_open();
+        if (own && players > 1) check(!windows_.weapon_row(*engine, 1 - pad), where() + "the other player's view has no weapon");
+        row = windows_.weapon_row(*engine, own ? pad : 0);
         std::optional<Row> again = row;
         for (int i = 1; i < calls; ++i) {
-            again = windows_.weapon_row(*engine, i % 4);
+            again = windows_.weapon_row(*engine, own ? pad : i % 4);
             // (The first round of the slots and the last question.)
             if (i < 4 || i + 1 == calls)
                 check(same(row, again), where() + "question " + std::to_string(i + 1) + " of one step has another answer (view slot " +

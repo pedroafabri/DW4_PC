@@ -5,6 +5,8 @@
 #include "online_detail.hpp"
 #include "playable_forms.hpp"
 #include "dw4/engine/online_membership.hpp"
+#include "dw4/engine/gate_keeper.hpp"
+#include "dw4/engine/shop_keeper.hpp"
 
 #include "dw4/engine/managers.hpp"
 #include "dw4/i18n/game_text.hpp"
@@ -1978,6 +1980,8 @@ void Engine::loader_update() {
         Packet packet;
         messenger_.send(*this, "TEXTCTL", std::nullopt, -1, "INITIALIZE", packet);
         run_script("start.lua");
+        gate_keeper::place(*this);
+        shop_keeper::place(*this);
         loader_cost_ += loader_start_cost();
         if (trace_loader())
             if (auto* models = get<ModelCtrlManager>()) {
@@ -2465,7 +2469,7 @@ void Engine::render(std::vector<DrawItem>& out, FrameCamera& camera, Vec4f& clea
         }
         return;
     }
-    if ((online_.enabled && scoped_picture_filter()) || overrides) {
+    if (scoped_picture_filter() || overrides) {
         // A member's own window or scene with the shared camera (a solo
         // instance, SEAMLESS.md 5.3): the step's simulation traversal as
         // traverse_scene() runs it, then this machine's picture without the

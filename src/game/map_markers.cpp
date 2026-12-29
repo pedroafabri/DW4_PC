@@ -4,6 +4,7 @@
 #include "presence_data.hpp"
 
 #include "dw4/engine/engine.hpp"
+#include "dw4/engine/gate_keeper.hpp"
 #include "dw4/engine/managers.hpp"
 #include "dw4/engine/randomizer.hpp"
 #include "dw4/engine/scene_graph.hpp"
@@ -56,6 +57,7 @@ std::optional<MapKind> model_kind(const Model& model, std::string_view stage,
         // The save Digi-Elf (campaign.cpp, kSaveErrand). A dungeon recorder
         // gives the original floor map, not a trip to the save room.
         if (stage == "stagml12" && name == "n_digilfm" && model.index == 0) return MapKind::Save;
+        if (stage == "stagml11" && name == engine::gate_keeper::kModel && model.index == engine::gate_keeper::kIndex) return MapKind::Save;
         if (name.starts_with("n_recorder")) return MapKind::Interactive;
         return MapKind::Npc;
     }
