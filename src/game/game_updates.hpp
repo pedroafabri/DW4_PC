@@ -5,6 +5,7 @@
 #endif
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -13,6 +14,11 @@ namespace dw4::game {
 // One session. A check never stops play, and a smoke run never checks.
 class GameUpdates {
 public:
+#ifdef _WIN32
+    // The look the start of the program made (game_main.cpp): enable() then
+    // makes no second one.
+    void adopt(std::unique_ptr<update::WindowsUpdater> started);
+#endif
     void enable(bool enabled);
     void check();
     void finish();
@@ -33,7 +39,8 @@ private:
     bool enabled_ = false, notified_ = false;
     std::chrono::steady_clock::time_point poll_{};
 #ifdef _WIN32
-    update::WindowsUpdater windows_;
+    std::unique_ptr<update::WindowsUpdater> windows_ = std::make_unique<update::WindowsUpdater>();
+    bool adopted_ = false;
 #endif
 };
 

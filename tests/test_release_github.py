@@ -115,7 +115,7 @@ class Workflow(unittest.TestCase):
     def test_its_rules(self):
         text = read('.github', 'workflows', 'release.yml')
         uses = re.findall(r'uses: (\S+)(.*)', text)
-        self.assertEqual(len(uses), 4)
+        self.assertEqual(len(uses), 5)
         for action, comment in uses:
             self.assertRegex(action, r'^actions/[a-z-]+@[0-9a-f]{40}$')
             self.assertRegex(comment, r'^ # v\d+\.\d+\.\d+$')
@@ -129,6 +129,10 @@ class Workflow(unittest.TestCase):
         self.assertNotIn('scripts/', publish)
         self.assertIn('--latest --verify-tag', publish)
         self.assertIn("if: github.ref_type == 'tag'", publish)
+        # Every part of the tests and the zip come first.
+        self.assertIn('needs: [tests, windows]', publish)
+        self.assertIn('part: [1, 2, 3]', build)
+        self.assertIn('-Shard "$env:PART/3"', build)
         # The line at the end of the text: the owner's PC writes the same one (test_release_run.py), the player guide names it.
         self.assertIn(r"printf '\nBuilt by GitHub from commit %s: %s\n'", publish)
         self.assertIn('Built by GitHub from commit', ' '.join(read('docs', 'PLAYER_GUIDE.md').split()))

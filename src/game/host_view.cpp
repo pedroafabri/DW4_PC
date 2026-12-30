@@ -1714,9 +1714,10 @@ std::string missing_model_text(const HostView& view) {
 }
 
 void settings_updates_section(HostView& view) {
+    ImGui::TextUnformatted("Version: DW4_PC " DW4_RELEASE_VERSION);
     bool enabled = view.settings.auto_update;
     if (ImGui::Checkbox("Automatic updates", &enabled)) ops::set_auto_update(host_ops(view), enabled);
-    ImGui::TextWrapped("Check GitHub at startup. Verified updates install when you close the game.");
+    ImGui::TextWrapped("Look for a new version before the game starts and install it then. One you skip installs when you close the game.");
     ImGui::BeginDisabled(!enabled || view.test_run);
     if (ImGui::Button("Check now")) view.updates.check();
     ImGui::EndDisabled();

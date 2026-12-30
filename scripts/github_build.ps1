@@ -11,6 +11,8 @@
 
   -Part windows: the tests (the ones that need the game data say so and are skipped), then
      DW4_PC-<release>-windows-x64.zip and its .sha256 by scripts/package_windows.ps1, and the release notes.
+     -Part tests and -Part package do the first and the second half alone, for two machines at the same time; -Part tests
+     -Shard K/N does part K of N of the tests (scripts/test_shard.py divides them, every test runs in exactly one part).
   -Part android: DW4_PC-<release>-android-arm64-unsigned.apk. Nobody can install it: the owner's PC adds the model and
      signs it (scripts/release.ps1 -FromGitHub).
 
@@ -24,11 +26,12 @@
   powershell -ExecutionPolicy Bypass -File scripts\github_build.ps1 -Part windows -Output build\github\out
 #>
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('windows', 'android')][string]$Part,
+    [Parameter(Mandatory = $true)][ValidateSet('windows', 'tests', 'package', 'android')][string]$Part,
     [Parameter(Mandatory = $true)][string]$Output,
     # The MSVC toolset of the release (docs/RELEASE.md, "The compiler").
     [ValidatePattern('^\d+\.\d+$')][string]$VcToolset = '14.44',
     [ValidateRange(1, 64)][int]$Jobs = 4,
+    [ValidatePattern('^([1-9]/[1-9])?$')][string]$Shard = '',
     [switch]$NoPins,
     [ValidatePattern('^([A-Za-z0-9-]+/[A-Za-z0-9._-]+)?$')][string]$Repository = '',
     [string]$DepsDir = '',
@@ -38,7 +41,8 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $build = Join-Path $root 'build\github'
 . (Join-Path $PSScriptRoot 'release_notes.ps1')
-if ($NoPins -and $Part -ne 'windows') { throw '-NoPins builds the Windows zip only' }
+if ($NoPins -and $Part -eq 'android') { throw '-NoPins builds the Windows zip only' }
+if ($Shard -and $Part -ne 'tests') { throw '-Shard divides -Part tests' }
 $Output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 New-Item -ItemType Directory -Force -Path $build, $Output | Out-Null
 function Write-Utf8([string]$Path, [string]$Text) { [IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false))) }
@@ -97,7 +101,8 @@ else {
 foreach ($name in $sourceNames.Values) { if (-not (Test-Path -LiteralPath (Join-Path $DepsDir $name))) { throw "no $name in $DepsDir" } }
 $sources = @($sourceNames.GetEnumerator() | ForEach-Object { "-DFETCHCONTENT_SOURCE_DIR_$($_.Key)=$((Join-Path $DepsDir $_.Value).Replace('\', '/'))" }) + '-DFETCHCONTENT_FULLY_DISCONNECTED=ON'
 
-if ($Part -eq 'windows') {
+if ($Part -ne 'android') {
+  if ($Part -ne 'package') {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     $vsRoot = & $vswhere -latest -prerelease -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     if (-not $vsRoot) { throw 'Visual Studio C++ tools were not found' }
@@ -108,18 +113,34 @@ if ($Part -eq 'windows') {
     # The tests in a build of their own, as scripts/release.ps1 does it.
     $quote = { param([string]$Value) '"' + $Value + '"' }
     $script = Join-Path $build 'tests.cmd'
-    [IO.File]::WriteAllLines($script, [string[]]@('@echo off',
+    # One machine's part: the division needs the configured build.
+    $only = if ($Shard) { @{ Targets = Join-Path $build 'shard_targets.txt'; Tests = Join-Path $build 'shard_tests.txt' } } else { $null }
+    $divide = @(if ($only) {
+        $python = Get-Command python -ErrorAction SilentlyContinue
+        if (-not $python) { throw 'python is not on the PATH: it divides the tests' }
+        $quoted = @($python.Source, (Join-Path $PSScriptRoot 'test_shard.py'), $tests) | ForEach-Object { & $quote $_ }
+        $ninja = Join-Path $vsCMake '..\..\Ninja\ninja.exe'
+        "$($quoted -join ' ') $Shard --ninja $(& $quote $ninja) --ctest $(& $quote "$vsCMake\ctest.exe") --targets $(& $quote $only.Targets) --tests $(& $quote $only.Tests) || exit /b 1"
+        # (Each file holds one line; `usebackq`: the quoted name is a file.)
+        "for /f `"usebackq delims=`" %%t in ($(& $quote $only.Targets)) do set `"DW4_SHARD_TARGETS=%%t`""
+        "for /f `"usebackq delims=`" %%t in ($(& $quote $only.Tests)) do set `"DW4_SHARD_TESTS=%%t`""
+    })
+    $target = if ($only) { ' --target %DW4_SHARD_TARGETS%' } else { '' }
+    $chosen = if ($only) { ' --no-tests=error -R "%DW4_SHARD_TESTS%"' } else { '' }
+    [IO.File]::WriteAllLines($script, [string[]](@('@echo off',
         "call $(& $quote (Join-Path $vsRoot 'VC\Auxiliary\Build\vcvars64.bat')) -vcvars_ver=$VcToolset || exit /b 1",
         "echo toolset %VCToolsVersion% & cl 2>&1 | findstr Version",
-        "$(& $quote "$vsCMake\cmake.exe") -S $(& $quote $root) -B $(& $quote $tests) -G Ninja -DCMAKE_BUILD_TYPE=Release -DDW4_BUILD_APP=ON -DBUILD_TESTING=ON -DDW4_TEST_DATA= $(($common | ForEach-Object { & $quote $_ }) -join ' ') || exit /b 1",
-        "$(& $quote "$vsCMake\cmake.exe") --build $(& $quote $tests) --parallel $Jobs || exit /b 1",
+        "$(& $quote "$vsCMake\cmake.exe") -S $(& $quote $root) -B $(& $quote $tests) -G Ninja -DCMAKE_BUILD_TYPE=Release -DDW4_BUILD_APP=ON -DBUILD_TESTING=ON -DDW4_TEST_DATA= $(($common | ForEach-Object { & $quote $_ }) -join ' ') || exit /b 1") + $divide + @(
+        "$(& $quote "$vsCMake\cmake.exe") --build $(& $quote $tests) --parallel $Jobs$target || exit /b 1",
         'set DW4_NO_ERROR_BOX=1',
-        "$(& $quote "$vsCMake\ctest.exe") --test-dir $(& $quote $tests) --output-on-failure --timeout 900 --parallel 2 || exit /b 1"))
+        "$(& $quote "$vsCMake\ctest.exe") --test-dir $(& $quote $tests) --output-on-failure --timeout 900 --parallel 2$chosen || exit /b 1")))
     $log = Join-Path $build 'tests.log'
-    Invoke-Tool 'tests without game data' { & $env:ComSpec /d /c $script 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $log }
+    Invoke-Tool "tests without game data $Shard" { & $env:ComSpec /d /c $script 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $log }
     $text = [string[]](Get-Content -LiteralPath $log)
     $record['Compiler'] = "MSVC toolset $(@($text | Where-Object { $_ -match '^toolset ' })[0] -replace '^toolset ', ''), $(@($text | Where-Object { $_ -match 'Compiler Version|Compilerversion' })[0])"
     $record['Tests'] = [string]@($text | Where-Object { $_ -match 'tests passed' })[-1]
+  }
+  if ($Part -ne 'tests') {
     Invoke-Tool 'the Windows zip' {
         $global:LASTEXITCODE = 0
         $pinned = if ($NoPins) { @{ NoPins = $true } } else { @{ PinsFile = $pinsFile } }
@@ -127,6 +148,7 @@ if ($Part -eq 'windows') {
             @pinned -VcToolset $VcToolset -Jobs $Jobs -Force -CMakeArgs ($sources + @("-DDW4_PC_COMMIT=$commit", "-DDW4_PC_REPOSITORY=$Repository", '-DDW4_EMBED_KUZUHAMON=OFF'))
     }
     if (Test-Path -LiteralPath $notes) { Copy-Item -LiteralPath $notes -Destination (Join-Path $Output 'NOTES.txt') -Force }
+  }
 } else {
     # The SDK packages android/app/build.gradle pins; GitHub's image lacks some of them.
     $gradleText = [IO.File]::ReadAllText((Join-Path $root 'android\app\build.gradle'))
@@ -168,4 +190,4 @@ foreach ($file in Get-ChildItem -LiteralPath $Output -File | Where-Object { $_.N
     $lines += "- ``$($file.Name)``: $($file.Length) bytes, SHA-256 ``$((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant())``"
 }
 $lines | ForEach-Object { Write-Host $_ }
-if ($env:GITHUB_STEP_SUMMARY) { [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, "### $Part`n`n$($lines -join "`n")`n`n") }
+if ($env:GITHUB_STEP_SUMMARY) { [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, "### $("$Part $Shard".Trim())`n`n$($lines -join "`n")`n`n") }

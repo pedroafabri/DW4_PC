@@ -519,10 +519,11 @@ void general_updates(Builder& b) {
     auto& view = b.view;
     b.page.live = true;
     const bool android = b.st.platform == MenuPlatform::android;
+    b.info("Version: DW4_PC " DW4_RELEASE_VERSION);
     b.toggle("updates.auto", "Automatic updates", view.settings.auto_update,
              [&view](bool on) { ops::set_auto_update(host_ops(view), on); })
         .desc = android ? "Check GitHub at startup. Android asks to install at the title screen."
-                        : "Check GitHub at startup and install updates when the game closes.";
+                        : "Look for a new version before the game starts and install it then.";
     if (const auto text = missing_model_text(view); !text.empty()) b.info(text);
     if (!view.settings.auto_update || view.test_run) return;
     b.info(view.updates.status());

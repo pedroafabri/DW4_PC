@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -41,6 +42,8 @@ constexpr char kGame[] = "DW4_PC.exe";
 constexpr std::string_view kRepository = DW4_UPDATE_REPOSITORY;
 constexpr char kInvalidRelease[] = "No compatible Windows package. Check GitHub Releases.";
 constexpr char kInvalidZip[] = "Invalid update package. Please update manually.";
+constexpr std::chrono::seconds kStartWait{3}; // for GitHub's answer before the game runs
+constexpr wchar_t kUpdatedBy[] = L"DW4_UPDATED_BY"; // restart()'s process id
 constexpr char kInstallError[] = "Could not install the update. Check your game folder.";
 
 void require(bool ok, const char* message) {
@@ -126,7 +129,7 @@ std::pair<std::wstring, std::wstring> redirect(std::wstring_view url) {
 
 using Internet = std::unique_ptr<void, decltype(&WinHttpCloseHandle)>;
 
-std::string fetch(std::stop_token stop, const Asset* asset = nullptr) {
+std::string fetch(std::stop_token stop, const Asset* asset, std::atomic<std::size_t>* received) {
     constexpr char error[] = "GitHub unavailable. Check your connection and try again.";
     auto until = std::chrono::steady_clock::now() + std::chrono::minutes(2);
     Internet session(WinHttpOpen(L"DW4_PC/Updater", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0), WinHttpCloseHandle);
@@ -166,6 +169,7 @@ std::string fetch(std::stop_token stop, const Asset* asset = nullptr) {
                         WinHttpReadData(request.get(), chunk.data(), DWORD(chunk.size()), &read) && read <= limit - body.size(), error);
             if (!read) return body;
             body.append(chunk.data(), read);
+            if (received) received->store(body.size());
         }
     }
 }
@@ -388,6 +392,18 @@ bool save_figure(const fs::path& root, const game::FormFile& file, const std::st
     return false;
 }
 
+// Whether an update could be installed here at all: else every start would
+// load it for nothing before the game runs.
+bool can_install(const fs::path& root) {
+    try {
+        directory(root / ".dw4-update");
+        lock_swap(root / ".dw4-update");
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
 fs::path game_folder() {
     std::wstring name(32768, L'\0');
     const auto n = GetModuleFileNameW(nullptr, name.data(), DWORD(name.size()));
@@ -397,6 +413,10 @@ fs::path game_folder() {
     if (_wcsicmp(exe.filename().c_str(), L"DW4_PC.exe") != 0) return {};
     return exe.parent_path();
 }
+
+// (The tests put their own in place: no network, a folder of their own.)
+auto* g_fetch = &fetch;
+auto* g_game_folder = &game_folder;
 
 } // namespace
 
@@ -452,10 +472,13 @@ void WindowsUpdater::start(std::string release, const game::FormFile* figure) {
     // (Only the original project's releases carry the extra form's model.)
     if (kRepository != "Dekirai/DW4_PC") figure = nullptr;
     try {
-        root_ = game_folder();
+        root_ = g_game_folder();
         if (root_.empty()) return report("Updates are available in the installed DW4_PC.exe.");
         image_ = image_id(root_);
         release_ = std::move(release);
+        received_.store(0);
+        expected_.store(0);
+        writable_.store(true);
         checking_.store(true);
         report("Checking GitHub for updates...");
         {
@@ -466,13 +489,15 @@ void WindowsUpdater::start(std::string release, const game::FormFile* figure) {
         worker_ = std::jthread([this, figure](std::stop_token stop) {
             if (figure) get_figure(*figure, [&] {
                 const auto asset = figure_asset(release_, *figure);
-                return fetch(stop, &asset);
+                return g_fetch(stop, &asset, nullptr);
             });
             try {
-                const auto asset = select_asset(fetch(stop), release_);
+                const auto asset = select_asset(g_fetch(stop, nullptr, nullptr), release_);
                 if (asset) {
                     report("Downloading " + asset->tag + "...");
-                    auto content = fetch(stop, &*asset);
+                    writable_.store(can_install(root_));
+                    expected_.store(asset->bytes);
+                    auto content = g_fetch(stop, &*asset, &received_);
                     report("Verifying " + asset->tag + "...");
                     files_ = unpack(*asset, content);
                     report(asset->tag + " ready. Close the game normally to install.");
@@ -500,6 +525,7 @@ void WindowsUpdater::finish(bool apply) {
     if (apply && !files_.empty()) {
         try {
             install(root_, release_, image_, files_);
+            installed_ = true;
             report("Update installed.");
         } catch (...) {
             report(kInstallError);
@@ -507,6 +533,57 @@ void WindowsUpdater::finish(bool apply) {
         }
     }
     files_.clear();
+}
+
+double WindowsUpdater::progress() const {
+    const auto expected = expected_.load();
+    return expected ? double(received_.load()) / double(expected) : -1.0;
+}
+
+WindowsUpdater::Start WindowsUpdater::before_start(std::chrono::steady_clock::duration waited, bool skip) {
+    if (skip) return Start::play;
+    if (ready()) {
+        if (!writable_.load()) return Start::play;
+        installed_ = false;
+        finish(true);
+        return installed_ ? Start::restart : Start::play;
+    }
+    if (!checking_.load()) return ready() ? Start::wait : Start::play; // (it can end between the two)
+    if (!expected_.load()) return waited < kStartWait ? Start::wait : Start::play;
+    return writable_.load() ? Start::wait : Start::play;
+}
+
+bool WindowsUpdater::restart() const {
+    const auto game = root_ / kGame;
+    std::wstring line = GetCommandLineW(); // (CreateProcessW may write into it)
+    SetEnvironmentVariableW(kUpdatedBy, std::to_wstring(GetCurrentProcessId()).c_str());
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION started{};
+    const bool ok = CreateProcessW(game.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &started);
+    const auto error = GetLastError();
+    SetEnvironmentVariableW(kUpdatedBy, nullptr);
+    if (!ok) {
+        std::fprintf(stderr, "The updated game could not be started (error %lu).\n", error);
+        return false;
+    }
+    CloseHandle(started.hThread);
+    CloseHandle(started.hProcess);
+    return true;
+}
+
+bool started_by_update() {
+    std::array<wchar_t, 16> text{};
+    const auto length = GetEnvironmentVariableW(kUpdatedBy, text.data(), DWORD(text.size()));
+    if (!length) return false;
+    SetEnvironmentVariableW(kUpdatedBy, nullptr); // (not for the programs the game starts)
+    if (length < text.size()) {
+        if (HANDLE old = OpenProcess(SYNCHRONIZE, FALSE, DWORD(std::wcstoul(text.data(), nullptr, 10)))) {
+            WaitForSingleObject(old, 15000);
+            CloseHandle(old);
+        }
+    }
+    return true;
 }
 
 } // namespace dw4::update

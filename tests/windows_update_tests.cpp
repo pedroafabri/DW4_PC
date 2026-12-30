@@ -333,6 +333,121 @@ void figure(const Files& files) {
     check(read(game.root / file.name) == "abc", "the model stays through later updates");
 }
 
+// The update before the game runs: what the start does at every answer.
+std::string feed_json, feed_zip;
+std::atomic<bool> feed_open{true}; // false: GitHub does not answer
+std::atomic<bool> zip_open{true};  // false: the download stands still
+std::atomic<int> zips_asked{0};
+fs::path start_folder;
+
+void wait_for(const std::atomic<bool>& open, std::stop_token stop) {
+    while (!open.load()) {
+        if (stop.stop_requested()) throw std::runtime_error("stopped");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
+std::string fake_fetch(std::stop_token stop, const Asset* asset, std::atomic<std::size_t>* received) {
+    if (!asset) {
+        wait_for(feed_open, stop);
+        if (feed_json.empty()) throw std::runtime_error("GitHub unavailable.");
+        return feed_json;
+    }
+    ++zips_asked;
+    received->store(asset->bytes / 2);
+    wait_for(zip_open, stop);
+    return feed_zip;
+}
+
+template<class F>
+void until(F condition, const char* message) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (!condition() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    check(condition(), message);
+}
+
+void before_the_game() {
+    using Start = WindowsUpdater::Start;
+    using namespace std::chrono_literals;
+    const auto zip = package();
+    const auto json = [&](const std::string& number) {
+        const auto name = "DW4_PC-" + number + "-windows-x64.zip";
+        return R"({"draft":false,"prerelease":false,"tag_name":"v)" + number + R"(","assets":[{"name":")" + name +
+               R"(","state":"uploaded","size":)" + std::to_string(zip.size()) + R"(,"digest":"sha256:)" + sha256(zip) +
+               R"(","browser_download_url":"https://github.com/example/fork/releases/download/v)" + number + "/" + name + "\"}]}";
+    };
+    g_fetch = &fake_fetch;
+    g_game_folder = [] { return start_folder; };
+    const auto started = [&](WindowsUpdater& u, const Installation& game, const std::string& answer, const std::string& body) {
+        start_folder = game.root;
+        feed_json = answer;
+        feed_zip = body;
+        feed_open = zip_open = true;
+        zips_asked = 0;
+        u.start("0.2.9");
+    };
+    const auto finished = [&](WindowsUpdater& u) { until([&] { return !u.checking(); }, "the look ends"); };
+    {
+        const Installation game;
+        WindowsUpdater u;
+        started(u, game, json("0.2.10"), zip);
+        finished(u);
+        check(u.before_start(0s, false) == Start::restart && read(game.root / kGame) == mock_exe(), "installed before the game runs");
+        for (const auto* file : {"settings.ini", "saves/save", "mods/my-mod", "Digimon World 4 (USA).iso"})
+            check(read(game.root / file) == "original", "the player's files stay");
+    }
+    const auto unchanged = [&](const std::string& answer, const std::string& body, const char* message) {
+        const Installation game;
+        WindowsUpdater u;
+        const auto before = tree(game.root);
+        started(u, game, answer, body);
+        finished(u);
+        check(u.before_start(0s, false) == Start::play && !u.ready(), message);
+        fs::remove(game.updates); // (made to see whether the folder can be written)
+        check(tree(game.root) == before, message);
+    };
+    unchanged(json("0.2.9"), zip, "no newer release");
+    unchanged("", zip, "no network");
+    unchanged(json("0.2.10"), zip.substr(0, zip.size() / 2), "a download cut off");
+    {
+        const Installation game;
+        WindowsUpdater u;
+        start_folder = game.root;
+        feed_open = false;
+        feed_json = json("0.2.10");
+        zip_open = false;
+        zips_asked = 0;
+        u.start("0.2.9");
+        check(u.before_start(kStartWait - 1ms, false) == Start::wait && u.progress() < 0.0, "GitHub gets a moment");
+        check(u.before_start(kStartWait, false) == Start::play && u.checking(), "a slow answer does not hold the game");
+        feed_open = true;
+        until([&] { return zips_asked == 1; }, "the download starts");
+        check(u.before_start(1h, false) == Start::wait && u.progress() > 0.4 && u.progress() < 0.6, "a download shows its progress");
+        check(u.before_start(0s, true) == Start::play && u.checking(), "the player starts without it");
+        check(read(game.root / kGame) == "original", "nothing is installed while the game runs");
+        feed_zip = zip;
+        zip_open = true;
+        finished(u);
+        check(u.ready(), "the download went on");
+        u.finish(true);
+        check(read(game.root / kGame) == mock_exe(), "and is installed at the end of the game");
+    }
+    {
+        const Installation game;
+        write(game.updates, "a file in the way");
+        WindowsUpdater u;
+        started(u, game, json("0.2.10"), zip);
+        finished(u);
+        check(u.before_start(0s, false) == Start::play && read(game.root / kGame) == "original", "a folder that takes no update plays");
+        fs::remove(game.updates);
+    }
+    check(!started_by_update(), "a normal start");
+    SetEnvironmentVariableW(kUpdatedBy, L"4294967295"); // (a process that is gone)
+    check(started_by_update() && !started_by_update(), "the start after an update, once");
+    g_fetch = &fetch;
+    g_game_folder = &game_folder;
+}
+
 } // namespace
 
 int main() {
@@ -344,6 +459,7 @@ int main() {
         two_copies(files);
         figure(files);
         figure_status();
+        before_the_game();
         WindowsUpdater updater;
         updater.start("0.2.9");
         check(updater.status().find("DW4_PC.exe") != std::string::npos, "non-installed tools stay offline");

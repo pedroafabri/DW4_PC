@@ -1,8 +1,9 @@
 # Publishing a release of this fork
 
 A pushed tag `v<release>` starts `.github/workflows/release.yml`. GitHub builds
-the tagged commit, runs the tests that need no game data, packages the Windows
-zip and publishes the release with the text of `docs/changelog/<release>.txt`.
+the tagged commit on four machines at once (three run a third each of the tests
+that need no game data, the fourth packages the Windows zip) and, when all are
+done, publishes the release with the text of `docs/changelog/<release>.txt`.
 ([RELEASE.md](RELEASE.md) describes the original project's own releases, with
 Android and the online server.)
 
@@ -33,8 +34,8 @@ workflow* on a branch builds and tests without publishing.
 
 ## What players get
 
-- The other PCs get the release at the next start of the game (F1, *Automatic
-  updates*) and install it when the game closes. The original DW4_PC needs the
+- The other PCs get the release at the next start of the game, before it runs
+  (F1, *Automatic updates*). 1.0.0 and 1.1.0 install it when the game closes. The original DW4_PC needs the
   zip once by hand: extract it over the old folder.
 - The package holds no server pins, so it plays offline and over LAN only.
 - It has no model of Kuzuhamon Maid Mode, which is not in the public code: she

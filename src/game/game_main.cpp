@@ -826,15 +826,19 @@ StatusGlCheck g_status_gl;
 
 // One frame of a screen in the game window before the game runs (the first
 // start's copy or conversion, the LAN lobby): a panel with the lines, a
-// progress bar when progress >= 0, and a Cancel button. False once the
-// player cancels or closes the window. (After a reset of the graphics driver
-// that did not come back, w.gone: only the window's closing is read.)
-bool status_frame(GameWindow& w, const char* title, const std::vector<std::string>& lines, double progress) {
+// progress bar when progress >= 0, and a Cancel button (`button`). False once
+// the player cancels or closes the window (`closed`: which one). (After a
+// reset of the graphics driver that did not come back, w.gone: only the window's closing is read.)
+bool status_frame(GameWindow& w, const char* title, const std::vector<std::string>& lines, double progress,
+                  const char* button = "Cancel", bool* closed = nullptr) {
     bool keep = true;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         ImGui_ImplSDL3_ProcessEvent(&event);
-        if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) keep = false;
+        if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            keep = false;
+            if (closed) *closed = true;
+        }
         // Android's lost OpenGL context during the first start or the LAN
         // lobby (no renderer yet): ImGui's GL objects again. (No exception
         // may leave: a worker thread runs beside most of these screens.)
@@ -859,7 +863,7 @@ bool status_frame(GameWindow& w, const char* title, const std::vector<std::strin
     ImGui::Begin(title, nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
     for (const auto& line : lines) ImGui::TextWrapped("%s", line.c_str());
     if (progress >= 0.0) ImGui::ProgressBar(float(std::clamp(progress, 0.0, 1.0)), ImVec2(-1.0f, 0.0f));
-    if (ImGui::Button("Cancel")) keep = false;
+    if (ImGui::Button(button)) keep = false;
     ImGui::End();
     ImGui::Render();
     int width = 0, height = 0;
@@ -889,6 +893,45 @@ void show_progress(GameWindow* w, const char* title, const std::string& line, st
     }
     if (w) g_status_gl.report(line);
 }
+
+#ifdef _WIN32
+// (What the start's look for an update found, for the run: HostView::updates.)
+std::unique_ptr<dw4::update::WindowsUpdater> g_start_updates;
+
+// A new release goes in before the game runs, with its progress in the game
+// window. True: this process ends here (the updated game was started, or the
+// player closed the window). A program that takes no updates shows nothing.
+bool update_before_start(dw4::game::Settings& settings) {
+    using Start = dw4::update::WindowsUpdater::Start;
+    auto updates = std::make_unique<dw4::update::WindowsUpdater>();
+    updates->start(DW4_RELEASE_VERSION);
+    GameWindow* window = nullptr;
+    if (updates->checking() && SDL_Init(SDL_INIT_VIDEO)) {
+        try {
+            window = &open_game_window(false, false, settings);
+        } catch (const std::exception&) {
+            window = nullptr; // (the run says why)
+        }
+    }
+    const auto begin = std::chrono::steady_clock::now();
+    auto next = Start::play;
+    if (window) {
+        bool skip = false, closed = false;
+        while ((next = updates->before_start(std::chrono::steady_clock::now() - begin, skip)) == Start::wait) {
+            const double progress = updates->progress();
+            std::vector<std::string> lines{updates->status()};
+            if (progress >= 0.0) lines.push_back("The game then installs it and starts again by itself.");
+            skip = !status_frame(*window, "Digimon World 4 PC", lines, progress, "Play without updating", &closed);
+            if (closed) return true;
+            SDL_Delay(10);
+        }
+    }
+    std::cout << "update: " << updates->status() << '\n';
+    if (next == Start::restart && updates->restart()) return true;
+    g_start_updates = std::move(updates);
+    return false;
+}
+#endif
 
 // An RVZ image becomes a plain disc image once, in data/ next to the program
 // (the game window shows the progress when `ui` is set, Cancel or closing it
@@ -2251,6 +2294,9 @@ int run(const Options& options, dw4::game::Settings& settings) {
         view.extra_forms = &extra_forms;
         view.test_run = options.smoke_frames != 0;
         view.updates.wants_figure = !extra_forms.loaded();
+#ifdef _WIN32
+        view.updates.adopt(std::move(g_start_updates));
+#endif
         if (!view.test_run && draw) view.updates.enable(settings.auto_update);
         view.controller_log = controller_log ? &*controller_log : nullptr;
         view.draw = draw;
@@ -6249,6 +6295,19 @@ int run(const Options& options, dw4::game::Settings& settings) {
                     std::erase_if(toasts, [](const Toast& toast) { return toast.title == "Online event"; });
                     toasts.push_back({"Online event", text, std::chrono::steady_clock::now() + std::chrono::seconds(12)});
                 }
+                // The release number in the title screen's corner.
+                if (!title_driver.covering() && engine.stage_name() == "stagis10" && engine.stage_active() && !engine.loading()) {
+                    constexpr char text[] = "DW4_PC " DW4_RELEASE_VERSION;
+                    auto* const list = ImGui::GetBackgroundDrawList();
+                    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+                    ImFont* const font = tag_font ? tag_font : ImGui::GetFont();
+                    const float height_px = dw4::game::ui_px(20.0f);
+                    const ImVec2 size = font->CalcTextSizeA(height_px, FLT_MAX, 0.0f, text);
+                    const float edge = dw4::game::ui_px(12.0f), shade = std::max(1.0f, dw4::game::ui_px(1.0f));
+                    const ImVec2 at(screen.x - size.x - edge, screen.y - size.y - edge);
+                    list->AddText(font, height_px, ImVec2(at.x + shade, at.y + shade), IM_COL32(0, 0, 0, 200), text);
+                    list->AddText(font, height_px, at, IM_COL32(255, 255, 255, 220), text);
+                }
                 if (!view.test_run) {
                     view.updates.enable(settings.auto_update);
                     view.updates.at_title = !online && !net.active() && !title_online.active && !title_driver.covering() &&
@@ -6678,7 +6737,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
                             ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f), cond, ImVec2(0.5f, 0.5f));
                         }
                         if (scroll_y >= 0) ImGui::SetNextWindowScroll(ImVec2(0, scroll_y));
-                        ImGui::Begin("DW4 PC (F1)");
+                        ImGui::Begin("DW4_PC " DW4_RELEASE_VERSION " (F1)###F1");
                     }
                     // Settings scrolls in the page child. The other tabs still
                     // use the parent window for DW4_MENU_SCROLL.
@@ -8382,6 +8441,9 @@ int main(int argc, char** argv) {
     // before anything asks online/cpu_gate.hpp or makes an HttpWorker.
     dw4::game::android_register_online_transport();
 #else
+#ifdef _WIN32
+    const bool after_update = dw4::update::started_by_update(); // (before the log: the old process may still hold it)
+#endif
     // The release game has no console window: its lines go to the pipe or the
     // console it was started with, else to saves/game.log (program_output.hpp).
     const auto game_log = (program_dir().empty() ? std::filesystem::path(".") : program_dir()) / "saves" / "game.log";
@@ -8670,6 +8732,12 @@ int main(int argc, char** argv) {
             g_run_mark.begin((root.empty() ? std::filesystem::path(".") : root) / "crash", dw4::game::crash_notice_waits());
             if (const auto& left = g_run_mark.left()) std::cout << "last run: it did not end normally; graphics: " << (left->empty() ? "unknown" : *left) << '\n';
             if (interactive) offer_safer_graphics(settings);
+        }
+#endif
+#ifdef _WIN32
+        if (interactive && !options.smoke_frames && settings.auto_update && !after_update && update_before_start(settings)) {
+            g_run_mark.end();
+            return 0;
         }
 #endif
         const int code = run(options, settings);

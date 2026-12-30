@@ -17,19 +17,40 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  windows:
-    name: Windows zip
+  # The tests without game data on three machines, the zip on a fourth, at the same time. Nothing is published unless
+  # all four are done.
+  tests:
+    name: Tests ${{ matrix.part }} of 3
+    strategy:
+      matrix:
+        part: [1, 2, 3]
     runs-on: windows-2025
-    timeout-minutes: 120
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Tests without game data, then the zip
+      - name: Tests without game data
         shell: powershell
-        run: ./scripts/github_build.ps1 -Part windows -NoPins -Repository $env:GITHUB_REPOSITORY -Output build/github/out
+        env:
+          PART: ${{ matrix.part }}
+        run: ./scripts/github_build.ps1 -Part tests -Shard "$env:PART/3" -NoPins -Output build/github/out
+
+  windows:
+    name: Windows zip
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The zip
+        shell: powershell
+        run: ./scripts/github_build.ps1 -Part package -NoPins -Repository $env:GITHUB_REPOSITORY -Output build/github/out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
@@ -41,7 +62,7 @@ jobs:
   publish:
     name: Publish the release
     if: github.ref_type == 'tag'
-    needs: windows
+    needs: [tests, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

@@ -1,5 +1,7 @@
 #include "game_updates.hpp"
 
+#include <utility>
+
 #ifdef __ANDROID__
 #include <SDL3/SDL.h>
 #include <jni.h>
@@ -27,16 +29,28 @@ struct UpdateActivity {
 } // namespace
 #endif
 
+#ifdef _WIN32
+void GameUpdates::adopt(std::unique_ptr<update::WindowsUpdater> started) {
+    if (!started) return;
+    windows_ = std::move(started);
+    adopted_ = true;
+}
+#endif
+
 void GameUpdates::enable(bool enabled) {
     if (enabled == enabled_) return;
     enabled_ = enabled;
+#ifdef _WIN32
+    // (The extra form's model still has to be asked for.)
+    if (std::exchange(adopted_, false) && !wants_figure) return;
+#endif
     if (enabled) check();
 }
 
 void GameUpdates::check() {
     if (!enabled_) return;
 #ifdef _WIN32
-    windows_.start(DW4_RELEASE_VERSION, wants_figure ? &kKuzuhamonFile : nullptr);
+    windows_->start(DW4_RELEASE_VERSION, wants_figure ? &kKuzuhamonFile : nullptr);
 #elif defined(__ANDROID__)
     UpdateActivity a;
     if (const auto method = a.method("startGameUpdate", "(Ljava/lang/String;)V")) {
@@ -51,7 +65,7 @@ void GameUpdates::check() {
 std::string GameUpdates::status() const {
     if (!enabled_) return "Automatic updates are off.";
 #ifdef _WIN32
-    return windows_.status();
+    return windows_->status();
 #elif defined(__ANDROID__)
     UpdateActivity a;
     if (const auto method = a.method("gameUpdateStatus", "()Ljava/lang/String;")) {
@@ -70,7 +84,7 @@ std::string GameUpdates::status() const {
 
 std::vector<std::uint8_t> GameUpdates::take_figure() {
 #ifdef _WIN32
-    return windows_.take_figure();
+    return windows_->take_figure();
 #else
     return {};
 #endif
@@ -79,7 +93,7 @@ std::vector<std::uint8_t> GameUpdates::take_figure() {
 bool GameUpdates::ready() const {
     if (!enabled_) return false;
 #ifdef _WIN32
-    return windows_.ready();
+    return windows_->ready();
 #elif defined(__ANDROID__)
     UpdateActivity a;
     if (const auto method = a.method("gameUpdateReady", "()Z"))
@@ -108,7 +122,7 @@ void GameUpdates::install() {
 
 void GameUpdates::finish() {
 #ifdef _WIN32
-    windows_.finish(enabled_);
+    windows_->finish(enabled_);
 #endif
 }
 

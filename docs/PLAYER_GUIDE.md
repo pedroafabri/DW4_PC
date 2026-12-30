@@ -60,9 +60,14 @@ in [Android](#android-ayn-thor)); every later release installs over it.
 The [README](../README.md#install-and-play) says how to install the game on
 Windows. The game needs no other program: no Visual C++ runtime and no .NET.
 
-**Updates on Windows.** From 0.2.9 the installed game checks the project's
-latest release at startup and downloads a newer one in the background. Quit
-normally to install it, and start the game again to use it. The previous files
+**Updates on Windows.** The installed game looks for a newer release before it
+starts, for three seconds at most. If there is one, the window shows the
+download; the game then installs it and starts again by itself. *Play without
+updating* starts the game at once: the download goes on and is installed when
+you quit. Without a connection, or when something goes wrong, the version you
+have starts. (Up to 1.1.0 every update is installed when you quit.) The title
+screen's corner and the F1 menu show your version. Your saves, settings and disc
+image stay. The previous files
 are kept under `.dw4-update/previous-<version>`. If that folder is already
 there, the next update leaves it as it is and uses `previous-<version>-2`,
 `-3` and so on. The game never deletes these folders; you can, once you need

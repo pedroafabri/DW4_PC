@@ -1385,6 +1385,10 @@ void ConsoleMenu::draw(HostView& view, ConsolePlace place) {
         tp.hits.push_back({Hit::sidebar_area, sx0, by0, sx1, by1});
         const float eh = std::clamp((by1 - by0) / float(std::max<std::size_t>(roots.size(), 1)), U(39), U(52));
         const float total = eh * float(roots.size());
+        // The release number below the categories, where there is room.
+        constexpr char release[] = "DW4_PC " DW4_RELEASE_VERSION;
+        if (const ImVec2 size = ink.size(15, release); total + size.y + U(16) <= by1 - by0 && size.x + U(16) <= sw)
+            ink.text(15, sx0 + (sw - size.x) * 0.5f, by1 - size.y - U(8), kDim, release);
         // (Its drag scrolls in the touch part below; what the finger moved
         // as it let go, here: the gesture's u to px.) The chosen category in
         // view when it changed by a button or the menu opened (px).
