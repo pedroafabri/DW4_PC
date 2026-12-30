@@ -20,6 +20,9 @@ inline bool living(const Engine& engine, std::string_view name, int index) {
     return false;
 }
 
+// LAN: a keeper whose service leads into another stage, while somebody is far away.
+inline constexpr const char* kApart = "Everybody has to come along.\nGet together here first.";
+
 // The talk's records, in the order func.lua's helpers queue them.
 struct Talk {
     std::string model;

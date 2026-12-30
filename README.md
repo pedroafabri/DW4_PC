@@ -76,8 +76,8 @@ setting. **F11** switches fullscreen.
 `saves\savedata.dat` in the game's folder. To bring a GameCube save over, open
 F1 > *Saves*.
 
-**Updates.** The game looks for a new release before it starts, installs it and
-opens again by itself. Your saves and settings stay. The title screen shows the
+**Updates.** The game opens with a launcher that shows what is new, looks for a
+new release, installs it and opens again by itself; then press *Start Game*. Your saves and settings stay. The title screen shows the
 version you have. If you still have
 0.2.8 or older, extract the new zip over the old folder once.
 [More about updates](docs/PLAYER_GUIDE.md#installing-and-updating)

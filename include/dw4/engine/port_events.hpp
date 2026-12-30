@@ -108,6 +108,12 @@ struct PortEvent {
         // A on a local option. slot: player (-1 at the title), value:
         // game_options::Key, extra: step. The host alone owns the values.
         option_changed,
+        // slot got a copy of the item another player picked up (offline and
+        // LAN). value: who picked it up, extra: the record, text: its name.
+        pickup_shared,
+        // slot wanted to leave the area while somebody was too far away (LAN,
+        // Engine::party_together).
+        party_apart,
     };
     Kind kind{};
     std::int32_t slot = -1;

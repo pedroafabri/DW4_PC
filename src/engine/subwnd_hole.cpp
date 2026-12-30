@@ -2,6 +2,7 @@
 #include "form_change.hpp"
 
 #include "dw4/engine/security_hole.hpp"
+#include "dw4/engine/shop_keeper.hpp"
 
 // The stage's own status frames: there is no txt_shop.lua in a field. In a
 // group every cursor, line and action belongs to the member's own scope.
@@ -14,9 +15,11 @@ constexpr const char* kPages = "STWINFONT23";
 constexpr const char* kMessage = "STWINFONT29";
 
 struct HoleWindow final : DeviceList {
-    enum class Page { root, items, bits, sell, deposit, withdraw, deposit_bits, withdraw_bits, forms, sale, change };
+    enum class Page { root, items, bits, sell, deposit, withdraw, deposit_bits, withdraw_bits, forms, sale, change, save };
     Page view = Page::root;
     bool lobby{}, dimmed{};
+    // The Shop Keeper's two banks: this page alone, B closes it.
+    std::optional<Page> only;
     int release{}, amount{}, unit = 1;
     int target = -1, chosen = -1;
     std::uint32_t copy{};
@@ -44,7 +47,7 @@ struct HoleWindow final : DeviceList {
             open_model(e, "i_stfolder", 0, "SQ_AWINONOPEN", "SQ_CLOSE");
             open_model(e, "i_stcursorleft", 0, "SQ_HIDE", "SQ_CLOSE", {-146.0f, 25.0f, 0.0f});
             open_model(e, "i_stcursorright", 0, "SQ_HIDE", "SQ_CLOSE", {85.0f, 25.0f, 0.0f});
-            text(e, "STWINFONT12", "font000", lobby ? "Fast Travel" : "Security Hole", "LEFT");
+            text(e, "STWINFONT12", "font000", lobby ? "Fast Travel" : only ? (*only == Page::bits ? "Bit Bank" : "Item Storage") : "Security Hole", "LEFT");
             text(e, "STWINFONT13", "font000", " ", "LEFT");
             for (const char* line : lines) {
                 text(e, kList, line, " ", "LEFT");
@@ -57,7 +60,7 @@ struct HoleWindow final : DeviceList {
             if ((pad(e).buttons.held & hole::kButton) && ++release < 60) return;
             next_state(1);
             set_sub(1);
-            show(lobby ? Page::forms : Page::root);
+            show(lobby ? Page::forms : only.value_or(Page::root));
         }
     }
     void show(Page next, int at = 0) {
@@ -141,7 +144,9 @@ struct HoleWindow final : DeviceList {
         if (view == Page::root) {
             title("Services");
             for (const char* label : {"Sell", "Item Bank", "Bits"}) row(label);
-            say(e, e.scenes_scoped() ? "Enemies can still attack you." : "Choose a service.", "A select    B close");
+            if (!e.online().enabled) row("Heal & Save", hole::can_save(e, player) && e.party_together(player));
+            say(e, e.scenes_scoped() ? "Enemies can still attack you." : "Choose a service.", "A select    B close",
+                e.online().enabled ? " " : !e.party_together(player) ? "Heal & Save: get everybody together first." : "Heal & Save uses a Gate Disk: " + std::to_string(p.disk_count(hole::kGateDisk)) + " left");
         } else if (view == Page::bits || view == Page::items) {
             title(view == Page::bits ? "Bits" : "Item Bank");
             row("Deposit");
@@ -188,6 +193,12 @@ struct HoleWindow final : DeviceList {
                 row("Empty", false);
                 say(e, "No available form.");
             } else stats(e);
+        } else if (view == Page::save) {
+            title("Heal & Save?");
+            row("Yes");
+            row("No");
+            say(e, "Heals everybody, then you can save.", "You come back to this place.",
+                "Uses 1 of " + std::to_string(p.disk_count(hole::kGateDisk)) + " Gate Disks.");
         } else {
             const bool sale = view == Page::sale;
             title(sale ? "Sell?" : "Digivolve?");
@@ -232,12 +243,13 @@ struct HoleWindow final : DeviceList {
             return;
         }
         if (view == Page::root) {
-            static constexpr Page services[]{Page::sell, Page::items, Page::bits};
+            static constexpr Page services[]{Page::sell, Page::items, Page::bits, Page::save};
             if (back) next_state(2);
             else show(services[selection]);
         } else if (view == Page::bits || view == Page::items) {
             const bool bits = view == Page::bits;
-            if (back) show(Page::root, bits ? 2 : 1);
+            if (back && only) next_state(2);
+            else if (back) show(Page::root, bits ? 2 : 1);
             else if (bits) show(selection ? Page::withdraw_bits : Page::deposit_bits);
             else show(selection ? Page::withdraw : Page::deposit);
         } else if (editing()) {
@@ -263,6 +275,11 @@ struct HoleWindow final : DeviceList {
                 move_item(e, target);
                 show(view, target);
             }
+        } else if (view == Page::save) {
+            if (selection == 0 && hole::can_save(e, player)) {
+                chosen = hole::kSaveChoice;
+                next_state(2);
+            } else show(Page::root, 3);
         } else if (view == Page::sale) {
             if (selection == 0 && same(e, target, copy)) quick_menus::sell(e, player, target);
             show(Page::sell, target);
@@ -334,8 +351,10 @@ struct HoleWindow final : DeviceList {
         }
     }
     void update(Engine& e) override {
-        if (state < 2 && (!e.get<DatabaseManager>() || (lobby ? !hole::lobby_available(e) : !hole::on_pad(e, player))))
+        if (state < 2 && (!e.get<DatabaseManager>() || (lobby ? !hole::lobby_available(e) : only ? !shop_keeper::stands(e) : !hole::on_pad(e, player)))) {
+            chosen = -1;
             next_state(2);
+        }
         if (state == 2) {
             for (const char* line : lines) textctl(e, kList, line, "DEFAULTCOLOR");
             if (const auto* cursor = find_child<SelectE1>()) {
@@ -345,7 +364,7 @@ struct HoleWindow final : DeviceList {
             if (dimmed) layers(e, true);
             dimmed = false;
         }
-        if (close_states(e)) selection = lobby && !running ? chosen : -1;
+        if (close_states(e)) selection = running ? -1 : chosen;
         else if (state == 0) open(e);
         else list(e);
     }
@@ -355,6 +374,11 @@ struct HoleWindow final : DeviceList {
 std::unique_ptr<Window> make_hole_window(bool lobby) {
     auto window = std::make_unique<HoleWindow>();
     window->lobby = lobby;
+    return window;
+}
+std::unique_ptr<Window> make_bank_window(bool bits) {
+    auto window = std::make_unique<HoleWindow>();
+    window->only = bits ? HoleWindow::Page::bits : HoleWindow::Page::items;
     return window;
 }
 } // namespace dw4::engine::subwnd

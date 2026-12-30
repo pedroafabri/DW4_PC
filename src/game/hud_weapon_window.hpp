@@ -41,6 +41,7 @@ struct WeaponCell {
     bool in_hand = false;  // socket 1
     StatIcon type = StatIcon::blade;
     std::optional<int> element; // the first medal with one among the weapon's own pockets (rank): 0 fire, 1 ice, 2 thunder, 3 dark
+    int tech = -1;              // the player's Tech Lv (skill) with this kind of weapon, -1 unknown
     int rank = 0;               // its open pockets ("Mods"), 0..5
     engine::Vec3f colour{0.9f, 0.9f, 0.9f}; // the game's name colour by its value (device_color)
 };
@@ -49,6 +50,9 @@ struct WeaponCell {
 // unusable, then the empty ones. It needs no memory, so every press shows
 // the same row and right always moves the mark one cell to the right.
 std::array<int, 3> weapon_cell_order(const std::array<int, 3>& devices, const std::array<bool, 3>& usable);
+// What the line under the cells says of a weapon.
+std::string weapon_tech_text(const WeaponCell& cell);       // "Tech Lv 45", empty when unknown
+std::string_view weapon_element_text(const WeaponCell& cell); // "Fire", "No element"
 // The element a weapon of `rank` gives an attack: `medals` is the element of
 // each shared weapon pocket (none: empty, or a medal without one), and only
 // the first `rank` pockets work. The simulation's own rule: recalc_player,
@@ -59,15 +63,16 @@ std::array<WeaponCell, 3> weapon_cells(const engine::Engine& engine, int slot);
 
 // The window in the panel's own space (origin: the portrait ring's middle, y up).
 struct WeaponWindowLook {
-    float left = -40, right = 104, bottom = 42, top = 98;
-    float cell_width = 46, cell_height = 38;
-    float cell_foot = 44;            // the cells' lower edge
+    float left = -40, right = 104, bottom = 38, top = 98;
+    float cell_width = 46, cell_height = 33;
+    float cell_foot = 52;            // the cells' lower edge
     float frame = 1.5f;              // the frame around the weapon in hand
     float mark_width = 8, mark_height = 4.5f; // the triangle under that frame's upper edge
-    float picture = 28;              // the type's picture, in the cell's middle
+    float picture = 25;              // the type's picture, in the cell's middle
     float element = 12, element_gap = 2; // the element's picture, in the lower right corner
     float text_left = 5;             // the line's distance from the window's left edge
     float text_foot = 87, cap_height = 8; // the capitals' foot and height
+    float info_foot = 41.5f, info_height = 7; // the line under the cells: Tech Lv and element of the weapon in hand
     float name_width = 104;          // a longer name is squeezed
     float dot = 3.5f, dot_gap = 2;   // five squares, as many lit as the weapon has pockets open
     float dim = 0.4f;                // the brightness of a weapon the player cannot use
@@ -122,6 +127,12 @@ private:
         const engine::Attribute* binding = nullptr;
         GameTextLine line;
     };
+    // The line under the cells: "Tech Lv 45" left, the element right.
+    struct Info {
+        std::array<std::u16string, 2> text;
+        std::array<float, 2> x_scale{1, 1};
+        std::array<GameTextLine, 2> line;
+    };
     struct Window {
         bool open = false, refused = false;
         double opened = 0, until = 0;
@@ -130,6 +141,7 @@ private:
         bool stale = false;
         std::array<WeaponCell, 3> cells{};
         Title title;
+        Info info;
     };
     void read_title(const engine::Engine& engine, const engine::FontImage& font, Window& window) const;
     void texts(const engine::DrawItem& anchor, const engine::FontImage& font, Window& window, float alpha, std::vector<engine::DrawItem>& out);

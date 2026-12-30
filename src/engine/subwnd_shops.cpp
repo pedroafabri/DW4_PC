@@ -15,13 +15,15 @@ constexpr std::array<const char*, 12> kLines{"font000", "font001", "font002", "f
                                              "font006", "font007", "font008", "font009", "font010", "font011"};
 
 // What each keeper does, under the list.
-constexpr std::array<std::array<const char*, 2>, 10> kHints{{
+constexpr std::array<std::array<const char*, 2>, 12> kHints{{
     {"Buy and sell weapons.", " "},
     {"Buy and sell Boards and Cores.", " "},
     {"Buy and sell chips.", " "},
     {"Buy and sell disks.", " "},
     {"Donate Bits for better goods.", " "},
     {"Deposit and withdraw", "items and Bits."},
+    {"Store or take out weapons,", "armor and chips."},
+    {"Deposit and withdraw Bits.", " "},
     {"Digivolve or change equipment.", " "},
     {"Power up with X-Data.", " "},
     {"Identify unknown items.", " "},
@@ -117,7 +119,7 @@ struct ShopsWindow final : Window {
 } // namespace
 
 std::unique_ptr<Window> make_shops_window(int row) {
-    static_assert(kHints.size() == 10);
+    static_assert(kHints.size() == 12);
     auto window = std::make_unique<ShopsWindow>();
     window->line = std::max(0, row);
     return window;

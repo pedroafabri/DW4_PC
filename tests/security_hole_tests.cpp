@@ -74,7 +74,7 @@ bool ready(Rig& rig, bool original = false) {
 
 bool open(Rig& rig, int row) {
     rig.press(b::down, 100);
-    if (!check(rig.window() && cursor(rig, 3) == 0, "Down opens three services at Sell")) return false;
+    if (!check(rig.window() && cursor(rig, 4) == 0, "Down opens four services at Sell")) return false;
     for (int i = 0; i < row; ++i) rig.press(b::down);
     rig.press(b::a, 70);
     return check(rig.window() && cursor(rig) == 0, "service " + std::to_string(row) + " opens");
@@ -305,22 +305,22 @@ void forms(const std::filesystem::path& data) {
         check(rig.engine->has_script("hit_" + std::string(actor) + ".lua"), "hit script for " + std::string(actor));
     no_field_forms(rig, 0);
     rig.press(b::down, 100);
-    if (!check(cursor(rig, 3) == 0, "the only services are Sell, Item Bank and Bits")) return;
+    if (!check(cursor(rig, 4) == 0, "the only services are Sell, Item Bank, Bits and Heal & Save")) return;
     for (int i = 0; i < 30; ++i) {
         rig.step(b::down);
-        check(cursor(rig, 3) == 1, "hold Down on Item Bank for the initial delay");
+        check(cursor(rig, 4) == 1, "hold Down on Item Bank for the initial delay");
     }
     rig.step(b::down);
-    check(cursor(rig, 3) == 2, "repeat reaches Bits after thirty steps");
+    check(cursor(rig, 4) == 2, "repeat reaches Bits after thirty steps");
     bool stopped = true;
-    for (int i = 0; i < 150; ++i) {
+    for (int i = 0; i < 200; ++i) {
         rig.step(b::down);
-        if (cursor(rig, 3) != 2) stopped = false;
+        if (i >= 50 && cursor(rig, 4) != 3) stopped = false; // (Bits first)
     }
-    check(stopped, "holding Down stays on Bits at the end of the list");
+    check(stopped, "holding Down stays on Heal & Save at the end of the list");
     rig.step();
     rig.press(b::down);
-    check(cursor(rig, 3) == 0, "a new Down after release wraps to Sell");
+    check(cursor(rig, 4) == 0, "a new Down after release wraps to Sell");
     close(rig);
 }
 

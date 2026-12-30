@@ -4,6 +4,7 @@
 #define STBI_ONLY_PNG
 #define DW4_UPDATE_REPOSITORY "example/fork"
 #include "../src/game/windows_update.cpp"
+#include "../src/game/launcher_text.hpp"
 
 #include <fstream>
 #include <iostream>
@@ -367,7 +368,7 @@ void until(F condition, const char* message) {
 }
 
 void before_the_game() {
-    using Start = WindowsUpdater::Start;
+    using Step = WindowsUpdater::Step;
     using namespace std::chrono_literals;
     const auto zip = package();
     const auto json = [&](const std::string& number) {
@@ -392,7 +393,8 @@ void before_the_game() {
         WindowsUpdater u;
         started(u, game, json("0.2.10"), zip);
         finished(u);
-        check(u.before_start(0s, false) == Start::restart && read(game.root / kGame) == mock_exe(), "installed before the game runs");
+        check(u.step() == Step::ready && u.found() == "0.2.10" && u.holds_game(1h), "the game waits for the installation");
+        check(u.install_now() && read(game.root / kGame) == mock_exe(), "installed before the game runs");
         for (const auto* file : {"settings.ini", "saves/save", "mods/my-mod", "Digimon World 4 (USA).iso"})
             check(read(game.root / file) == "original", "the player's files stay");
     }
@@ -402,7 +404,8 @@ void before_the_game() {
         const auto before = tree(game.root);
         started(u, game, answer, body);
         finished(u);
-        check(u.before_start(0s, false) == Start::play && !u.ready(), message);
+        check(!u.holds_game(0s) && !u.install_now() && !u.ready(), message);
+        check(u.step() == (answer == json("0.2.9") ? Step::latest : Step::failed), message);
         fs::remove(game.updates); // (made to see whether the folder can be written)
         check(tree(game.root) == before, message);
     };
@@ -418,12 +421,12 @@ void before_the_game() {
         zip_open = false;
         zips_asked = 0;
         u.start("0.2.9");
-        check(u.before_start(kStartWait - 1ms, false) == Start::wait && u.progress() < 0.0, "GitHub gets a moment");
-        check(u.before_start(kStartWait, false) == Start::play && u.checking(), "a slow answer does not hold the game");
+        check(u.step() == Step::checking && u.holds_game(kStartWait - 1ms) && !u.expected(), "GitHub gets a moment");
+        check(!u.holds_game(kStartWait) && u.checking(), "a slow answer does not hold the game");
         feed_open = true;
         until([&] { return zips_asked == 1; }, "the download starts");
-        check(u.before_start(1h, false) == Start::wait && u.progress() > 0.4 && u.progress() < 0.6, "a download shows its progress");
-        check(u.before_start(0s, true) == Start::play && u.checking(), "the player starts without it");
+        until([&] { return u.step() == Step::downloading; }, "the download is named");
+        check(u.holds_game(1h) && u.received() == u.expected() / 2 && u.found() == "0.2.10", "a download shows its progress");
         check(read(game.root / kGame) == "original", "nothing is installed while the game runs");
         feed_zip = zip;
         zip_open = true;
@@ -438,7 +441,8 @@ void before_the_game() {
         WindowsUpdater u;
         started(u, game, json("0.2.10"), zip);
         finished(u);
-        check(u.before_start(0s, false) == Start::play && read(game.root / kGame) == "original", "a folder that takes no update plays");
+        check(u.step() == Step::blocked && !u.holds_game(0s) && !u.install_now() && read(game.root / kGame) == "original",
+              "a folder that takes no update plays");
         fs::remove(game.updates);
     }
     check(!started_by_update(), "a normal start");
@@ -448,10 +452,26 @@ void before_the_game() {
     g_game_folder = &game_folder;
 }
 
+void launcher_words() {
+    using Step = WindowsUpdater::Step;
+    using dw4::game::launcher_status;
+    using Kind = dw4::game::NoteLine::Kind;
+    const auto loading = launcher_status(Step::downloading, "1.2.0", "1.2.1", 5u << 20, 10u << 20, "");
+    check(loading.text == "Update 1.2.1 found. Downloading: 5.0 of 10.0 MB (50%)" && loading.progress == 0.5, "the download's line");
+    check(launcher_status(Step::checking, "1.2.0", "", 0, 0, "").progress < 0.0, "a look has no end in sight");
+    check(launcher_status(Step::latest, "1.2.0", "", 0, 0, "").text == "You have the latest version (1.2.0).", "nothing new");
+    check(launcher_status(Step::failed, "1.2.0", "", 0, 0, "No network.").text.starts_with("No network. You can play"), "a failure");
+    const auto notes = dw4::game::note_lines("Changelog (30.12.2026) - DW4_PC 1.2.0\r\n\r\n## New\r\n* One\r\n  more.\r\n* Two\r\n\r\nPlain\r\n");
+    check(notes.size() == 4 && notes[0].kind == Kind::heading && notes[0].text == "New" && notes[1].kind == Kind::bullet &&
+              notes[1].text == "One more." && notes[2].text == "Two" && notes[3].kind == Kind::text, "the notes' lines");
+    check(dw4::game::note_lines("").empty(), "no notes");
+}
+
 } // namespace
 
 int main() {
     try {
+        launcher_words();
         feed();
         const auto files = archive();
         apply(files);

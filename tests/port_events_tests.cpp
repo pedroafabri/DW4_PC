@@ -463,6 +463,8 @@ void folder_notices() {
     check(!notices.observe(banked, false, false, 1), "no notice for a partner's bank");
     const auto sent = notices.observe(banked, true, true, 1);
     check(sent && sent->text == "Sword sent to bank (96 of 96)", "name and remaining space");
+    const auto shared = notices.observe({PortEvent::Kind::pickup_shared, 1, 0, 25, "\xE2\x88\x88Sword"}, true, false, 1);
+    check(shared && shared->title == "Shared item" && shared->text == "Sword from Player 1", "a mate's find, without the font's own picture");
     const PortEvent device{PortEvent::Kind::pickup_refused, 0, 1, 25, "weapon"};
     const PortEvent disk{PortEvent::Kind::pickup_refused, 1, 0, 3, "conItem"};
     check(!notices.observe(device, false, false, 100.0), "another machine's player: no toast");

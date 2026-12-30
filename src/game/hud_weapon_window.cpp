@@ -98,6 +98,12 @@ std::optional<int> weapon_element(std::span<const std::optional<int>> medals, in
     return std::nullopt;
 }
 
+std::string weapon_tech_text(const WeaponCell& cell) { return cell.tech < 0 ? std::string() : "Tech Lv " + std::to_string(cell.tech); }
+std::string_view weapon_element_text(const WeaponCell& cell) {
+    static constexpr std::array<std::string_view, 4> names = {"Fire", "Ice", "Thunder", "Dark"};
+    return cell.element ? names[std::size_t(std::clamp(*cell.element, 0, 3))] : std::string_view("No element");
+}
+
 std::array<WeaponCell, 3> weapon_cells(const engine::Engine& engine, int slot) {
     std::array<WeaponCell, 3> cells;
     const auto* sys = engine.get<engine::GameSystem>();
@@ -131,6 +137,8 @@ std::array<WeaponCell, 3> weapon_cells(const engine::Engine& engine, int slot) {
         cell.model = db->text("weapon", weapon->record, "MODEL");
         const auto needs = engine::equipment_needs(engine, slot, *weapon);
         cell.usable = weapon->flag && needs && needs->met;
+        if (const int kind = db->number("weapon", weapon->record, "SKILL").value_or(-1); kind >= 0 && kind < int(player.stats.skill.size()))
+            cell.tech = player.stats.skill[std::size_t(kind)];
         cell.in_hand = i == 0;
         cell.type = weapon_type_icon(cell.model, db->number("weapon", weapon->record, "SKILL").value_or(-1));
         medals[0] = element_of(engine::weapon_medals::first(engine, player, int(i)));
@@ -159,7 +167,7 @@ void weapon_window_shapes(const engine::DrawItem& anchor, const std::array<Weapo
                           const WeaponWindowLook& look, std::vector<engine::DrawItem>& out) {
     std::uint64_t instance = 0x57504E00; // ("WPN": apart from the other parts on this anchor)
     const auto rect = [&](const PanelBox& box, const engine::Vec4f& colour) { add(out, panel_rect(anchor, box, faded(colour, alpha), instance++)); };
-    rect({look.left, look.bottom, look.right, look.top}, look.back);
+    rect({look.left, refused ? look.cell_foot - 2 : look.bottom, look.right, look.top}, look.back); // (refused: no line below)
     const auto shown = shown_cells(cells, refused);
     for (int place = 0; place < 3; ++place) {
         const auto* cell = shown[std::size_t(place)];
@@ -249,6 +257,13 @@ void WeaponWindowHud::read_title(const engine::Engine& engine, const engine::Fon
                                                                 : std::u16string());
     title.text = std::move(shown.text);
     title.x_scale = shown.x_scale;
+    window.info.text = {};
+    if (window.refused || !hand) return;
+    const auto wide = [](std::string_view text) { return std::u16string(text.begin(), text.end()); };
+    window.info.text[0] = wide(weapon_tech_text(*hand)); // (a number: no line of a language pack)
+    auto element = shown_weapon_name(engine, font, wide(weapon_element_text(*hand)));
+    window.info.text[1] = std::move(element.text);
+    window.info.x_scale[1] = element.x_scale;
 }
 
 void WeaponWindowHud::texts(const engine::DrawItem& anchor, const engine::FontImage& font, Window& window, float alpha,
@@ -274,6 +289,21 @@ void WeaponWindowHud::texts(const engine::DrawItem& anchor, const engine::FontIm
         const auto colour = window.refused || !hand ? look_.text : solid(hand->colour);
         add(out, panel_text(anchor, title.line.get(font, title.text, title.x_scale), font, x,
                             look_.text_foot - (cell.y_offset + cell.height * kCapBottom) * k, k, faded(colour, alpha), instance++));
+    }
+    // Tech Lv and element of the weapon in hand, under the cells.
+    if (const auto* hand = hand_of(window.cells); hand && !window.refused && capital != font.glyphs.end() && capital->second.height > 0) {
+        const auto& cell = capital->second;
+        const float k = look_.info_height / (cell.height * (kCapTop - kCapBottom));
+        const float foot = look_.info_foot - (cell.y_offset + cell.height * kCapBottom) * k;
+        for (std::size_t i = 0; i < 2; ++i) {
+            const auto& text = window.info.text[i];
+            if (text.empty()) continue;
+            const float width = text_width(font, text) * k * window.info.x_scale[i];
+            const float x = i == 0 ? look_.left + look_.text_left : look_.right - look_.text_left - width;
+            static constexpr std::array<engine::Vec4f, 4> tints{{{1, 0.55f, 0.35f, 1}, {0.5f, 0.85f, 1, 1}, {1, 0.9f, 0.35f, 1}, {0.8f, 0.6f, 1, 1}}};
+            const auto colour = i == 1 && hand->element ? tints[std::size_t(std::clamp(*hand->element, 0, 3))] : look_.text;
+            add(out, panel_text(anchor, window.info.line[i].get(font, text, window.info.x_scale[i]), font, x, foot, k, faded(colour, alpha), instance++));
+        }
     }
     // The elements: the font's own pictures in their own colours.
     const auto shown = shown_cells(window.cells, window.refused);

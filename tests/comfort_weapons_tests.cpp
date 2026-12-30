@@ -202,7 +202,18 @@ void shapes() {
 
 } // namespace
 
+void info() {
+    WeaponCell cell;
+    check(weapon_tech_text(cell).empty() && weapon_element_text(cell) == "No element", "nothing known, no element");
+    cell.tech = 45;
+    cell.element = 2;
+    check(weapon_tech_text(cell) == "Tech Lv 45" && weapon_element_text(cell) == "Thunder", "the line under the cells");
+    const WeaponWindowLook look;
+    check(look.info_foot >= look.bottom && look.info_foot + look.info_height < look.cell_foot, "it stands between the edge and the cells");
+}
+
 int main() {
+    info();
     order();
     elements();
     time();

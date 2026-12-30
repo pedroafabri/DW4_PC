@@ -60,12 +60,17 @@ in [Android](#android-ayn-thor)); every later release installs over it.
 The [README](../README.md#install-and-play) says how to install the game on
 Windows. The game needs no other program: no Visual C++ runtime and no .NET.
 
-**Updates on Windows.** The installed game looks for a newer release before it
-starts, for three seconds at most. If there is one, the window shows the
-download; the game then installs it and starts again by itself. *Play without
-updating* starts the game at once: the download goes on and is installed when
-you quit. Without a connection, or when something goes wrong, the version you
-have starts. (Up to 1.1.0 every update is installed when you quit.) The title
+**The launcher and updates on Windows.** The game opens with a launcher. It shows
+what is new in the version you have and looks for a newer release. The line above
+the bar says what happens: the check, the new version's number, the download with
+its size, the extraction and the installation. The game then opens again by
+itself, up to date. *Start Game* (also Enter, or A or START on a controller)
+begins the game; it is grey while an update comes in. Without a connection, or
+when something goes wrong, the line says so and you can play the version you
+have; no answer within three seconds does not hold you up either. The arrow keys,
+the D-pad and the mouse wheel scroll the notes. With *Automatic updates* off (F1 >
+Updates) the launcher opens without looking. A command line that names what to
+play (`--stage`, `--host`, `--join` and the like) needs no *Start Game*. (Up to 1.1.0 every update is installed when you quit.) The title
 screen's corner and the F1 menu show your version. Your saves, settings and disc
 image stay. The previous files
 are kept under `.dw4-update/previous-<version>`. If that folder is already
@@ -613,8 +618,10 @@ one page per area: Up and Down choose, Left and Right change the area, A goes
 there, B closes. Places the story has not opened yet are not listed. A place in
 another area loads that area first. In couch co-op any player can open the
 window and everybody travels along; it is refused while someone is in the air
-or in a scene. Fast travel is not available in the Commander Room, in the
-corridor of the emergency consoles, in dungeons or in a LAN game. *Lobby fast
+or in a scene. On LAN a trip inside the area is yours alone, the others play on;
+another area takes everybody, so get together first. There the host's switch
+counts for all. Fast travel is not available in the Commander Room, in the
+corridor of the emergency consoles or in dungeons. *Lobby fast
 travel* (F1 > Settings, on Android F1 > General; `[gameplay] lobby_travel`)
 turns it off, and *Open fast travel* beside it opens the window without the
 button (grey, with the reason, while it can't: with a shop open, for example).
@@ -796,7 +803,8 @@ to wrap to the first row. The same applies when scrolling up.
 
 ### Equipment, bank and travel
 
-- Press D-pad Down on an open Security Hole for *Sell*, *Item Bank* or *Bits*.
+- Press D-pad Down on an open Security Hole for *Sell*, *Item Bank*, *Bits* or, offline and
+  on LAN, *Heal & Save*.
 - Change form only in the lobby. Use the Digi-Lab or choose *Digivolve* in the
   travel window when *Digivolve in the lobby* is enabled. Online, if you turn
   off fast travel, D-pad Down opens the form list directly.
@@ -1589,8 +1597,8 @@ same mark without an arrow. The mark of a defeated member pulses and leads to
 the capsule. The marks keep clear of the panels, the map, the chat and the
 messages; without enough room only the arrow stays, or nothing. Size and
 numbers follow the name tags' settings, and the marks also work with the name
-tags off. Offline and on LAN there are none: there one camera keeps everybody
-in the picture.
+tags off. On LAN they work the same way, in the lobby too. Offline there are
+none: there one camera keeps everybody in the picture.
 
 ## Discord Rich Presence
 
@@ -2511,6 +2519,19 @@ top of the Online page).
   on the router (TCP); the first time a PC hosts, Windows may ask whether
   the game may use the network.
 
+**Your own camera.** From two players on, each machine shows its own player and
+nobody is held back by the others: walk where you like in the area. Arrows at
+the edge of the picture lead to the others, and you hear what happens near you.
+- An area is left **together**: everybody alive stands on the exit, as the game
+  always asked. The Gate Disk, *Heal & Save*, another part of the lobby and the
+  keepers who open the save room, the card shop, the call shop or the
+  digivolution film also want everybody near. If somebody is too far away, every
+  machine says who wants to leave.
+- Scenes, shops and talks are still shown to everybody and stop the game for all.
+- Defeated, you watch the nearest player until somebody raises you.
+- The others no longer wait at an exit for a player whose machine left the game.
+- Players at one PC keep the one camera.
+
 **From the command line** (PC):
 
 ```bat
@@ -2550,7 +2571,7 @@ DW4_PC.exe --join 192.168.1.20           rem or --join host:port
   game page hosts and joins as the PC's does.
 - This is a modified build of DW4_PC 0.5.0. Release 1.0.0 uses LAN version 1054: the quest
   forms and all four players' saves are part of the session's start. Release 1.1.0 uses LAN
-  version 1055, for the changes to the game below. Every machine needs the same version. The original DW4_PC cannot join.
+  version 1055 and release 1.2.0 version 1056, for the changes to the game below. Every machine needs the same version. The original DW4_PC cannot join.
 
 ## What this fork changes in the game
 
@@ -2568,7 +2589,8 @@ DW4_PC.exe --join 192.168.1.20           rem or --join host:port
   him too.
 - **The Shop Keeper** beside him has every service of the lobby in one list:
   the Weapon, Armor, Chip, Disk and Junk Shops, the bank, the Digi-Lab,
-  X-Data, the Appraisal Keeper and the Card Keeper. They are the same shops,
+  X-Data, the Appraisal Keeper and the Card Keeper. *Item Storage* and *Bit
+  Bank* open the two halves of the bank directly and are never shut. They are the same shops,
   with the same stock and prices; closing one leads back to the list. A shop
   the story keeps shut is grey there too. Quests and Prince Mamemon's trades
   stay where they were. Offline and on LAN.
@@ -2581,7 +2603,21 @@ DW4_PC.exe --join 192.168.1.20           rem or --join host:port
   that player's menu in a part of the screen (two halves, or quarters with
   three or four) and the others open theirs with their own START. The game
   stays paused until the last menu closes. On LAN each PC shows its own
-  player's menu full size. The shops still serve one player at a time.
+  player's menu full size, and who has none open reads "The game is paused."
+  The shops still serve one player at a time.
+- **Finds are for everybody**: Bits, X-Data, status ups, disks and equipment
+  that one player picks up go to every joined player in full, the defeated
+  ones too. If your folder is full your copy goes to your bank; only with a
+  full bank as well, or nine of that disk, is it lost, and a notice says so.
+  The one who picks it up keeps the original's rule: with a full folder it
+  stays on the ground. What a defeated player drops stays their own. Offline
+  and on LAN.
+- **Heal & Save**: the fourth row of a Security Hole's window. For one Gate
+  Disk of the player who asks, everybody gets full HP and MP, defeated players
+  stand up, and the save room opens. *Return to the field* leads back to the
+  same Security Hole; the area loads again, as after a trip with a Gate Disk.
+- **Tech Lv and element** stand under the pictures of the weapon window: your
+  level with that kind of weapon, and the element of the weapon in hand.
 
 ## Content mods
 

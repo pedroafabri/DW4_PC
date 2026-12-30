@@ -6,6 +6,8 @@
 #include "dw4/engine/engine.hpp"
 #include "dw4/pad.hpp"
 
+#include <string>
+
 namespace dw4::engine::hole {
 
 // The window's button, the lobby fast travel's (nothing else in a field reads it).
@@ -34,5 +36,21 @@ bool press(Engine& engine, int slot);
 // Whether press() would open the window now, for the picture's hint (reads
 // only, sends nothing).
 bool offered(Engine& engine, int slot);
+
+// This fork's "Heal & Save", offline and on LAN: for one of the player's Gate
+// Disks everybody gets full HP and MP and the save room opens, which leads
+// back to this pad instead of the lobby (what the way over the lobby and its
+// gate does, without the walk).
+inline constexpr int kSaveChoice = 901; // the window's result
+inline constexpr int kGateDisk = 8;     // conItem
+inline constexpr int kSavePoint = 190;  // the arrival number while in the save room, no place of the fast travel
+// The pad's own way back, as its script gave it, none before it ran.
+bool can_save(const Engine& engine, int slot);
+void heal_and_save(Engine& engine, int slot);
+// The save room was entered this way.
+bool saving(const Engine& engine);
+// Its start (the fallen stand up too) and its end: the stage and point.
+void heal_all(Engine& engine);
+std::string leave_save_room(Engine& engine);
 
 } // namespace dw4::engine::hole

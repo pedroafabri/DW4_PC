@@ -19,6 +19,7 @@
 #include "hud_status_time.hpp"
 #include "hud_technique.hpp"
 #include "hud_weapon_window.hpp"
+#include "pause_notice.hpp"
 #include "hud_zones.hpp"
 #include "weapon_preview.hpp"
 #include "window_pads.hpp"
@@ -291,9 +292,9 @@ struct HostView {
     // One of the comfort parts (comfort_options.hpp; test runs: off unless
     // its DW4_... variable turns it on).
     bool comfort(bool ComfortOptions::*which) const { return comfort_on(settings.comfort, which, test_run); }
-    // The arrows to team mates: online only.
+    // The arrows to team mates: online and on LAN.
     bool marks_on() const { return comfort(&ComfortOptions::enemy_hp) || comfort(&ComfortOptions::aim_line); }
-    bool arrows_on() const { return slots.online() && comfort(&ComfortOptions::team_arrows); }
+    bool arrows_on() const { return (slots.online() || slots.lan()) && comfort(&ComfortOptions::team_arrows); }
     // The clock of the port's HUD parts, seconds: a steady clock, in test
     // runs the engine's frames (the same pictures every run).
     double hud_clock(const engine::Engine& engine) const;
@@ -308,9 +309,11 @@ struct HostView {
         ItemNeedsHud needs;
         ItemValuesHud values;
         TechniqueHud techniques;
+        PauseNotice pause;
         std::unique_ptr<WeaponPreview> weapon; // while the party's menus are open
     };
     std::array<PaneHud, 4> pane_huds;
+    PauseNotice pause_notice; // another player's menu holds the stage (LAN)
     HudResults results; // the panel after a boss or a dungeon
     StatIcons stat_icons;
     TeamArrows arrows;

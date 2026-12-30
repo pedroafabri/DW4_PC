@@ -729,6 +729,13 @@ bool CameraManager::command(Engine& engine, Ram& base, std::string_view command,
         // 802F37AC case 5: the box camera runs again from a fresh state (+18
         // and its work +1C..+24 cleared); every other camera stops. The
         // viewer stays as it is until the box camera sets its own.
+        // (Port: "I<slot>" cuts that player's own camera alone, a LAN trip.)
+        if (ram.box && !packet.ints.empty() && (engine.player_cameras() >> std::clamp(packet.integer(0, 0), 0, 3) & 1)) {
+            auto& own = player_box_[std::size_t(std::clamp(packet.integer(0, 0), 0, 3))];
+            own.centre = {-1.0f, -1.0f, -1.0f};
+            own.box = 0;
+            return true;
+        }
         ram.active = ram.box.has_value();
         if (ram.box) ram.state = 0;
         ram.named_active = false;

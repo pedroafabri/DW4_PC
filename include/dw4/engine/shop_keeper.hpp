@@ -33,7 +33,7 @@ struct Shop {
     bool (*open)(const Engine&);  // by the story, as his colleague there answers
 };
 std::span<const Shop> shops();
-inline constexpr int kLab = 2, kJunk = 9, kCards = 10; // programs that end in their own way
+inline constexpr int kLab = 2, kJunk = 9, kCards = 10, kItemBank = 15, kBitBank = 16; // programs that end in their own way
 
 void place(Engine& engine);
 bool stands(const Engine& engine);

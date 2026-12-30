@@ -18,8 +18,9 @@
 // member alone in his instance therefore hears what the original plays.
 //
 // All of it is presentation: the simulation, the sound manager's state, the
-// tick state, the fingerprints and the wire never see it. Offline, in LAN
-// sessions and in the hub stages no origin is kept and every sound plays.
+// tick state, the fingerprints and the wire never see it. Offline and in the
+// hub stages no origin is kept and every sound plays; a LAN game is like an
+// instance here (Engine::sounds_placed).
 #include "dw4/engine/engine.hpp"
 #include "dw4/engine/managers.hpp"
 
@@ -164,7 +165,7 @@ bool SoundManager::in_picture(const FrameCamera& camera, float widen, const Vec3
 }
 
 void SoundManager::follow_started(Engine& engine, std::uint64_t serial, const std::string& name) {
-    if (!engine.scenes_scoped()) return;
+    if (!engine.sounds_placed()) return;
     const auto& origin = engine.sound_origin();
     if (shared_event(name) || (!origin.own && !origin.placed())) {
         if (trace_sound()) engine.log("sound origin " + name + " (" + std::to_string(serial) + "): the instance");
@@ -182,7 +183,7 @@ void SoundManager::follow_started(Engine& engine, std::uint64_t serial, const st
 // striking in two corners of the stage within it give one sound. It comes
 // from both places then, else the second member would not hear his own strike.
 void SoundManager::follow_refused(Engine& engine, const std::string& name, int owner) {
-    if (followed_.empty() || !engine.scenes_scoped()) return;
+    if (followed_.empty() || !engine.sounds_placed()) return;
     // The sound that holds the lock: the last one of that name.
     auto holder = followed_.end();
     for (auto it = followed_.begin(); it != followed_.end(); ++it)
@@ -275,7 +276,7 @@ void SoundManager::follow_sounds(Engine& engine) {
     // picture follows the nearest living one's, Engine::picture_slot) with
     // the widescreen widening the renderer used.
     const int slot = engine.picture_slot();
-    const bool all = listener < 0 || !cameras || !engine.scenes_scoped() || cameras->demo_picture(slot);
+    const bool all = listener < 0 || !cameras || !engine.sounds_placed() || cameras->demo_picture(slot);
     FrameCamera camera;
     if (!all) cameras->frame_camera(engine, camera, slot);
     const float widen = engine.picture_widen > 0.0f ? engine.picture_widen : 1.0f;

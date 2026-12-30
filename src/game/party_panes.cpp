@@ -62,7 +62,8 @@ void make_party_panes(HostView& view, engine::Engine& engine, const engine::Pict
         return;
     }
     const auto* windows = engine.get<engine::SubWindowManager>();
-    const auto players = windows && windows->party_open() ? local_players(view, engine) : std::vector<int>{};
+    // (On LAN with everybody's own camera this machine always shows its own player.)
+    const auto players = (windows && windows->party_open()) || engine.lan_cameras() ? local_players(view, engine) : std::vector<int>{};
     engine.set_view_slot(players.size() == 1 ? players.front() : 0);
     if (players.size() < 2) {
         panes.clear();
@@ -128,6 +129,8 @@ bool present_party_panes(HostView& view, engine::Engine& engine, PresentedScene&
             if (view.comfort(&ComfortOptions::item_values)) hud.values.collect(context, inserts);
             if (view.comfort(&ComfortOptions::technique_values)) folder = hud.techniques.collect(context, inserts);
         }
+        // (What he can press stands in the pane already, draw_party_panes.)
+        hud.pause.collect(context, pane.slot, false, inserts);
         const auto* items = &pane.items;
         if (!inserts.empty() && insert_after_anchors(pane.items, inserts, shown) > 0) {
             if (folder) fit_technique_folder(shown, folder);

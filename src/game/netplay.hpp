@@ -46,6 +46,7 @@ struct SessionStart {
     engine::randomizer::Run randomizer;                         // the host's whole run
     bool fast_loading{};                                        // PC fast loading (Cheats::fast_loading)
     std::uint8_t play_rules{};                                  // the host's play rules (Cheats::play_rules)
+    bool lobby_travel{};                                        // the host's lobby fast travel
     bool party_forms{};                                         // quest forms for every player (Cheats::party_forms)
     // Each player's save and its characters' gear sets: the host's is Card A, guest n's Card B, C, D.
     std::array<std::vector<CardFile>, 4> cards;

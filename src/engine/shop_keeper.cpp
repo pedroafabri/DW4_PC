@@ -64,13 +64,17 @@ bool day(const Engine& e) { return !e.flag_on(1); } // flag 1: the first visit, 
 bool bank(const Engine& e) { return e.flag_on(1) || !e.flag_on(572); }
 
 // (The original programs' numbers.)
-constexpr std::array<Shop, 10> kShops{{
+constexpr std::array<Shop, 12> kShops{{
     {"Weapon Shop", 6, [](const Engine& e) { return day(e) && !e.flag_on(573); }},
     {"Armor Shop", 7, [](const Engine& e) { return day(e) && !e.flag_on(574); }},
     {"Chip Shop", 8, day},
     {"Disk Shop", 5, day},
     {"Junk Shop", kJunk, [](const Engine& e) { return e.flag_on(321) && !e.flag_on(575) && !e.flag_on(594); }},
     {"Bank Keeper", 3, bank},
+    // (The bank's two halves at once, by the Security Holes' window; the story
+    // does not shut those either.)
+    {"Item Storage", kItemBank, [](const Engine&) { return true; }},
+    {"Bit Bank", kBitBank, [](const Engine&) { return true; }},
     {"Digi-Lab", kLab, [](const Engine& e) { return day(e) && !e.flag_on(409); }},
     {"X-Data Keeper", 1, day},
     {"Appraisal Keeper", 4, day},
@@ -135,6 +139,11 @@ bool talk(Engine& engine, std::string_view script, int player) {
 void enter(Engine& engine, int player, int row) {
     if (row < 0 || row >= int(kShops.size()) || !stands(engine) || !kShops[std::size_t(row)].open(engine)) return leave(engine);
     const int program = kShops[std::size_t(row)].program;
+    // (These two lead into another stage and back: everybody goes, LAN.)
+    if ((program == kCards || program == kLab) && !engine.party_together(player)) {
+        engine.report_party_apart(player);
+        return leave(engine);
+    }
     if (program == kCards) { // cardshop.lua
         keeper::Talk t{kModel, kIndex, player};
         t.to_stage("stagIS11", kFirstPoint + kPlace);
@@ -148,7 +157,8 @@ void enter(Engine& engine, int player, int row) {
             for (int slot = 0; slot < 4; ++slot)
                 if (sys->players[std::size_t(slot)].joined) engine.counters()[slot + 8] = sys->players[std::size_t(slot)].stats.species;
     }
-    static constexpr const char* names[] = {"", "XDATA", "LABO", "BANK", "CNOS", "DISK", "WPU", "APU", "CHIP", "JUNK"};
+    static constexpr const char* names[] = {"", "XDATA", "LABO", "BANK", "CNOS", "DISK", "WPU", "APU", "CHIP", "JUNK", "CARD", "TRAVEL", "HOLE", "LOBBY_DIGIVOLVE", "SHOPS",
+                                         "ITEM_BANK", "BIT_BANK"}; // (subwnd.cpp's programs)
     Packet window;
     window.ints.push_back(player);
     window.strings.emplace_back(names[program]);

@@ -17,7 +17,7 @@
 namespace dw4::update {
 
 // The installed Windows client only. Everything downloaded stays in memory
-// until the start of the game (before_start) or a normal exit accepts a
+// until the start of the game (install_now) or a normal exit accepts a
 // complete, verified update.
 class WindowsUpdater {
 public:
@@ -32,16 +32,22 @@ public:
     std::vector<std::uint8_t> take_figure();
     void finish(bool apply);
 
-    // The update before the game runs. Asked every frame of its screen:
-    // `play` starts the game (nothing new, no answer from GitHub in time, a
-    // folder without write access, a failure, or the player's `skip`; a
-    // running download goes on for the normal exit), `restart` has installed
-    // the update: restart() and end this process.
-    enum class Start { wait, play, restart };
-    Start before_start(std::chrono::steady_clock::duration waited, bool skip);
+    // For the launcher, the window before the game (launcher.hpp).
+    // `blocked`: a newer release, but this folder cannot be changed now.
+    enum class Step { off, checking, latest, downloading, extracting, ready, blocked, failed };
+    Step step() const { return step_.load(); }
+    std::string found() const; // the newer release's number, "" while none is known
+    std::size_t received() const { return received_.load(); }
+    std::size_t expected() const { return expected_.load(); }
     bool checking() const { return checking_.load(); }
-    // The download's part that is here, 0 to 1; below 0 while there is none.
-    double progress() const;
+    // Whether the game has to wait: while GitHub has a moment to answer
+    // (`waited`: since the start of the look) and while an update comes in.
+    // After no answer in time, a failure or in a folder without write access
+    // it does not; a running look goes on for the normal exit.
+    bool holds_game(std::chrono::steady_clock::duration waited) const;
+    // ready() and holds_game(): puts the update in. True: restart() and end
+    // this process; false: the installed version plays.
+    bool install_now();
     // The installed game with this process's command line.
     bool restart() const;
 
@@ -50,7 +56,8 @@ private:
     void report(std::string message);
     void get_figure(const game::FormFile& figure, const std::function<std::string()>& download);
     mutable std::mutex mutex_;
-    std::string message_, figure_problem_;
+    std::string message_, figure_problem_, found_;
+    std::atomic<Step> step_{Step::off};
     std::atomic<bool> checking_{false};
     std::atomic<std::size_t> received_{0}, expected_{0}; // (expected_: 0 until there is a newer release)
     std::atomic<bool> writable_{true};

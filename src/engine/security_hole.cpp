@@ -4,6 +4,8 @@
 #include "dw4/engine/lobby_travel.hpp"
 #include "dw4/engine/play_rule.hpp"
 
+#include <algorithm>
+
 namespace dw4::engine::hole {
 namespace {
 
@@ -70,6 +72,63 @@ bool press(Engine& engine, int slot) {
     engine.messenger().send(engine, "SUBWND", std::nullopt, 0, "GENERATE", window);
     const auto* windows = engine.get<SubWindowManager>();
     return windows->shared_window_open() || windows->own_window_open(slot);
+}
+
+bool can_save(const Engine& engine, int slot) {
+    const auto* sys = engine.get<GameSystem>();
+    if (!sys || slot < 0 || slot >= 4 || engine.online().enabled || !engine.gate_way_back()) return false;
+    const auto& disks = sys->players[std::size_t(slot)].disks;
+    return std::any_of(disks.begin(), disks.end(), [](const auto& disk) { return disk.record == kGateDisk && disk.count > 0; });
+}
+
+void heal_and_save(Engine& engine, int slot) {
+    auto* sys = engine.get<GameSystem>();
+    if (!sys || !on_pad(engine, slot) || !can_save(engine, slot) || engine.demo().running()) return;
+    if (!engine.party_together(slot)) return engine.report_party_apart(slot);
+    const auto back = *engine.gate_way_back();
+    --sys->players[std::size_t(slot)].disk_count(kGateDisk);
+    for (int s = 0; s < 4; ++s) {
+        const auto& p = sys->players[std::size_t(s)];
+        if (!p.joined) continue;
+        sys->change_hp(engine, s, p.max_hp);
+        sys->change_mp(engine, s, p.max_mp);
+    }
+    // The gate's own way back (SYSsetGateStage), as the Gate Disk sets it.
+    sys->gate_stage_name = back.first;
+    sys->gate_stage_no = back.second;
+    Packet packet;
+    for (const char* category : {"PLAYER", "ENEMY"}) engine.messenger().send(engine, category, std::nullopt, -1, "OFCTRL", packet);
+    engine.messenger().send(engine, "PLAYER", std::nullopt, -1, "ALLCLEARSTATUS", packet);
+    engine.lobby_depart("stagIS12", kSavePoint);
+}
+
+bool saving(const Engine& engine) {
+    if (engine.online().enabled) return false;
+    const auto* points = engine.get<PlayerPointManager>();
+    const auto* sys = engine.get<GameSystem>();
+    return points && points->point_no() == kSavePoint && sys && sys->gate_stage_name && !sys->gate_stage_name->empty() &&
+           *sys->gate_stage_name != "GateOff";
+}
+
+void heal_all(Engine& engine) {
+    if (auto* sys = engine.get<GameSystem>())
+        for (auto& p : sys->players)
+            if (p.joined) {
+                p.hp = p.max_hp;
+                p.mp = p.max_mp;
+            }
+}
+
+std::string leave_save_room(Engine& engine) {
+    auto* sys = engine.get<GameSystem>();
+    const std::string stage = *sys->gate_stage_name;
+    Packet point;
+    point.ints.push_back(sys->gate_stage_no);
+    engine.messenger().send(engine, "PLAYERPOINT", std::nullopt, -1, "SETGENERATEPOS", point);
+    // Used up, as the lobby's gate does (gateclear.lua).
+    sys->gate_stage_name = "GateOff";
+    sys->gate_stage_no = -1;
+    return stage;
 }
 
 } // namespace dw4::engine::hole

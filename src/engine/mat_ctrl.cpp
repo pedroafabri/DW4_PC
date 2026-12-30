@@ -185,7 +185,17 @@ bool MatCtrlManager::script_call(Engine& engine, const std::string& method, std:
         // every joined one: with a defeated player's bit capsule out, the
         // others can still take an exit (dng411b1 two-player run: player 2
         // gets the gate prompt alone). With nobody alive it is true.
-        out = {Lua4Value::number((current & live_) == live_ ? 1 : 0)};
+        // (A player whose machine left the LAN game is not waited for.)
+        const std::uint32_t wanted = live_ & ~std::uint32_t(engine.lan_left());
+        const bool all = (current & wanted) == wanted;
+        const std::uint32_t arrived = current & ~previous & live_;
+        if (!all && arrived && context_ && engine.lan_cameras()) {
+            const int first = std::countr_zero(arrived);
+            const auto script = context_->name + ".lua";
+            if (!engine.party_together(first) && (engine.script_mentions(script, "funcStageChange") || engine.script_mentions(script, "NEXTSTAGE")))
+                engine.report_party_apart(first);
+        }
+        out = {Lua4Value::number(all ? 1 : 0)};
         return true;
     }
     // 80302D08 / MATisRideOffPlayer: the player stepped on / off this frame

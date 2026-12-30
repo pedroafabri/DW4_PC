@@ -27,20 +27,36 @@ class FolderNotices {
 public:
     static constexpr double kQuietSeconds = 30.0;
 
+    // An item's name without the kind's picture the disc puts before it (one
+    // of U+2200..U+22FF, only in the game's own font).
+    static std::string plain_name(const std::string& name) {
+        return name.size() > 3 && name[0] == '\xE2' && (name[1] == '\x88' || name[1] == '\x8A') ? name.substr(3) : name.empty() ? "Item" : name;
+    }
+
     // One event of a step. `local`: its slot plays on this machine (offline
     // every player, LAN and online only the own slot); `named`: more than one
     // player plays on this machine, so the title names the player; `now`:
     // seconds of a steady clock. A notice for a refused pickup of a local
     // player whose last notice is at least kQuietSeconds old, else none.
     std::optional<FolderNotice> observe(const engine::PortEvent& event, bool local, bool named, double now) {
-        if (!local || event.slot < 0 || event.slot > 3) return std::nullopt;
+        if (event.slot < 0 || event.slot > 3) return std::nullopt;
         using Kind = engine::PortEvent::Kind;
+        if (event.kind == Kind::party_apart) { // (LAN: everybody is told)
+            if (apart_ && now - *apart_ < 4.0) return std::nullopt;
+            apart_ = now;
+            if (local) return FolderNotice{"Everybody has to be here", "To leave this area, get together first."};
+            return FolderNotice{"Player " + std::to_string(event.slot + 1) + " wants to leave", "To leave this area, get together first."};
+        }
+        if (!local) return std::nullopt;
         const auto who = named ? "Player " + std::to_string(event.slot + 1) + ": " : std::string{};
         if (event.kind == Kind::gear_restored)
             return FolderNotice{who + "Equipment restored", event.value ? "Missing or unusable pieces: " + std::to_string(event.value)
                                                                           : "All saved pieces equipped."};
         if (event.kind == Kind::pickup_banked)
-            return FolderNotice{who + "Bag full", (event.text.empty() ? "Item" : event.text) + " sent to bank (" + std::to_string(event.value) + " of 96)"};
+            return FolderNotice{who + "Bag full", plain_name(event.text) + " sent to bank (" + std::to_string(event.value) + " of 96)"};
+        if (event.kind == Kind::pickup_shared && named) return std::nullopt; // (everybody saw it on this screen)
+        if (event.kind == Kind::pickup_shared)
+            return FolderNotice{who + "Shared item", plain_name(event.text) + " from Player " + std::to_string(event.value + 1)};
         if (event.kind == Kind::bits_stowed)
             return FolderNotice{who + "Bank", std::to_string(event.value) + " Bits are safe in the bank."};
         if (event.kind != Kind::pickup_refused) return std::nullopt;
@@ -55,6 +71,7 @@ public:
 
 private:
     std::array<std::optional<double>, 4> last_{};
+    std::optional<double> apart_;
 };
 
 } // namespace dw4::game

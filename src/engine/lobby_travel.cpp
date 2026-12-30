@@ -160,13 +160,15 @@ bool ready(const Engine& engine, const ModelRam& ram) {
     return ram.control_enabled && ram.on_ground && (ram.seq_name == "SQ_WAIT" || ram.seq_name == "SQ_WALK") &&
            !engine.own_scene_running(ram.index);
 }
-// Who goes: the opener first (he gets the first spot), then the others.
-std::vector<const ModelRam*> party(const Engine& engine, int opener) {
+// Who goes: the opener first (he gets the first spot), then the others. On
+// LAN, where everybody has a camera of the own, a trip inside the part is the
+// opener's alone; `all`: one into another part, which takes everybody.
+std::vector<const ModelRam*> party(const Engine& engine, int opener, bool all = false) {
     std::vector<const ModelRam*> out;
     if (const auto* first = player(engine, opener)) out.push_back(first);
-    if constexpr (kEverybodyTravels)
+    if (kEverybodyTravels && (all || !engine.lan_cameras()))
         for (int slot = 0; slot < 4; ++slot)
-            if (const auto* ram = slot != opener ? player(engine, slot) : nullptr) out.push_back(ram);
+            if (const auto* ram = slot != opener && !(engine.lan_left() & (1u << slot)) ? player(engine, slot) : nullptr) out.push_back(ram);
     return out;
 }
 bool all_ready(const Engine& engine, const std::vector<const ModelRam*>& who) {
@@ -330,7 +332,14 @@ void jump(Engine& engine, const std::vector<const ModelRam*>& who, const std::ve
 
     auto work = std::make_unique<DemoWork>();
     auto& r = work->records;
-    r.push_back(order("STAGECTL", std::nullopt, -1, "PADINPUT", "DISABLE"));
+    // (A LAN trip is one player's: the others play on and see no black.)
+    const bool alone = engine.lan_cameras();
+    const auto control = [&](bool on, std::int64_t delay) {
+        if (alone) r.push_back(order("PLAYER", who[0]->info_name, who[0]->index, on ? "ONCTRL" : "OFCTRL", std::nullopt, delay));
+        else r.push_back(order("STAGECTL", std::nullopt, -1, "PADINPUT", on ? "ENABLE" : "DISABLE", delay));
+    };
+    control(false, 0);
+    if (alone) engine.show_fade_to(who[0]->index);
     r.push_back(order("MODELCTRL", "i_fadewn01", 0, "GENERATE", "SQ_BLOUT30"));
     for (const int type : {1, 2}) { // DMchkSD: until it runs, then until it is over
         r.push_back(order("MODELCTRL", "i_fadewn01", 0, "ISSEQNAME", "SQ_BLOUT30"));
@@ -353,9 +362,10 @@ void jump(Engine& engine, const std::vector<const ModelRam*>& who, const std::ve
                 r.push_back(order("MODELCTRL", "i_pointcur", arrow, "REMOVE", std::nullopt, stop));
     }
     move(spots, stop);
-    r.push_back(order("CAMERA", std::nullopt, -1, "SETBOXCAMERA", std::nullopt, stop));
+    r.push_back(order("CAMERA", std::nullopt, -1, "SETBOXCAMERA",
+                      alone ? std::optional("I<" + std::to_string(who[0]->index) + ">") : std::nullopt, stop));
     r.push_back(order("MODELCTRL", "i_fadewn01", 0, "SQ_BLIN30", std::nullopt, stop + 10));
-    r.push_back(order("STAGECTL", std::nullopt, -1, "PADINPUT", "ENABLE", stop + 25));
+    control(true, stop + 25);
     engine.demo().start(std::move(work));
 }
 } // namespace
@@ -448,7 +458,13 @@ void leave(Engine& engine, int slot, int choice) {
     // (What closed the window may lead away already: the Gate Disk, a move
     // the server ordered.)
     if (under_way(engine) || engine.online_shared()) return;
-    const auto who = party(engine, slot);
+    const bool away = place && place->part != *part;
+    if (away && !engine.party_together(slot)) {
+        engine.report_party_apart(slot);
+        refuse(engine, slot);
+        return;
+    }
+    const auto who = party(engine, slot, away);
     if (!all_ready(engine, who) || in_corridor(*part, who) || (place && place->open && !place->open(engine))) {
         refuse(engine, slot);
         return;
@@ -456,7 +472,7 @@ void leave(Engine& engine, int slot, int choice) {
     // (Either way's records switch the pads off, but the first of them runs in
     // the next step, and the players come after the windows in this one: START
     // pressed right now would open the status window over the trip.)
-    if (place && place->part != *part) {
+    if (away) {
         engine.set_pad_input_enabled(false);
         engine.lobby_depart(part_stage(place->part), choice);
         return;
@@ -475,7 +491,10 @@ void leave(Engine& engine, int slot, int choice) {
         refuse(engine, slot);
         return;
     }
-    engine.set_pad_input_enabled(false);
+    if (engine.lan_cameras()) {
+        Packet packet;
+        engine.messenger().send(engine, "PLAYER", who[0]->info_name, who[0]->index, "OFCTRL", packet);
+    } else engine.set_pad_input_enabled(false);
     jump(engine, who, seats.spots);
 }
 

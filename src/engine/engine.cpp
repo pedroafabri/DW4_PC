@@ -2066,6 +2066,7 @@ void Engine::step(const std::array<PadSample, 4>& pads, bool legacy_controls, bo
         pad.buttons &= ~pad_button::aim;
     }
     if (!online_.enabled) {
+        apply_lan_cameras();
         step_impl(samples);
         return;
     }
@@ -2214,7 +2215,7 @@ void Engine::step_impl(const std::array<PadSample, 4>& samples) {
     if (!load_end_frame_ && stage_active_ && loader_state_ == -1 && pending_stage_.empty()) load_end_frame_ = frame_;
     // Far sounds: this machine's output follows the sources of its sounds
     // into and out of its picture of this step (presentation).
-    if (online_.enabled)
+    if (online_.enabled || lan_cameras())
         if (auto* sound = get<SoundManager>()) sound->follow_sounds(*this);
 }
 

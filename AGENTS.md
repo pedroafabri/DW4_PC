@@ -7,6 +7,11 @@ This is a fork (pedroafabri/DW4_PC). Its owner publishes releases with one GitHu
 Actions workflow, .github/workflows/release.yml: a tag v<release> builds, tests
 and publishes the Windows zip (docs/PUBLISHING.md). Add no other hosted workflow
 unless the owner asks. Tests with game data run locally, never on GitHub.
+Test every build in the project's own dist/ folder (scripts/build.ps1 -Package,
+which installs into dist/DW4_PC). Never install into, or write to, the folder the
+owner plays in: once the owner approves a build it is published on GitHub, and the
+installed game gets it through its own updater. That tests the release players get
+and ties the development to no one computer.
 Every new version needs a short changelog, docs/changelog/<release>.txt: a few
 bullets on what players notice, no internals. The workflow refuses a tag without
 it. The fork numbers its own releases from 1.0.0; never push the original

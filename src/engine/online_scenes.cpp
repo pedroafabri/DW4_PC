@@ -100,7 +100,7 @@ Engine::SceneScope::~SceneScope() {
 
 void Engine::set_view_slot(int slot) {
     view_slot_ = slot < 0 || slot > 3 ? 0 : slot;
-    if (auto* sound = get<SoundManager>()) sound->set_listener_slot(online_.enabled ? view_slot_ : -1);
+    if (auto* sound = get<SoundManager>()) sound->set_listener_slot(online_.enabled || lan_cameras() ? view_slot_ : -1);
 }
 
 bool Engine::scope_message(std::string_view category, std::optional<std::string_view>& name, std::int32_t& index,

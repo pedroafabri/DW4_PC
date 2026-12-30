@@ -166,15 +166,14 @@ void one_list() {
 
 void travel_rules() {
     std::array<PadSample, 4> pads{};
-    check(!travel_step(true, false, true, 1, pads), "no button, no permission");
+    check(!travel_step(true, true, 1, pads), "no button, no permission");
     pads[1].buttons = pad_button::down;
-    check(travel_step(true, false, true, 1, pads), "offline and in the own online lobby, any player's pad");
-    check(!travel_step(false, false, true, 1, pads), "the switch");
-    check(!travel_step(true, true, true, 1, pads), "never on LAN");
-    check(!travel_step(true, false, false, 1, pads), "never outside the lobby");
-    check(!travel_step(true, false, true, 2, pads), "never in a stage two machines simulate");
+    check(travel_step(true, true, 1, pads), "in the lobby, any player's pad");
+    check(!travel_step(false, true, 1, pads), "the switch");
+    check(!travel_step(true, false, 1, pads), "never outside the lobby");
+    check(!travel_step(true, true, 2, pads), "never in a stage two machines simulate");
     pads[1].buttons = pad_button::up;
-    check(!travel_step(true, false, true, 1, pads), "another button");
+    check(!travel_step(true, true, 1, pads), "another button");
 
     check(state_file_version(false, 0) == 2 && state_file_version(false, 5) == 2, "a file without travel: 0.3.1 reads it");
     check(state_file_version(true, 0) == 3, "a step with the permission: 0.3.1 refuses the file");
@@ -182,9 +181,9 @@ void travel_rules() {
 
     using engine::travel::Answer;
     check(travel_refusal(true, false, true, true, Answer::opens).empty(), "the button works in the lobby");
-    check(!travel_refusal(true, true, true, true, Answer::opens).empty() && !travel_refusal(true, false, false, false, Answer::opens).empty() &&
+    check(travel_refusal(true, true, true, true, Answer::opens).empty() && !travel_refusal(false, true, true, true, Answer::opens).empty() && !travel_refusal(true, false, false, false, Answer::opens).empty() &&
               !travel_refusal(true, false, true, false, Answer::opens).empty() && !travel_refusal(false, false, true, true, Answer::opens).empty(),
-          "grey on LAN, outside the lobby, in the Commander Room, switched off");
+          "on LAN by the host's switch; grey outside the lobby, in the Commander Room, switched off");
     check(!travel_refusal(true, false, true, true, Answer::busy).empty() && !travel_refusal(true, false, true, true, Answer::closed).empty(),
           "grey while a window is open or a scene runs, and in the consoles' corridor");
     check(travel_refusal(true, false, false, false, Answer::busy) == travel_refusal(true, false, false, false, Answer::opens),

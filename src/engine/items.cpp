@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <vector>
 
 namespace dw4::engine {
 namespace {
@@ -48,6 +49,17 @@ Packet text_packet(int slot, std::string argument = {}) {
     packet.strings.emplace_back(lines[std::clamp(slot, 0, 3)]);
     if (!argument.empty()) packet.strings.emplace_back(std::move(argument));
     return packet;
+}
+
+// This fork, offline and on LAN: whatever one player picks up, every joined
+// player gets the same of, the fallen too. The finder comes first. In the
+// online world a find stays its finder's.
+std::vector<int> finders(const Engine& engine, const GameSystem& sys, int finder) {
+    std::vector<int> out{finder};
+    if (engine.online().enabled) return out;
+    for (int slot = 0; slot < 4; ++slot)
+        if (slot != finder && sys.players[std::size_t(slot)].joined) out.push_back(slot);
+    return out;
 }
 } // namespace
 
@@ -260,7 +272,6 @@ void ModelCtrlManager::update_item(Engine& engine, ModelRam& ram) {
     if (!sys) return;
     // 803B13F8: record 0 bits, 1..3 X data, 4..25 status ups (UPCNT, then
     // RECALCPLAYER); UP is the record's amount.
-    auto& slot = sys->players[std::size_t(std::clamp(nearest, 0, 3))];
     const int record = ram.item_record;
     int up = 0;
     if (auto* db = engine.get<DatabaseManager>()) up = db->number("insItem", record, "UP").value_or(0);
@@ -279,11 +290,14 @@ void ModelCtrlManager::update_item(Engine& engine, ModelRam& ram) {
         // Only a generator's Bits drop carries a multiplier. A staff drop
         // uses the same model but always starts with the original rate.
         if (engine.online().enabled && ram.item_bits_rate != 100) amount = int(std::int64_t(amount) * ram.item_bits_rate / 100);
-        const int before = slot.bits;
-        slot.bits = std::min(slot.bits + amount, 9999999);
-        engine.record_bits_earned(nearest, slot.bits - before);
-        engine.log("player " + std::to_string(nearest) + " picked up " + std::to_string(amount) + " bits (" +
-                   std::to_string(slot.bits) + ")");
+        for (const int taker : finders(engine, *sys, nearest)) {
+            auto& purse = sys->players[std::size_t(taker)].bits;
+            const int before = purse;
+            purse = std::min(purse + amount, 9999999);
+            engine.record_bits_earned(taker, purse - before);
+            engine.log("player " + std::to_string(taker) + (taker == nearest ? " picked up " : " shares ") + std::to_string(amount) + " bits (" +
+                       std::to_string(purse) + ")");
+        }
         show_number(engine, 4, amount, Vec3f{m(3, 0), m(3, 1), m(3, 2)});
         return;
     }
@@ -295,12 +309,14 @@ void ModelCtrlManager::update_item(Engine& engine, ModelRam& ram) {
             up = up * ram.item_bits_rate / 100;
             if (up != shown) engine.port_event({PortEvent::Kind::xdata_bonus, nearest, up, shown, {}}); // observe-only
         }
-        slot.xdata += up;
+        for (const int taker : finders(engine, *sys, nearest)) sys->players[std::size_t(taker)].xdata += up;
     } else if (record <= 25) {
         // Record pairs map to UPCNT slots; the MMP ups land on slot 0 as well.
         static const int index[22] = {2, 2, 3, 3, 0, 0, 0, 0, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10};
-        slot.upcnt[std::size_t(index[record - 4])] += up;
-        sys->prepare_player(engine, nearest);
+        for (const int taker : finders(engine, *sys, nearest)) {
+            sys->players[std::size_t(taker)].upcnt[std::size_t(index[record - 4])] += up;
+            sys->prepare_player(engine, taker);
+        }
     } else {
         return;
     }
@@ -317,8 +333,10 @@ void ModelCtrlManager::update_item(Engine& engine, ModelRam& ram) {
         {"i_getitempnl01", "SQ_FIREUP2"}, {"i_getitempnl01", "SQ_ICEUP"},    {"i_getitempnl01", "SQ_ICEUP2"},
         {"i_getitempnl01", "SQ_THUNDUP"}, {"i_getitempnl01", "SQ_THUNDUP2"}, {"i_getitempnl01", "SQ_DARKUP"},
         {"i_getitempnl01", "SQ_DARKUP2"}};
-    // Posted with 1 frame (0x803AAA6C).
-    post_effect(engine, "PLAYER", std::nullopt, nearest, panels[record - 1][0], panels[record - 1][1]);
+    // Posted with 1 frame (0x803AAA6C); a fallen mate has no figure to show it.
+    for (const int taker : finders(engine, *sys, nearest))
+        if (taker == nearest || sys->players[std::size_t(taker)].hp > 0)
+            post_effect(engine, "PLAYER", std::nullopt, taker, panels[record - 1][0], panels[record - 1][1]);
 }
 
 // 0x803AB838..0x803ABA44: the label goes on the near player's own
@@ -460,6 +478,35 @@ bool ModelCtrlManager::pick_item(Engine& engine, ModelRam& ram, int player) {
     if (auto* db = engine.get<DatabaseManager>()) name = db->text(GameSystem::item_tables[ram.item_table], ram.item_record, "NAME");
     if (banked) engine.port_event({PortEvent::Kind::pickup_banked, player, int(slot.bank_devices.size()), ram.item_record, game_text_utf8(name)});
     engine.log("player " + std::to_string(player) + " picked up " + game_text_utf8(name));
+    // The others' copies (a key item is common already). They cannot come back
+    // for it, so a full folder always sends it to the bank; with no room at
+    // all that copy is lost, and the notice says why.
+    if (ram.item_table != 2)
+        for (const int mate : finders(engine, *sys, player)) {
+            if (mate == player) continue;
+            auto& other = sys->players[std::size_t(mate)];
+            const auto full = [&](int folder) {
+                engine.port_event({PortEvent::Kind::pickup_refused, mate, folder, ram.item_record, GameSystem::item_tables[ram.item_table]});
+            };
+            if (ram.item_table == 0) {
+                auto& count = other.disk_count(ram.item_record);
+                if (count >= 9) {
+                    full(0);
+                    continue;
+                }
+                ++count;
+            } else {
+                const int destination = GameSystem::store_device(other, ram.item_device, true);
+                if (!destination) {
+                    full(1);
+                    continue;
+                }
+                if (destination == 2)
+                    engine.port_event({PortEvent::Kind::pickup_banked, mate, int(other.bank_devices.size()), ram.item_record, game_text_utf8(name)});
+            }
+            engine.port_event({PortEvent::Kind::pickup_shared, mate, player, ram.item_record, game_text_utf8(name)});
+            engine.log("player " + std::to_string(mate) + " shares " + game_text_utf8(name));
+        }
     ram.item_table = -1;
     select_sequence(engine, ram, "SQ_DDMG");
     item_erase_hook(engine, ram);

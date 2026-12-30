@@ -6,6 +6,7 @@
 #include "dw4/engine/fight_rules.hpp"
 #include "dw4/engine/gate_keeper.hpp"
 #include "dw4/engine/shop_keeper.hpp"
+#include "keeper_talk.hpp"
 #include "playable_forms.hpp"
 #include "dw4/engine/party_forms.hpp"
 
@@ -115,6 +116,13 @@ void Engine::for_each_script(const std::function<void(std::string_view name, std
     }
 }
 
+std::optional<std::pair<std::string, int>> Engine::gate_way_back() const {
+    if (!lua_) return std::nullopt;
+    const auto stage = lua_->get_global("g_GateStage"), point = lua_->get_global("g_GatePos");
+    if (stage.type() != Lua4Type::String || stage.as_string().empty() || point.type() != Lua4Type::Number) return std::nullopt;
+    return std::pair{std::string(stage.as_string()), int(sim::to_i32(point.as_number()))};
+}
+
 bool Engine::run_script(std::string_view name) {
     // The death of a borrowed boss never runs a stage completion script.
     const bool staff = !spawn_scripts_.empty() && staff_caller();
@@ -125,6 +133,26 @@ bool Engine::run_script(std::string_view name) {
         const auto talker = lua_->get_global("g_messPlayerNo");
         const int player = talker.type() == Lua4Type::Number ? sim::to_i32(talker.as_number()) : 0;
         if (gate_keeper::talk(*this, name, player) || shop_keeper::talk(*this, name, player)) return true;
+    }
+    // LAN with the players' own cameras: a keeper whose service is another
+    // stage waits until everybody is there.
+    if (lan_cameras() && (name == "saveshop.lua" || name == "cardshop.lua" || name == "callshop.lua" || (name == "digilabshop.lua" && !skip_film()))) {
+        const auto number = [&](const char* global) {
+            const auto value = lua_->get_global(global);
+            return value.type() == Lua4Type::Number ? int(sim::to_i32(value.as_number())) : 0;
+        };
+        const int player = std::clamp(number("g_messPlayerNo"), 0, 3), npc = number("g_npcRamNo");
+        const auto* models = get<ModelCtrlManager>();
+        if (models && !party_together(player))
+            for (const auto& ram : models->rams()) {
+                if (!ram->generated || ram->index != npc || !ram->info_name.starts_with("n_") || !script_mentions(name, ram->info_name + "ic")) continue;
+                report_party_apart(player);
+                keeper::Talk t{ram->info_name, npc, player};
+                t.say(keeper::kApart);
+                t.close();
+                demo_.start(std::move(t.work));
+                return true;
+            }
     }
     // Seamless online co-op: the gate disc's user forks off first; the
     // members who stay do not run its script (online_exits.cpp).

@@ -954,6 +954,8 @@ PresentedScene present_scene(HostView& view, engine::Engine& engine, double accu
         view.results.update(engine, view.slots, hud.now, view.zones.box(HudZone::group) || view.zones.box(HudZone::notice));
         view.results.collect(hud, inserts);
     } else if (view.results.open() || view.results.waiting()) view.results.reset();
+    // (On LAN: this machine's one player waits for another's menu.)
+    view.pause_notice.collect(hud, engine.view_slot(), true, inserts);
     if (!inserts.empty() && insert_after_anchors(*frame_items, inserts, hud_items) > 0) {
         if (technique_folder) fit_technique_folder(hud_items, technique_folder);
         frame_items = &hud_items;
@@ -1255,7 +1257,7 @@ void draw_team_arrows(HostView& view, const PresentedScene& scene, const engine:
     input.taken = view.zones.boxes();
     input.own_slot = view.slots.own;
     input.picture_slot = engine.picture_slot();
-    input.lobby = engine.main_lobby();
+    input.lobby = engine.main_lobby() && view.slots.online(); // (on LAN the others are really there)
     input.scale = tag_scale(view, scene);
     input.numbers = view.settings.label_numbers;
     input.now = view.hud_clock(engine);
@@ -1717,7 +1719,7 @@ void settings_updates_section(HostView& view) {
     ImGui::TextUnformatted("Version: DW4_PC " DW4_RELEASE_VERSION);
     bool enabled = view.settings.auto_update;
     if (ImGui::Checkbox("Automatic updates", &enabled)) ops::set_auto_update(host_ops(view), enabled);
-    ImGui::TextWrapped("Look for a new version before the game starts and install it then. One you skip installs when you close the game.");
+    ImGui::TextWrapped("Look for a new version before the game starts and install it then. The launcher shows its progress.");
     ImGui::BeginDisabled(!enabled || view.test_run);
     if (ImGui::Button("Check now")) view.updates.check();
     ImGui::EndDisabled();

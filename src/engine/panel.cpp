@@ -432,6 +432,11 @@ std::int64_t PanelManager::select(Engine& engine, PanelRam& ram, List& list) {
         play_sound(engine, "CURSOR_NG");
         return 0;
     }
+    if (row == 8 && !engine.party_together(ram.index)) { // (LAN: the way home takes everybody)
+        engine.report_party_apart(ram.index);
+        play_sound(engine, "CURSOR_NG");
+        return 0;
+    }
     // 803B111C: 0..2 HP, 3..5 MP, 9 both, 6 cure, 7 para up, 8 gate disk.
     bool close = false;
     const int hp = db->number("conItem", row, "HP").value_or(0);

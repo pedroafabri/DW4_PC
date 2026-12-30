@@ -6,7 +6,7 @@
 // Unlike the rest of 0.3.2 this is simulation, driven by the pad and one
 // permission per step (Engine::step's `travel`), so a save state replays it.
 // It never runs where a step is shared: the host gives the permission only
-// in the lobby, never on LAN (the others compute the same steps), an
+// in the lobby (on LAN by the host's switch, the same on every machine), an
 // online lobby is each member's own private simulation, and press() asks for
 // the three parts itself. No new state: the page and the line live in the
 // open window (never in a tick state or a snapshot), an arrival in another
@@ -14,7 +14,7 @@
 //
 // An arrival point from here on is a dead end for a program without this
 // table: its scripts get an unknown number, the player stays hidden. It must
-// never reach another program (LAN closed, the relay answers a lobby change
+// never reach another program (LAN machines have the same version, the relay answers a lobby change
 // with an instance of the member's own, state files with one are version 3).
 #include "dw4/engine/math.hpp"
 #include "dw4/pad.hpp"
@@ -35,7 +35,7 @@ namespace travel {
 
 // The choices of the design, one line each.
 inline constexpr std::uint32_t kButton = pad_button::down;
-inline constexpr bool kEverybodyTravels = true; // couch co-op: the opener takes every joined player along
+inline constexpr bool kEverybodyTravels = true; // couch co-op: the opener takes every joined player along (LAN: only into another part)
 
 // The SUBWND program (the original has 0..10) and its GENERATE name.
 inline constexpr int kProgram = 11;

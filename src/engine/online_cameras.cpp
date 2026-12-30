@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cctype>
 #include <limits>
 
 namespace dw4::engine {
@@ -34,6 +35,49 @@ void Engine::apply_leash_rule() {
     if (!online_.leash_off) return;
     if (auto* hitland = get<HitLandManager>(); hitland && hitland->child_hit("limit_Circle").value_or(false))
         hitland->set_child_hit("limit_Circle", false);
+}
+
+// This fork's LAN games: from two joined players on each has a camera of the
+// own and nobody is held back, on every machine at the same step. The menu
+// stages (stagis*) have one picture for all. A player whose machine left has
+// no camera any more. (The pictures: game/party_panes.cpp sets the view slot.)
+void Engine::apply_lan_cameras() {
+    if (fade_slot_ >= 0 && demo_.running() == 0 && --fade_steps_ <= 0) fade_slot_ = -1;
+    if (!lan_session_ || online_.enabled) return;
+    std::uint8_t joined = 0;
+    if (const auto* sys = get<GameSystem>())
+        for (int slot = 0; slot < 4; ++slot)
+            if (sys->players[std::size_t(slot)].joined) joined |= std::uint8_t(1u << slot);
+    std::string stage = stage_name_.substr(0, 6);
+    std::transform(stage.begin(), stage.end(), stage.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    const bool own = std::popcount(unsigned(joined)) >= 2 && !stage.empty() && stage != "stagis";
+    const auto mask = own ? std::uint8_t(joined & ~lan_left_) : std::uint8_t(0);
+    if (online_.player_cameras == mask && online_.leash_off == own) return;
+    const auto before = online_;
+    online_.player_cameras = mask;
+    online_.leash_off = own;
+    online_rules_changed(before);
+}
+
+bool Engine::party_together(int slot) const {
+    if (!lan_cameras()) return true;
+    // (What the ring allowed: a standing partner held the other at about 92.)
+    constexpr float kFar = 100.0f, kHigh = 60.0f;
+    const auto* models = get<ModelCtrlManager>();
+    const auto* own = models ? models->player(slot) : nullptr;
+    if (!own || !own->node) return true;
+    for (int other = 0; other < 4; ++other) {
+        const auto* ram = other != slot && !(lan_left_ & (1u << other)) ? models->player(other) : nullptr;
+        if (!ram || !ram->node || ram->hp <= 0) continue;
+        const float x = ram->node->matrix(3, 0) - own->node->matrix(3, 0), y = ram->node->matrix(3, 1) - own->node->matrix(3, 1),
+                    z = ram->node->matrix(3, 2) - own->node->matrix(3, 2);
+        if (x * x + z * z > kFar * kFar || y > kHigh || y < -kHigh) return false;
+    }
+    return true;
+}
+
+void Engine::report_party_apart(int slot) {
+    if (port_events_enabled()) port_event({PortEvent::Kind::party_apart, slot, 0, 0, {}});
 }
 
 // SEAMLESS.md 4.1: the picture follows the local member's camera; while its
@@ -78,7 +122,8 @@ void Engine::picture_hidden_roots(std::vector<const Node*>& out) {
     // window copies and the layers this member's own window hides, also in a
     // one-member instance.
     if (online_.enabled || !copies_.empty()) scoped_picture_hidden(out); // (offline: the party's menus)
-    if (!online_shared()) return;
+    const bool shared = online_shared();
+    if (!shared && !lan_cameras()) return;
     const int picture = picture_slot();
     const int view = view_slot_;
     if (auto* text = get<TextCtlManager>()) {
@@ -86,10 +131,17 @@ void Engine::picture_hidden_roots(std::vector<const Node*>& out) {
         for (int line = 0; line < 4; ++line)
             if (line != picture)
                 if (const Node* node = text->line_node("ITNAMEFONT", kItemLines[line])) out.push_back(node);
-        if (exit_view_.active && exit_view_.asking != view)
+        if (shared && exit_view_.active && exit_view_.asking != view)
             if (const Node* node = text->line_node("STCHGFONT00", "font00")) out.push_back(node);
     }
     if (auto* models = get<ModelCtrlManager>()) {
+        // (A LAN game's exit prompt is everybody's; the black of a trip is the
+        // traveller's alone.)
+        if (!shared) {
+            if (fade_slot_ >= 0 && fade_slot_ != view)
+                if (const auto* ram = models->find("i_fadewn01", 0); ram && ram->node) out.push_back(ram->node);
+            return;
+        }
         for (int slot = 0; slot < 4; ++slot) {
             if (slot == view) continue;
             for (const char* name : {"i_zzstchgwb", "i_zzstchgwn"})
@@ -125,7 +177,7 @@ void Engine::picture_hidden_roots(std::vector<const Node*>& out) {
 // the class update opens its cursors) the player's present place stands in.
 void Engine::picture_map_shifts(std::vector<std::pair<const Node*, Vec3f>>& out) const {
     out.clear();
-    if (!online_.enabled || !online_.player_cameras) return;
+    if (!online_.player_cameras) return;
     const auto* models = get<ModelCtrlManager>();
     const auto* own = models ? models->player(picture_slot()) : nullptr;
     if (!own || !own->node) return;

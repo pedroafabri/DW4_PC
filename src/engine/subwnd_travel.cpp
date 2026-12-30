@@ -31,6 +31,8 @@ constexpr const char* kHere = "You are in this part of the lobby.";
 constexpr const char* kThere = "Another part of the lobby.";
 constexpr const char* kTurn = "Left and right: the other parts.";
 constexpr const char* kTogether = "Everybody travels along.";
+constexpr const char* kAlone = "Only you travel."; // (LAN, inside the part)
+constexpr const char* kApart = "Get everybody together first.";
 
 std::u16string utf16(std::string_view text) { return i18n::utf8_to_utf16(text).value_or(u"?"); }
 
@@ -60,8 +62,10 @@ struct TravelWindow : Window {
             for (const auto& row : travel_player_lines(engine)) out.push_back({row.text, row.enabled, -1});
         } else {
             if (hole::lobby_available(engine)) out.push_back({"Digivolve", true, hole::kLobbyChoice});
+            // (Another part takes everybody: they have to be here, LAN.)
+            const bool open = travel::part_of(engine.stage_name()) == travel::Part(page) || engine.party_together(player);
             for (const auto* place : travel::open_places(engine, travel::Part(page)))
-                out.push_back({place->name, true, travel::kFirstPoint + place->id});
+                out.push_back({place->name, open, travel::kFirstPoint + place->id});
         }
         if (out.empty()) out.push_back({" ", false, -1}); // (the cursor stands on a line)
         if (out.size() > kLines.size()) out.resize(kLines.size());
@@ -72,9 +76,10 @@ struct TravelWindow : Window {
         const auto* sys = engine.get<GameSystem>();
         int joined = 0;
         for (int slot = 0; slot < 4 && sys; ++slot) joined += sys->players[std::size_t(slot)].joined ? 1 : 0;
-        std::string out = travel::part_of(engine.stage_name()) == travel::Part(page) ? kHere : kThere;
+        const bool here = travel::part_of(engine.stage_name()) == travel::Part(page);
+        std::string out = here ? kHere : kThere;
         out += std::string("\n") + kTurn;
-        if (travel::kEverybodyTravels && joined > 1) out += std::string("\n") + kTogether;
+        if (travel::kEverybodyTravels && joined > 1) out += std::string("\n") + (here && engine.lan_cameras() ? kAlone : engine.party_together(player) ? kTogether : kApart);
         return out;
     }
     void draw(Engine& engine) {

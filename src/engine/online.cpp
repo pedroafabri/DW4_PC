@@ -528,7 +528,7 @@ void Engine::set_online(const OnlineRules& rules) {
     if (lua_) lua_->set_strings_by_content(online_.enabled);
     // (The sound output plays the own windows' sound effects of this
     // machine's member alone, SEAMLESS.md 5.3.)
-    if (auto* sound = get<SoundManager>()) sound->set_listener_slot(online_.enabled ? view_slot_ : -1);
+    if (auto* sound = get<SoundManager>()) sound->set_listener_slot(online_.enabled || lan_cameras() ? view_slot_ : -1);
     if (!online_.enabled) {
         personal_ = {};
         barrier_pads_.reset();
@@ -802,6 +802,7 @@ void Engine::membership_changed(const OnlineRules& before) {
 
 void Engine::lan_players_left(std::uint8_t playing) {
     const auto* sys = get<GameSystem>();
+    if (!online_.enabled) lan_left_ = std::uint8_t(~playing & 15u);
     if (online_.enabled || !sys || !lua_ || !membership_safe()) return;
     int count = 0;
     for (int s = 0; s < 4; ++s) count += (playing & bit(s)) && sys->players[std::size_t(s)].joined ? 1 : 0;

@@ -7,6 +7,8 @@
 #include "pad_helper.hpp"
 
 #include "dw4/engine/gate_keeper.hpp"
+#include "dw4/engine/play_rule.hpp"
+#include "dw4/engine/security_hole.hpp"
 #include "dw4/engine/shop_keeper.hpp"
 
 #include <set>
@@ -127,6 +129,26 @@ std::string title(Rig& rig) {
     return "";
 }
 
+// The words shown on the layers whose name starts so.
+std::vector<std::string> lines(Rig& rig, std::string_view layer) {
+    dw4::engine::FrameCamera camera;
+    dw4::engine::Vec4f clear;
+    dw4::engine::ShadowFrame shadow;
+    std::vector<dw4::engine::DrawItem> items;
+    rig.engine->render(items, camera, clear, &shadow);
+    const auto* text = rig.engine->get<dw4::engine::TextCtlManager>();
+    std::vector<std::string> out;
+    for (const auto& item : items) {
+        if (!item.geometry) continue;
+        const auto line = text->line_of(item.geometry);
+        if (!line || !line->layer.starts_with(layer) || !line->text) continue;
+        std::string words(std::string(line->layer) + "/" + std::string(line->name) + ": ");
+        for (const auto c : *line->text) words += char(c);
+        out.push_back(words);
+    }
+    return out;
+}
+
 void shop(const std::filesystem::path& data) {
     Rig rig(data, "first_shop");
     tell(rig);
@@ -198,7 +220,7 @@ void shop(const std::filesystem::path& data) {
     const int gift = 3 - rig.player().stats.species; // (Agumon's is Dorumon)
     check(rig.player().stats.species == 0 && !rig.player().base_isuse[std::size_t(gift)], "Agumon without Dorumon");
     if (!check(talk(), "the list at level 16")) return;
-    for (int i = 0; i < 6; ++i) rig.press(b::down, 20);
+    for (int i = 0; i < 8; ++i) rig.press(b::down, 20);
     rig.press(b::a, 0);
     for (int i = 0; i < 1500 && !(rig.player().base_isuse[std::size_t(gift)] && rig.model()->control_enabled && !rig.window()); ++i)
         rig.step(i % 60 < 3 && rig.engine->demo().running() ? b::a : 0u);
@@ -223,6 +245,122 @@ void shop(const std::filesystem::path& data) {
     Rig central(data, "first_shop2");
     tell(central);
     check(central.enter("stagml12", 0) && !shops::stands(*central.engine), "only the Terminal Area has him");
+}
+
+// Heal & Save: one Gate Disk, everybody full, the save room, back to the pad.
+void heal_save(const std::filesystem::path& data) {
+    namespace hole = dw4::engine::hole;
+    Rig rig(data, "first_heal_save", 2);
+    tell(rig);
+    rig.engine->flags()[117] = 1; // (the pad has power)
+    rig.engine->cheats().play_rules = dw4::engine::play_rule::kHoleServices | dw4::engine::play_rule::kQuickMenus;
+    if (!check(rig.enter("dng102b2", 2), "heal: a dungeon at its Security Hole")) return;
+    auto& e = *rig.engine;
+    const dw4::engine::ModelCtrlManager::ModelRam* pad = nullptr;
+    for (const auto& m : e.get<dw4::engine::ModelCtrlManager>()->rams())
+        if (m->info_name == "g_security" && m->generated && m->node) pad = m.get();
+    if (!check(pad != nullptr, "heal: the pad")) return;
+    const auto stand = [&](int slot) {
+        auto& matrix = rig.model(slot)->node->matrix;
+        for (int j = 0; j < 3; ++j) matrix(3, j) = pad->node->matrix(3, j);
+    };
+    stand(0);
+    rig.idle(90);
+    if (!check(hole::offered(e, 0), "heal: one player on the pad is enough")) return;
+    const auto place = rig.position();
+    const auto way = e.gate_way_back();
+    check(way && lower(way->first) == "dng102b2" && way->second == 2, "the pad's script names the way back");
+    for (int slot = 0; slot < 2; ++slot) {
+        rig.player(slot).hp = 1;
+        rig.player(slot).mp = 1;
+        rig.player(slot).disk_count(hole::kGateDisk) = 0;
+    }
+    check(!hole::can_save(e, 0), "not without a Gate Disk");
+    rig.player(0).disk_count(hole::kGateDisk) = 2;
+    check(hole::can_save(e, 0) && !hole::can_save(e, 1), "the asking player's own disk counts");
+    const auto ask = [&] {
+        rig.press(b::down, 100);
+        for (int i = 0; i < 3; ++i) rig.press(b::down);
+        rig.press(b::a, 70);
+    };
+    ask();
+    rig.press(b::down); // No
+    rig.press(b::a, 70);
+    check(rig.window() && rig.player().disk_count(hole::kGateDisk) == 2, "No goes back and costs nothing");
+    for (int i = 0; i < 4 && rig.window(); ++i) rig.press(b::b, 70);
+    rig.idle(30);
+    ask();
+    rig.press(b::a, 0);
+    for (int i = 0; i < 1500 && lower(e.stage_name()) != "stagis12"; ++i) rig.step();
+    if (!check(lower(e.stage_name()) == "stagis12", "Yes opens the save room")) return;
+    check(rig.player(0).disk_count(hole::kGateDisk) == 1 && rig.player(1).disk_count(hole::kGateDisk) == 0, "one Gate Disk is gone");
+    rig.idle(60);
+    for (int slot = 0; slot < 2; ++slot)
+        check(rig.player(slot).hp == rig.player(slot).max_hp && rig.player(slot).mp == rig.player(slot).max_mp && rig.player(slot).hp > 1,
+              "player " + std::to_string(slot + 1) + " is healed");
+    rig.idle(200);
+    // Both: "Do not save.", the way back, START.
+    const auto both = [&](std::uint32_t button) {
+        auto pads = rig.pads();
+        pads[0].buttons = pads[1].buttons = button;
+        rig.step(pads);
+    };
+    for (int i = 0; i < 33; ++i) both(i < 3 ? b::down : 0u);
+    std::set<std::string> said;
+    for (int i = 0; i < 6000 && lower(e.stage_name()) == "stagis12"; ++i) {
+        both(i % 80 < 3 ? b::a : i % 80 >= 40 && i % 80 < 43 ? b::start : 0u);
+        if (i % 80 == 39) for (const auto& line : lines(rig, "CHRSELFONT")) said.insert(line);
+    }
+    const auto told = [&](std::string_view words) {
+        return std::any_of(said.begin(), said.end(), [&](const std::string& line) { return line.find(words) != line.npos; });
+    };
+    for (const auto& line : said)
+        if (line.find("eturn") != line.npos) std::cout << "save room: " << line << '\n';
+    check(told("Return to the field?") && told("Return to the field.") && !told("lobby"), "the question names the field");
+    check(rig.settle() && lower(e.stage_name()) == "dng102b2", "leaving it comes back to the dungeon");
+    std::cout << "pad " << place.x << ' ' << place.z << " back at " << rig.position().x << ' ' << rig.position().z << '\n';
+    check(flat(rig.position(), place) < 60, "at the pad");
+    check(!hole::saving(e) && *rig.sys().gate_stage_name == "GateOff", "the way back is used up");
+}
+
+// One player picks something up: everybody gets the same.
+void shared(const std::filesystem::path& data) {
+    Rig rig(data, "first_shared", 3);
+    tell(rig);
+    if (!check(rig.enter("dng102b1", 0), "shared: a field")) return;
+    rig.idle(60);
+    auto& e = *rig.engine;
+    const auto drop = [&](const char* model, int table, int record) {
+        dw4::engine::Packet space;
+        e.messenger().send(e, "MODELCTRL", model, -1, "FIND_SPACE", space);
+        dw4::engine::Packet p;
+        p.ints = {record, table};
+        const auto at = rig.position(0);
+        p.vectors = {at};
+        e.messenger().send(e, "MODELCTRL", model, space.integer(0, 0), "GENERATE", p);
+    };
+    const auto take = [&] {
+        rig.idle(120);
+        rig.press(b::a, 60);
+    };
+    for (int slot = 0; slot < 3; ++slot) rig.player(slot).bits = rig.player(slot).xdata = 0;
+    rig.player(2).hp = 0; // (fallen: he gets his share too)
+    const auto* db = e.get<dw4::engine::DatabaseManager>();
+    drop(db->text("insItem", 0, "MODEL").c_str(), 1, 0);
+    rig.idle(200);
+    check(rig.player(0).bits > 0 && rig.player(1).bits == rig.player(0).bits && rig.player(2).bits == rig.player(0).bits, "Bits: the same for all three");
+    drop(db->text("insItem", 2, "MODEL").c_str(), 1, 2);
+    rig.idle(200);
+    check(rig.player(0).xdata == 20 && rig.player(1).xdata == 20 && rig.player(2).xdata == 20, "X-Data: the same for all three");
+    std::array<std::size_t, 3> had{};
+    for (int slot = 0; slot < 3; ++slot) had[std::size_t(slot)] = rig.player(slot).devices.size();
+    rig.player(1).devices.resize(36);
+    drop("g_000weapon", 3, 25);
+    take();
+    check(rig.player(0).devices.size() == had[0] + 1 && rig.player(2).devices.size() == had[2] + 1, "a weapon for the others");
+    if (rig.player(0).devices.size() > had[0] && !rig.player(1).bank_devices.empty())
+        check(rig.player(1).bank_devices.back().pack() == rig.player(0).devices.back().pack(), "the very same one, in the bank of the one with a full folder");
+    else check(false, "the full folder's copy is in the bank");
 }
 
 // The C-stick turns a standing player without a step.
@@ -389,6 +527,8 @@ int main(int argc, char** argv) {
     curve();
     segments();
     if (const auto data = test_data(argc, argv); !data.empty()) {
+        shared(data);
+        heal_save(data);
         shares(data);
         gate(data);
         shop(data);

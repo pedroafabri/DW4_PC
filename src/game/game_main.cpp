@@ -27,6 +27,9 @@
 #include "test_path.hpp"
 #include "texture_pack.hpp"
 #include "language.hpp"
+#ifdef _WIN32
+#include "launcher.hpp"
+#endif
 #include "pal_import_job.hpp"
 #include "achievement_view.hpp"
 #include "achievements.hpp"
@@ -824,21 +827,17 @@ struct StatusGlCheck {
 };
 StatusGlCheck g_status_gl;
 
-// One frame of a screen in the game window before the game runs (the first
-// start's copy or conversion, the LAN lobby): a panel with the lines, a
-// progress bar when progress >= 0, and a Cancel button (`button`). False once
-// the player cancels or closes the window (`closed`: which one). (After a
-// reset of the graphics driver that did not come back, w.gone: only the window's closing is read.)
-bool status_frame(GameWindow& w, const char* title, const std::vector<std::string>& lines, double progress,
-                  const char* button = "Cancel", bool* closed = nullptr) {
+// (After a reset of the graphics driver that did not come back, w.gone: only the window's closing is read.)
+// The parts every such screen shares: `on_event` sees each event, `draw`
+// makes the frame's ImGui windows. False: the window was closed.
+template<class OnEvent, class Draw>
+bool screen_frame(GameWindow& w, OnEvent on_event, Draw draw) {
     bool keep = true;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         ImGui_ImplSDL3_ProcessEvent(&event);
-        if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
-            keep = false;
-            if (closed) *closed = true;
-        }
+        on_event(event);
+        if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) keep = false;
         // Android's lost OpenGL context during the first start or the LAN
         // lobby (no renderer yet): ImGui's GL objects again. (No exception
         // may leave: a worker thread runs beside most of these screens.)
@@ -857,14 +856,7 @@ bool status_frame(GameWindow& w, const char* title, const std::vector<std::strin
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
-    const ImVec2 display = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(std::min(display.x - dw4::game::ui_px(32.0f), dw4::game::ui_px(560.0f)), 0.0f), ImGuiCond_Always);
-    ImGui::Begin(title, nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
-    for (const auto& line : lines) ImGui::TextWrapped("%s", line.c_str());
-    if (progress >= 0.0) ImGui::ProgressBar(float(std::clamp(progress, 0.0, 1.0)), ImVec2(-1.0f, 0.0f));
-    if (ImGui::Button(button)) keep = false;
-    ImGui::End();
+    draw();
     ImGui::Render();
     int width = 0, height = 0;
     SDL_GetWindowSizeInPixels(w.window, &width, &height);
@@ -875,6 +867,25 @@ bool status_frame(GameWindow& w, const char* title, const std::vector<std::strin
     SDL_GL_SwapWindow(w.window);
     g_status_gl.frame();
     return keep;
+}
+
+// One frame of a screen in the game window before the game runs (the first
+// start's copy or conversion, the LAN lobby): a panel with the lines, a
+// progress bar when progress >= 0, and a Cancel button. False once the player
+// cancels or closes the window.
+bool status_frame(GameWindow& w, const char* title, const std::vector<std::string>& lines, double progress) {
+    bool cancel = false;
+    const bool open = screen_frame(w, [](const SDL_Event&) {}, [&] {
+        const ImVec2 display = ImGui::GetIO().DisplaySize;
+        ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(std::min(display.x - dw4::game::ui_px(32.0f), dw4::game::ui_px(560.0f)), 0.0f), ImGuiCond_Always);
+        ImGui::Begin(title, nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
+        for (const auto& line : lines) ImGui::TextWrapped("%s", line.c_str());
+        if (progress >= 0.0) ImGui::ProgressBar(float(std::clamp(progress, 0.0, 1.0)), ImVec2(-1.0f, 0.0f));
+        cancel = ImGui::Button("Cancel");
+        ImGui::End();
+    });
+    return open && !cancel;
 }
 
 // A long job (the worker) with its progress shown in the game window until
@@ -898,37 +909,63 @@ void show_progress(GameWindow* w, const char* title, const std::string& line, st
 // (What the start's look for an update found, for the run: HostView::updates.)
 std::unique_ptr<dw4::update::WindowsUpdater> g_start_updates;
 
-// A new release goes in before the game runs, with its progress in the game
-// window. True: this process ends here (the updated game was started, or the
-// player closed the window). A program that takes no updates shows nothing.
-bool update_before_start(dw4::game::Settings& settings) {
-    using Start = dw4::update::WindowsUpdater::Start;
-    auto updates = std::make_unique<dw4::update::WindowsUpdater>();
-    updates->start(DW4_RELEASE_VERSION);
+// The launcher (launcher.hpp): a new release goes in before the game runs, and
+// Start Game begins it. True: this process ends here (the updated game was
+// started, or the player closed the window). `updated`: an update has just
+// started this process, so it looks for none again. `direct`: a command line
+// that names what to play waits for an update alone, not for the button.
+bool update_before_start(dw4::game::Settings& settings, bool updated, bool direct) {
+    using Step = dw4::update::WindowsUpdater::Step;
+    if (direct && (updated || !settings.auto_update)) return false;
     GameWindow* window = nullptr;
-    if (updates->checking() && SDL_Init(SDL_INIT_VIDEO)) {
+    if (SDL_Init(SDL_INIT_VIDEO)) {
         try {
             window = &open_game_window(false, false, settings);
         } catch (const std::exception&) {
-            window = nullptr; // (the run says why)
+            return false; // (the run says why)
         }
     }
+    if (!window) return false;
+    auto updates = std::make_unique<dw4::update::WindowsUpdater>();
+    const bool look = settings.auto_update && !updated;
+    if (look) updates->start(DW4_RELEASE_VERSION);
+    dw4::game::Launcher launcher{DW4_RELEASE_VERSION, dw4::game::note_lines(dw4::game::release_notes()), window->tag_font, window->body_font};
+    // (Only for this screen: the run starts the controllers itself, after its log.)
+    const bool pads = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
     const auto begin = std::chrono::steady_clock::now();
-    auto next = Start::play;
-    if (window) {
-        bool skip = false, closed = false;
-        while ((next = updates->before_start(std::chrono::steady_clock::now() - begin, skip)) == Start::wait) {
-            const double progress = updates->progress();
-            std::vector<std::string> lines{updates->status()};
-            if (progress >= 0.0) lines.push_back("The game then installs it and starts again by itself.");
-            skip = !status_frame(*window, "Digimon World 4 PC", lines, progress, "Play without updating", &closed);
-            if (closed) return true;
-            SDL_Delay(10);
-        }
+    bool closed = false, play = false, restart = false;
+    while (!closed && !play && !restart) {
+        const bool busy = look && updates->holds_game(std::chrono::steady_clock::now() - begin);
+        const auto status = updated ? dw4::game::LauncherStatus{"Updated to version " DW4_RELEASE_VERSION ".", 1.0}
+                            : !look ? dw4::game::LauncherStatus{"Automatic updates are off (F1 > Updates in the game).", 0.0}
+                                    : dw4::game::launcher_status(updates->step(), DW4_RELEASE_VERSION, updates->found(), updates->received(),
+                                                                 updates->expected(), updates->status());
+        // (Asked before the frame, so that "Installing" is in the window while it happens.)
+        const bool install = busy && updates->step() == Step::ready && updates->ready();
+        bool pressed = false;
+        closed = !screen_frame(*window, [&](const SDL_Event& event) {
+            if (event.type == SDL_EVENT_GAMEPAD_ADDED) SDL_OpenGamepad(event.gdevice.which); // (closed with the subsystem)
+            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && !(event.key.mod & SDL_KMOD_ALT) &&
+                (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER)) pressed = true;
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_DOWN) launcher.scroll += 2.0f;
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_UP) launcher.scroll -= 2.0f;
+            if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+                const auto button = event.gbutton.button;
+                if (button == SDL_GAMEPAD_BUTTON_SOUTH || button == SDL_GAMEPAD_BUTTON_START) pressed = true;
+                if (button == SDL_GAMEPAD_BUTTON_DPAD_DOWN) launcher.scroll += 3.0f;
+                if (button == SDL_GAMEPAD_BUTTON_DPAD_UP) launcher.scroll -= 3.0f;
+            }
+        }, [&] { pressed |= dw4::game::draw_launcher(launcher, status, busy); });
+        if (closed) break;
+        if (install) restart = updates->install_now();
+        else play = !busy && (pressed || direct);
+        SDL_Delay(10);
     }
-    std::cout << "update: " << updates->status() << '\n';
-    if (next == Start::restart && updates->restart()) return true;
-    g_start_updates = std::move(updates);
+    if (pads) SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    if (look) std::cout << "update: " << updates->status() << '\n';
+    if (closed) return true;
+    if (restart && updates->restart()) return true;
+    if (look) g_start_updates = std::move(updates);
     return false;
 }
 #endif
@@ -1847,6 +1884,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
         start.randomizer = engine.cheats().randomizer;
         start.fast_loading = engine.cheats().fast_loading;
         start.party_forms = engine.cheats().party_forms;
+        start.lobby_travel = dw4::game::comfort_on(settings.comfort, &dw4::game::ComfortOptions::lobby_travel, options.smoke_frames != 0);
         start.play_rules = engine.cheats().play_rules;
         std::string status, shown;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(options.smoke_frames ? 1 : 30);
@@ -2658,6 +2696,8 @@ int run(const Options& options, dw4::game::Settings& settings) {
             return (engine_generation << 40) ^ serial;
         };
         auto own_slot = [&] { return net.active() ? net.local_slot() : online ? online->session().own_slot() : engine.view_slot(); }; // (offline: slot 0 unless a seamless co-op test run sets the view slot)
+        // Lobby fast travel: on LAN the host's choice, the same on every machine.
+        auto travel_on = [&] { return net.active() ? net.start().lobby_travel : view.comfort(&dw4::game::ComfortOptions::lobby_travel); };
         // This machine's player's place (presentation: the ghost figures' cap and camera fade).
         auto own_position = [&]() -> std::optional<dw4::engine::Vec3f> {
             if (const auto* models = engine.get<dw4::engine::ModelCtrlManager>())
@@ -3141,7 +3181,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
             if (!engine.replay())
                 for (const auto& e : events) {
                     using Event = dw4::engine::PortEvent::Kind;
-                    if (e.kind != Event::pickup_refused && e.kind != Event::pickup_banked && e.kind != Event::bits_stowed && e.kind != Event::gear_restored) continue;
+                    if (e.kind != Event::pickup_refused && e.kind != Event::pickup_banked && e.kind != Event::pickup_shared && e.kind != Event::party_apart && e.kind != Event::bits_stowed && e.kind != Event::gear_restored) continue;
                     const bool local = view.slots(e.slot);
                     int joined = 0;
                     if (const auto* sys = engine.get<dw4::engine::GameSystem>())
@@ -3838,10 +3878,10 @@ int run(const Options& options, dw4::game::Settings& settings) {
         // Lobby fast travel's second way in: the menu closes and player 1
         // presses its button for three steps, recorded like any press.
         f1.travel_refusal = [&] {
-            return dw4::game::travel_refusal(view.comfort(&dw4::game::ComfortOptions::lobby_travel), net.active(),
+            return dw4::game::travel_refusal(travel_on(), net.active(),
                                              engine.main_lobby() && engine.stage_active() && !engine.loading(),
                                              dw4::engine::travel::part_of(engine.stage_name()).has_value(),
-                                             dw4::engine::travel::would_open(engine, 0));
+                                             dw4::engine::travel::would_open(engine, net.active() ? own_slot() : 0));
         };
         f1.open_travel = [&] {
             if (view.show_menu) dw4::game::toggle_menu(view);
@@ -4651,6 +4691,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
                 start.randomizer = engine.cheats().randomizer;
                 start.fast_loading = engine.cheats().fast_loading;
                 start.party_forms = engine.cheats().party_forms;
+                start.lobby_travel = dw4::game::comfort_on(settings.comfort, &dw4::game::ComfortOptions::lobby_travel, options.smoke_frames != 0);
                 start.play_rules = engine.cheats().play_rules;
                 std::string error;
                 if (net.lobby(start, lobby_status, error)) {
@@ -5392,7 +5433,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
 #endif
                 const auto step_started = std::chrono::steady_clock::now();
                 // (The lobby fast travel's permission for this step, logged with it.)
-                const bool travel = dw4::game::travel_step(view.comfort(&dw4::game::ComfortOptions::lobby_travel), net.active(), engine.main_lobby(),
+                const bool travel = dw4::game::travel_step(travel_on(), engine.main_lobby(),
                                                            engine.online().enabled ? std::popcount(unsigned(engine.online().present)) : 1, pads);
                 engine.set_lobby_options(play_rules_choice());
                 engine.set_own_skip_film((play_rules_choice() & dw4::engine::play_rule::kSkipFilm) != 0);
@@ -6259,8 +6300,8 @@ int run(const Options& options, dw4::game::Settings& settings) {
                 else view.minimap.draw(engine, own_slot(), present_remote, settings.minimap, wide, height, dw4::game::results_part(view.results));
                 view.zones.report(dw4::game::HudZone::minimap, view.minimap.box());
                 // The way into the lobby fast travel, once after the update.
-                if (!settings.travel_hint_shown && !view.test_run && dw4::engine::travel::offered() && !net.active() &&
-                    view.comfort(&dw4::game::ComfortOptions::lobby_travel) && dw4::engine::travel::part_of(engine.stage_name()) &&
+                if (!settings.travel_hint_shown && !view.test_run && dw4::engine::travel::offered() &&
+                    travel_on() && dw4::engine::travel::part_of(engine.stage_name()) &&
                     engine.presenting() && engine.stage_active() && !engine.loading() && !title_driver.covering() &&
                     !dw4::game::OverheadLabels::hidden(engine)) {
                     settings.travel_hint_shown = true;
@@ -8735,7 +8776,9 @@ int main(int argc, char** argv) {
         }
 #endif
 #ifdef _WIN32
-        if (interactive && !options.smoke_frames && settings.auto_update && !after_update && update_before_start(settings)) {
+        const bool direct = options.stage_given || options.net_host || !options.net_join.empty() || !options.input_script.empty() ||
+                            !options.load_state.empty() || !options.online.user.empty();
+        if (interactive && !options.smoke_frames && update_before_start(settings, after_update, direct)) {
             g_run_mark.end();
             return 0;
         }

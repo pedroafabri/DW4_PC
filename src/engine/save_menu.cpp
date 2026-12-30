@@ -3,6 +3,7 @@
 #include "dw4/engine/save_menu.hpp"
 #include "dw4/engine/gate_keeper.hpp"
 #include "dw4/engine/lobby_travel.hpp"
+#include "dw4/engine/security_hole.hpp"
 #include "menu_text.hpp"
 
 #include <algorithm>
@@ -1380,6 +1381,7 @@ bool SaveCtrlManager::command(Engine& engine, Ram& base, std::string_view comman
         ram.sub = ram.step = ram.detail = 0;
         common_ = SaveCommon{};
         common_.active = true;
+        if (hole::saving(engine)) hole::heal_all(engine);
         return true;
     }
     return command == "GENERATE_PS" || command == "CLOSE_WIN" || command == "GETCOMMON";
@@ -1463,7 +1465,11 @@ void SaveCtrlManager::update(Engine& engine) {
                 int joined = 0;
                 for (const auto& p : common_.players) joined += p.joined ? 1 : 0;
                 Packet stage;
-                if (joined > 0 && gate_keeper::came_from(engine)) {
+                if (joined > 0 && hole::saving(engine)) {
+                    // (Back to the pad; the stage as named, never shuffled again.)
+                    stage.strings.emplace_back(hole::leave_save_room(engine));
+                    stage.ints.push_back(1);
+                } else if (joined > 0 && gate_keeper::came_from(engine)) {
                     // (Back to the keeper at the gate: the point stays his.)
                     stage.strings.emplace_back(travel::part_stage(travel::Part::terminal));
                 } else if (joined > 0) {

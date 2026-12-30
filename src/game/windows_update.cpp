@@ -480,10 +480,12 @@ void WindowsUpdater::start(std::string release, const game::FormFile* figure) {
         expected_.store(0);
         writable_.store(true);
         checking_.store(true);
+        step_.store(Step::checking);
         report("Checking GitHub for updates...");
         {
             std::lock_guard lock(mutex_);
             figure_problem_.clear();
+            found_.clear();
         }
         if (figure_ready_.load()) figure = nullptr; // (here already, not taken yet)
         worker_ = std::jthread([this, figure](std::stop_token stop) {
@@ -495,25 +497,37 @@ void WindowsUpdater::start(std::string release, const game::FormFile* figure) {
                 const auto asset = select_asset(g_fetch(stop, nullptr, nullptr), release_);
                 if (asset) {
                     report("Downloading " + asset->tag + "...");
-                    writable_.store(can_install(root_));
+                    {
+                        std::lock_guard lock(mutex_);
+                        found_ = asset->tag.substr(1);
+                    }
+                    const bool writable = can_install(root_);
+                    writable_.store(writable);
                     expected_.store(asset->bytes);
+                    step_.store(writable ? Step::downloading : Step::blocked);
                     auto content = g_fetch(stop, &*asset, &received_);
                     report("Verifying " + asset->tag + "...");
+                    if (writable) step_.store(Step::extracting);
                     files_ = unpack(*asset, content);
+                    if (writable) step_.store(Step::ready);
                     report(asset->tag + " ready. Close the game normally to install.");
                 } else {
                     report("You have the latest version.");
+                    step_.store(Step::latest);
                 }
             } catch (const std::runtime_error& error) {
                 report(error.what());
+                step_.store(Step::failed);
             } catch (...) {
                 report("Could not check for updates.");
+                step_.store(Step::failed);
             }
             checking_.store(false);
         });
     } catch (...) {
         checking_.store(false);
         report("Could not start the update check.");
+        step_.store(Step::failed);
     }
 }
 
@@ -529,28 +543,28 @@ void WindowsUpdater::finish(bool apply) {
             report("Update installed.");
         } catch (...) {
             report(kInstallError);
+            step_.store(Step::failed);
             std::fprintf(stderr, "%s\n", kInstallError);
         }
     }
     files_.clear();
 }
 
-double WindowsUpdater::progress() const {
-    const auto expected = expected_.load();
-    return expected ? double(received_.load()) / double(expected) : -1.0;
+std::string WindowsUpdater::found() const {
+    std::lock_guard lock(mutex_);
+    return found_;
 }
 
-WindowsUpdater::Start WindowsUpdater::before_start(std::chrono::steady_clock::duration waited, bool skip) {
-    if (skip) return Start::play;
-    if (ready()) {
-        if (!writable_.load()) return Start::play;
-        installed_ = false;
-        finish(true);
-        return installed_ ? Start::restart : Start::play;
-    }
-    if (!checking_.load()) return ready() ? Start::wait : Start::play; // (it can end between the two)
-    if (!expected_.load()) return waited < kStartWait ? Start::wait : Start::play;
-    return writable_.load() ? Start::wait : Start::play;
+bool WindowsUpdater::holds_game(std::chrono::steady_clock::duration waited) const {
+    if (!checking_.load()) return ready() && writable_.load();
+    return expected_.load() ? writable_.load() : waited < kStartWait;
+}
+
+bool WindowsUpdater::install_now() {
+    if (!ready() || !writable_.load()) return false;
+    installed_ = false;
+    finish(true);
+    return installed_;
 }
 
 bool WindowsUpdater::restart() const {

@@ -34,6 +34,13 @@ bool talk(Engine& engine, std::string_view script, int player) {
     if (script != std::string(kModel) + "_" + std::to_string(kIndex) + ".lua" || !stands(engine)) return false;
     keeper::Talk t{kModel, kIndex, std::clamp(player, 0, 3)};
     t.open(living(engine, "i_bgclear", 0));
+    if (!engine.party_together(t.player)) {
+        engine.report_party_apart(t.player);
+        t.say(keeper::kApart);
+        t.close();
+        engine.demo().start(std::move(t.work));
+        return true;
+    }
     // The Save Keeper's own words of the Central Area, which this stage's
     // text does not hold.
     t.say("Good work. Will you save your\nGame Data up to this point?");

@@ -751,6 +751,28 @@ the list or a shop out of it runs, `SubWindowManager::shops_row_` holds its
 row. The card stage and the digivolution film return to him by the player
 point. ctest `first_changes` holds them all.
 
+LAN cameras: `Engine::apply_lan_cameras` (online_cameras.cpp, before every step
+of a LAN game) gives every joined player the per-slot camera of the online world
+and takes the leash off, outside the menu stages; `lan_cameras()` asks for it.
+`OnlineRules::enabled` stays off, so there is one area for all and no forks.
+`party_together(slot)` guards what leads into another stage at one player's word
+(the Gate Disk, `heal_and_save`, `travel::leave`, the shop scripts in
+`Engine::run_script`, this fork's keepers); the exits keep the disc's
+MATisAllPlayer, less the players whose machine left (`lan_left`). A refusal is
+the port event `party_apart`. The host only sets the view slot
+(`make_party_panes`). A trip inside a lobby part is the opener's alone: only its
+control goes, `SETBOXCAMERA I<slot>` cuts its camera, and `show_fade_to` keeps
+the black out of the others' pictures. `SessionStart::lobby_travel` is the
+host's switch. ctest `lan_cameras`.
+
+The launcher (Windows, `launcher.cpp`, its words in `launcher_text.hpp`):
+`update_before_start` in game_main.cpp draws it until `WindowsUpdater::holds_game`
+lets go and *Start Game* is pressed. The notes are docs/changelog/<release>.txt,
+which CMake writes as bytes into the program (`launcher/release_notes.inc`): the
+old updaters accept no new file in the zip. A build without `DW4_PC_REPOSITORY`
+looks for nothing; configure with `-DDW4_PC_REPOSITORY=owner/name` to try it in
+dist. ctest `windows_update`.
+
 Turning in place: `ModelCtrlManager::update_player` and `fight::steer` read the
 C-stick (`fight::turn_stick`, never online). The rate `fight::kTurnInPlace`
 itself marks a turn under way. The button "Turn in place" is the host's alone:
@@ -760,7 +782,20 @@ before the pads are sent or recorded.
 The party's menus: offline and on LAN, START with two or more players opens an
 own window (the online ones, SEAMLESS.md 5.3) under the original program's
 pause (`SubWindowManager::party_open`). `party_panes.hpp` renders the picture
-once for each local player with his view slot and draws them side by side. `data/online/staff_golden.txt` follows the curve.
+once for each local player with his view slot and draws them side by side.
+`pause_notice.hpp` writes "The game is paused." into the picture of a player
+without an own window (on LAN his whole screen). `data/online/staff_golden.txt` follows the curve.
+
+Since 1.2.0: `finders` (items.cpp) lists who gets a find, the finder first; the
+others' copies bank when the folder is full and send the observe-only event
+`pickup_shared`. "Heal & Save" is a page of the Security Hole's window
+(`hole::heal_and_save`): the pad's script globals `g_GateStage` and `g_GatePos`
+(`Engine::gate_way_back`) become the gate's way back, the save room is entered
+at the arrival number `hole::kSavePoint`, and `SaveCtrl` leaves it through
+`hole::leave_save_room` to that stage as named, so a shuffled zone is not
+shuffled twice. The Shop Keeper's *Item Storage* and *Bit Bank* are SUBWND
+programs 15 and 16, the same window opened at one page (`make_bank_window`).
+ctest `first_changes` and `security_hole` hold them.
 
 ### Next LV in the HUD
 

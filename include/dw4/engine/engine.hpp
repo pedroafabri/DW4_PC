@@ -553,7 +553,10 @@ public:
     randomizer::Run creation_run() const { return online_.enabled ? creation_run_ : cheats_.randomizer; }
     // Load failures must terminate a shared game rather than shrink the
     // randomizer pool on one peer. No effect on a successful load.
-    void set_lan_session(bool on) { lan_session_ = on; }
+    void set_lan_session(bool on) {
+        lan_session_ = on;
+        lan_left_ = 0;
+    }
     ~Engine();
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
@@ -601,6 +604,24 @@ public:
     // A multi-member instance: online with two or more present members (the
     // exit port, the gate disc fork and the draw filters act only then).
     bool online_shared() const;
+    // This fork's LAN games: every player has a camera of the own and walks
+    // where it likes (apply_lan_cameras; the mask and the leash rule of the
+    // online world without its instances: everybody stays in one area).
+    bool lan_cameras() const { return lan_session_ && !online_.enabled && online_.player_cameras != 0; }
+    // Whether everybody who still plays and lives is near `slot`'s player, as
+    // the way into another area asks. True wherever one camera keeps the
+    // players together.
+    bool party_together(int slot) const;
+    // Tells the host that `slot` could not leave the area for want of the others.
+    void report_party_apart(int slot);
+    // The slots whose machine left the LAN game (their Digimon stand there still).
+    std::uint8_t lan_left() const { return lan_left_; }
+    // A trip of `slot` alone: until its demo and fade are over the others'
+    // pictures leave the black out. Presentation only.
+    void show_fade_to(int slot) {
+        fade_slot_ = slot;
+        fade_steps_ = 40;
+    }
     // Presentation only: whose camera this machine's picture uses (the local
     // member's slot, 0..3). picture_slot() is the camera render() draws: the
     // view slot, or while its player is defeated the nearest living member's
@@ -686,6 +707,9 @@ public:
     // The lobby fast travel's way to another part (lobby_travel.cpp): every
     // player here leaves as through an exit, NEXTSTAGE as named.
     void lobby_depart(const std::string& stage, int point);
+    // Where the Security Hole pad last stepped on leads back to (its script's
+    // g_GateStage and g_GatePos), none before one ran in this stage.
+    std::optional<std::pair<std::string, int>> gate_way_back() const;
     // The staff command /spawn: up to `count` spots in front of `slot`'s
     // player for monsters with the collision cylinder of that model: 30 units
     // ahead and to 60 degrees either side, then 45, then beside the player.
@@ -914,6 +938,9 @@ public:
     // sound effects only it hears. Offline, in a hub stage and in the replay
     // of an offline save state nothing of it acts.
     bool scenes_scoped() const;
+    // Whether a sound is heard by its place (sound_origins.cpp): where the
+    // players can be apart, except in the lobby.
+    bool sounds_placed() const { return scenes_scoped() || (lan_cameras() && !hub_stage(stage_name_)); }
     // The slot whose own window or scene runs right now (-1: none).
     int scene_scope() const { return scene_scope_; }
     // The member whose own copy a window model's, cursor's or action's RAM
@@ -954,7 +981,7 @@ public:
     static SoundOrigin origin_or_trigger(const SoundOrigin& origin, int trigger);
     class OriginScope {
     public:
-        OriginScope(Engine& engine, SoundOrigin origin) : engine_(engine), on_(engine.scenes_scoped()) {
+        OriginScope(Engine& engine, SoundOrigin origin) : engine_(engine), on_(engine.sounds_placed()) {
             if (on_) {
                 saved_ = std::move(engine.sound_origin_);
                 engine.sound_origin_ = std::move(origin);
@@ -1615,6 +1642,9 @@ private:
     Cheats cheats_;
     randomizer::Run creation_run_;
     bool lan_session_{};
+    std::uint8_t lan_left_{};
+    int fade_slot_ = -1, fade_steps_{}; // show_fade_to (presentation)
+    void apply_lan_cameras();
     std::optional<StageSnapshot> snapshot_;
     std::uint64_t snapshot_serial_{};
     Node* loading_node_{}; // the loading screen's beLoadingNode

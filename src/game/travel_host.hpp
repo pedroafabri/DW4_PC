@@ -14,13 +14,13 @@
 
 namespace dw4::game {
 
-// Engine::step's `travel` for one live step: the switch is on, no LAN
-// session (the others compute the same steps: never there), a lobby
-// stage this machine simulates alone (`members`: the players' machines in
-// it, 1 offline) and the button is down in the step's own pads. Every other
+// Engine::step's `travel` for one live step: the switch is on (on LAN the
+// host's, SessionStart::lobby_travel: every machine computes the same steps),
+// a lobby stage no online group shares (`members`: its machines there, 1
+// offline and on LAN) and the button is down in the step's own pads. Every other
 // step passes false and is the step 0.3.1 computes.
-inline bool travel_step(bool on, bool lan, bool lobby, int members, const std::array<PadSample, 4>& pads) {
-    if (!on || lan || !lobby || members > 1) return false;
+inline bool travel_step(bool on, bool lobby, int members, const std::array<PadSample, 4>& pads) {
+    if (!on || !lobby || members > 1) return false;
     for (const auto& pad : pads)
         if (pad.buttons & engine::travel::kButton) return true;
     return false;
@@ -65,10 +65,9 @@ struct FedPress {
 // Why F1's "Open fast travel" is grey, empty when it works. `answer`: what
 // the button would do now (engine::travel::would_open, asked in a part only).
 inline std::string travel_refusal(bool on, bool lan, bool lobby, bool part, engine::travel::Answer answer) {
-    if (lan) return "Not in LAN games.";
     if (!lobby) return "Only in the lobby.";
     if (!part) return "Not in the Commander Room.";
-    if (!on) return "Lobby fast travel is off.";
+    if (!on) return lan ? "Off in this LAN game (the host's choice)." : "Lobby fast travel is off.";
     if (answer == engine::travel::Answer::closed) return "Not from this corridor.";
     if (answer == engine::travel::Answer::busy) return "Not now: a window is open or somebody is busy.";
     return {};

@@ -1,5 +1,7 @@
 #include "menu_text.hpp"
 
+#include "dw4/engine/security_hole.hpp"
+
 #include <algorithm>
 #include <cstdio>
 
@@ -164,6 +166,13 @@ void text_order_show(Engine& engine, int id, bool continued) {
     clear_lines(engine, *entry, player);
     run_call(engine, id, player, entry->call);
     if (continued && entry->continued && entry + 1 != std::end(kTextOrder)) run_call(engine, id, player, (entry + 1)->call);
+    // "Return to the lobby?" and its first answer after a Security Hole's
+    // Heal & Save, which leads back to its pad.
+    if (((id & 0xFFFF) == 0x50E || (id & 0xFFFF) == 0x510) && hole::saving(engine)) {
+        const bool question = (id & 0xFFFF) == 0x50E;
+        text_command(engine, "TEXTSET", {question ? "CHRSELFONT06" : "CHRSELFONT16", player_font(player, 0),
+                                         question ? "Return to the field?" : "Return to the field."});
+    }
 }
 
 void text_order_clear(Engine& engine, int id) {

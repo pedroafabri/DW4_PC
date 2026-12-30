@@ -1490,8 +1490,9 @@ bool SubWindowManager::command(Engine& engine, Ram&, std::string_view command, P
     if (command == "GENERATE") {
         // The pad and lobby share controls, never the form selection path.
         static const char* const programs[] = {"STATUS", "XDATA", "LABO", "BANK", "CNOS", "DISK", "WPU", "APU", "CHIP", "JUNK", "CARD",
-                                                travel::kProgramName, hole::kProgramName, hole::kLobbyProgramName, shop_keeper::kProgramName};
-        static_assert(std::size(programs) == std::size_t(shop_keeper::kProgram) + 1);
+                                                travel::kProgramName, hole::kProgramName, hole::kLobbyProgramName, shop_keeper::kProgramName,
+                                                "ITEM_BANK", "BIT_BANK"};
+        static_assert(std::size(programs) == std::size_t(shop_keeper::kBitBank) + 1);
         int program = 0;
         const auto name = packet.string(0);
         for (int i = 0; i < int(std::size(programs)); ++i)
@@ -1499,7 +1500,7 @@ bool SubWindowManager::command(Engine& engine, Ram&, std::string_view command, P
         const int player = packet.integer(0, 0);
         if (name == "LABO" && !engine.main_lobby()) return false;
         if (program == travel::kProgram && !travel::part_of(engine.stage_name())) return false;
-        if (program == shop_keeper::kProgram && !shop_keeper::stands(engine)) return false;
+        if (program >= shop_keeper::kProgram && !shop_keeper::stands(engine)) return false;
         if (program == hole::kProgram && !hole::offered(engine, player)) return false;
         if (program == hole::kLobbyProgram &&
             (!hole::lobby_available(engine) || travel::would_open(engine, player) != travel::Answer::opens)) return false;
@@ -1721,7 +1722,10 @@ void SubWindowManager::update(Engine& engine) {
         } else {
             // The lobby programs play the shop music (RM_NSHOP).
             const bool list = main_.program == shop_keeper::kProgram;
-            main_.window = list ? subwnd::make_shops_window(shops_row_) : subwnd::make_shop_program(main_.program);
+            const bool half = main_.program == shop_keeper::kItemBank || main_.program == shop_keeper::kBitBank;
+            main_.window = list   ? subwnd::make_shops_window(shops_row_)
+                           : half ? subwnd::make_bank_window(main_.program == shop_keeper::kBitBank)
+                                  : subwnd::make_shop_program(main_.program);
             main_.window->manager = this;
             main_.window->player = main_.player;
             // (Through the Shop Keeper's list and its shops it plays on.)
@@ -1801,6 +1805,7 @@ void SubWindowManager::update(Engine& engine) {
         const bool lobby = main_.program == hole::kLobbyProgram;
         main_.program = 0;
         if (lobby && choice >= 0) hole::change_form(engine, main_.player, choice);
+        else if (!lobby && choice == hole::kSaveChoice) hole::heal_and_save(engine, main_.player);
         return;
     }
     if (main_.program == shop_keeper::kProgram) {

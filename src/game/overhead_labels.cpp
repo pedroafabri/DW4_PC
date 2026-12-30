@@ -389,7 +389,8 @@ std::string join_names(const std::vector<std::string>& names) {
 }
 
 bool online_member_defeated(const engine::Engine& engine, int slot) {
-    if (slot < 0 || slot > 3 || !(engine.online().present & (1u << slot))) return false;
+    const unsigned members = engine.lan_cameras() ? engine.player_cameras() : engine.online().present;
+    if (slot < 0 || slot > 3 || !(members & (1u << slot))) return false;
     const auto* sys = engine.get<engine::GameSystem>();
     const auto* models = engine.get<engine::ModelCtrlManager>();
     if (!sys || !models) return false;
@@ -402,7 +403,7 @@ bool online_member_defeated(const engine::Engine& engine, int slot) {
 
 std::vector<std::string> online_notices(engine::Engine& engine, int give_up_held, int give_up_frames, const std::array<SlotMember, 4>* members) {
     std::vector<std::string> lines;
-    if (!engine.online_shared()) return lines;
+    if (!engine.online_shared() && !engine.lan_cameras()) return lines;
     auto* sys = engine.get<engine::GameSystem>();
     auto* models = engine.get<engine::ModelCtrlManager>();
     if (!sys || !models) return lines;
@@ -412,7 +413,8 @@ std::vector<std::string> online_notices(engine::Engine& engine, int give_up_held
     };
     const int local = engine.view_slot();
     if (online_member_defeated(engine, local)) {
-        lines.push_back("Defeated - wait for a raise, or hold {START} to give up"); // ({START}: the controller's picture)
+        // ({START}: the controller's picture. On LAN nobody leaves the others alone.)
+        lines.push_back(engine.lan_cameras() ? "Defeated - wait for a raise" : "Defeated - wait for a raise, or hold {START} to give up");
         if (give_up_held > 0 && give_up_frames > 0)
             lines.push_back("Giving up... " + std::to_string(std::min(100, give_up_held * 100 / give_up_frames)) + "%");
         if (const int watched = engine.picture_slot(); watched != local) lines.push_back("Watching " + name_of(watched));
@@ -453,7 +455,7 @@ void OverheadLabels::capture(engine::Engine& engine, int own_slot) {
         const auto* ram = models->player(slot);
         if (!ram || !ram->node) {
             // Seamless co-op: a defeated partner's capsule carries its name.
-            if (!engine.online_shared() || slot == own_slot) continue;
+            if ((!engine.online_shared() && !engine.lan_cameras()) || slot == own_slot) continue;
             const auto* capsule = models->find("g_000bcaps", slot);
             if (!capsule || !capsule->generated || !capsule->node) continue;
             OverheadLabel label;

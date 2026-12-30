@@ -2115,7 +2115,7 @@ void ModelCtrlManager::update_slot(Engine& engine, int slot) {
     const auto count = std::size_t(std::upper_bound(first, update_order_.end(), slot,
                                                     [](int r, const UpdateEntry& e) { return r < e.rank; }) - first);
     const auto begin = std::size_t(first - update_order_.begin());
-    const bool follow = engine.scenes_scoped(); // (far sounds: the sounds and effects of a model's update are its own)
+    const bool follow = engine.sounds_placed(); // (far sounds: the sounds and effects of a model's update are its own)
     for (std::size_t i = begin; i < begin + count && i < update_order_.size(); ++i) {
         const auto& entry = update_order_[i];
         auto& ram = *entry.ram;
@@ -2520,7 +2520,7 @@ void ModelCtrlManager::update_effects(Engine& engine, ModelRam& ram, std::size_t
 void ModelCtrlManager::update_sounds(Engine& engine, ModelRam& ram, std::size_t count) {
     const float step = engine.system_step();
     auto* sound = engine.get<SoundManager>();
-    const bool follow = engine.scenes_scoped();
+    const bool follow = engine.sounds_placed();
     static const bool trace = std::getenv("DW4_TRACE_SOUND") != nullptr;
     for (std::size_t i = 0; i < count && i < ram.sounds.size();) {
         auto& entry = ram.sounds[i];

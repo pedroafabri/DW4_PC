@@ -3,7 +3,7 @@ project(DW4_PC VERSION 0.58.0 LANGUAGES C CXX)
 # The release number (docs/RELEASE.md): the tag v<release>, the packages and the notes docs/changelog/<release>.txt.
 # The game's own version above is what the online server and LAN compare; the updater compares this one with the newest
 # tag on GitHub. scripts/release.ps1 reads both lines.
-set(DW4_PC_RELEASE "1.1.1")
+set(DW4_PC_RELEASE "1.2.0")
 if(NOT DW4_PC_RELEASE MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
   message(FATAL_ERROR "DW4_PC_RELEASE must be x.y.z: ${DW4_PC_RELEASE}")
 endif()
@@ -743,7 +743,7 @@ if(DW4_BUILD_APP)
   target_link_libraries(imgui PUBLIC SDL3::SDL3 OpenGL::GL)
   add_executable(dw4_game src/game/game_main.cpp src/game/gl_renderer.cpp src/game/gl_reset.cpp src/game/pad_family.cpp src/game/pad_host.cpp src/game/prompt_layout.cpp src/game/button_art.cpp src/game/button_prompts.cpp src/game/gc_adapter.cpp src/game/pad_usb.cpp src/game/switch2_pro.cpp src/game/movie_decoder.cpp src/game/settings.cpp src/game/graphics_options.cpp src/game/graphics_facts.cpp src/game/stream_geometry.cpp src/game/controls.cpp src/game/interpolation.cpp src/game/texture_pack.cpp src/game/texture_codec.cpp src/game/texture_stream.cpp src/game/language.cpp src/game/pal_import_job.cpp src/game/rvz.cpp src/game/netplay.cpp src/game/save_store.cpp src/game/mods.cpp src/game/test_path.cpp src/game/campaign.cpp src/game/online_script.cpp
     src/game/discord_ipc.cpp src/game/discord_presence.cpp src/game/presence_data.cpp src/game/presence_art.cpp src/game/web_export.cpp src/game/web_stat_check.cpp
-    src/game/overhead_labels.cpp src/game/overhead_labels_draw.cpp src/game/party_panes.cpp src/game/combat_marks.cpp src/game/combat_marks_draw.cpp src/game/ghost_figures.cpp src/game/achievements.cpp src/game/achievement_view.cpp
+    src/game/overhead_labels.cpp src/game/overhead_labels_draw.cpp src/game/party_panes.cpp src/game/pause_notice.cpp src/game/combat_marks.cpp src/game/combat_marks_draw.cpp src/game/ghost_figures.cpp src/game/achievements.cpp src/game/achievement_view.cpp
     src/game/randomizer_save.cpp src/game/randomizer_table.cpp src/game/dev_present.cpp src/game/online_run.cpp src/game/online_ui.cpp src/game/online_ui_script.cpp src/game/title_entry.cpp
     src/game/online_achievements.cpp src/game/host_view.cpp src/game/online_prompt_ui.cpp src/game/lan_page.cpp
     src/game/game_font.cpp src/game/hud_next_level.cpp src/game/weapon_preview.cpp src/game/turning_figure.cpp src/game/chat_overlay.cpp src/game/idle_tracker.cpp
@@ -752,7 +752,18 @@ if(DW4_BUILD_APP)
   include(cmake/kuzuhamon.cmake)
   target_compile_definitions(dw4_game PRIVATE DW4_RELEASE_VERSION="${DW4_PC_RELEASE}")
   if(WIN32)
-    target_sources(dw4_game PRIVATE src/game/windows_update.cpp)
+    target_sources(dw4_game PRIVATE src/game/windows_update.cpp src/game/launcher.cpp)
+    # The launcher shows the release's own notes (as bytes: a string literal has a size limit).
+    set(release_notes "${CMAKE_CURRENT_SOURCE_DIR}/docs/changelog/${DW4_PC_RELEASE}.txt")
+    set(release_notes_hex "")
+    if(EXISTS "${release_notes}")
+      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${release_notes}")
+      file(READ "${release_notes}" release_notes_hex HEX)
+      string(REGEX REPLACE "(..)" "0x\\1," release_notes_hex "${release_notes_hex}")
+    endif()
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/launcher/release_notes.inc"
+         CONTENT "constexpr unsigned char kReleaseNotes[] = {${release_notes_hex}0};\n")
+    set_source_files_properties(src/game/launcher.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/launcher")
     set_source_files_properties(src/game/windows_update.cpp PROPERTIES COMPILE_DEFINITIONS "DW4_UPDATE_REPOSITORY=\"${DW4_PC_REPOSITORY}\"")
     if(BUILD_TESTING)
       add_executable(dw4_windows_update_tests tests/windows_update_tests.cpp)
@@ -925,6 +936,11 @@ if(DW4_BUILD_APP)
     target_include_directories(dw4_first_changes_tests PRIVATE src/game)
     target_link_libraries(dw4_first_changes_tests PRIVATE dw4_engine SDL3::SDL3)
     add_test(NAME first_changes COMMAND dw4_first_changes_tests "${DW4_TEST_DATA}")
+    # This fork's LAN games (1.2.0): a camera for every player, areas left together, a lobby trip for one.
+    add_executable(dw4_lan_cameras_tests tests/lan_cameras_tests.cpp)
+    target_include_directories(dw4_lan_cameras_tests PRIVATE src/game)
+    target_link_libraries(dw4_lan_cameras_tests PRIVATE dw4_engine)
+    add_test(NAME lan_cameras COMMAND dw4_lan_cameras_tests "${DW4_TEST_DATA}")
     foreach(section rules places arrive buttons window signs ways quick states couch)
       add_test(NAME lobby_travel_${section} COMMAND dw4_lobby_travel_tests "${DW4_TEST_DATA}" ${section})
     endforeach()
