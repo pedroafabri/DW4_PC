@@ -156,8 +156,10 @@ VaultLooks::VaultLooks() {
 void VaultLooks::add(const engine::Engine& engine, std::vector<DrawItem>& items) {
     platinum_ = worn_ = 0;
     card_ = false;
-    if (!engine::platinum_vault::active(engine)) return;
-    // The card (loadingUSA/ld102b3): its one mesh of two quads is the names.
+    if (!engine.vault().active) return;
+    title_ = engine::platinum_vault::title(engine);
+    level_ = engine::platinum_vault::level(engine);
+    // The card (loadingUSA/ld102b3, ld204b2): its one mesh of two quads is the names.
     std::erase_if(items, [&](const DrawItem& item) {
         if (!item.geometry || !item.state.blend_enabled || item.geometry->positions.size() != 8) return false;
         const auto &low = item.geometry->bounds_min, &high = item.geometry->bounds_max;
@@ -166,6 +168,7 @@ void VaultLooks::add(const engine::Engine& engine, std::vector<DrawItem>& items)
         card_ = card_ || names;
         return names;
     });
+    if (!engine::platinum_vault::active(engine)) return;
     const auto* models = engine.get<engine::ModelCtrlManager>();
     const auto* actions = engine.get<engine::ActionManager>();
     if (!models || !actions) return;

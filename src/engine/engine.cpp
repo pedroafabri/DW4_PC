@@ -6,6 +6,7 @@
 #include "playable_forms.hpp"
 #include "dw4/engine/online_membership.hpp"
 #include "dw4/engine/gate_keeper.hpp"
+#include "dw4/engine/ember_crypt.hpp"
 #include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/shop_keeper.hpp"
 
@@ -1923,7 +1924,16 @@ void Engine::loader_update() {
         for (const auto& path : common_queue_) loader_queue_.push_back({path});
         // Randomizer: the enemy pool's families from donor stages (no disc
         // time; every machine loads the same).
-        if (cheats_.enemy_shuffle()) load_enemy_donors();
+        if (cheats_.enemy_shuffle() && !ember_crypt::active(*this)) load_enemy_donors();
+        // The Ember Crypt's guests, on every machine alike.
+        if (ember_crypt::active(*this)) {
+            std::string text = "ember crypt: guests";
+            load_donor_families(ember_crypt::donors(), text, [&](const std::string& what, const auto&) {
+                if (lan_session_) throw std::runtime_error("ember crypt: " + what);
+                log("ember crypt: " + what);
+            });
+            log(text);
+        }
         common_queue_.clear();
         loader_state_ = 4;
         return;
@@ -1987,6 +1997,7 @@ void Engine::loader_update() {
         gate_keeper::place(*this);
         shop_keeper::place(*this);
         platinum_vault::place(*this);
+        ember_crypt::place(*this);
         loader_cost_ += loader_start_cost();
         if (trace_loader())
             if (auto* models = get<ModelCtrlManager>()) {
@@ -2283,6 +2294,7 @@ void Engine::update_managers() {
             std::none_of(schedule_run_.begin(), schedule_run_.end(), [&](const Scheduled& e) { return e.manager == m.get(); }))
             m->update(*this);
     platinum_vault::update(*this);
+    ember_crypt::update(*this);
     if (sound) sound->server_tick(*this);
     if (sound) sound->update_movie_player(*this);
 }

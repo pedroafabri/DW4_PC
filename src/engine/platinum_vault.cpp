@@ -1,7 +1,8 @@
 #include "dw4/engine/platinum_vault.hpp"
 
-#include "keeper_talk.hpp"
+#include "own_dungeon.hpp"
 #include "subwnd_windows.hpp"
+#include "dw4/engine/ember_crypt.hpp"
 #include "dw4/engine/engine.hpp"
 #include "dw4/engine/lobby_travel.hpp"
 #include "dw4/sim_math.hpp"
@@ -16,6 +17,9 @@
 namespace dw4::engine::platinum_vault {
 namespace {
 using keeper::living;
+using own_dungeon::anybody_lives;
+using own_dungeon::command;
+using own_dungeon::difficulty;
 
 constexpr const char* kSukamon = "e_scum";
 
@@ -23,12 +27,7 @@ bool lobby(const Engine& e) { return !e.online().enabled && travel::part_of(e.st
 
 // The story flags the floor's scripts read and write: the dungeon's own block,
 // what its boss's defeat sets, and nothing else.
-bool floor_flag(std::int32_t flag) { return (flag >= 100 && flag < 300) || flag == 508 || flag == 599; }
-
-int difficulty(const Engine& e) {
-    const auto* sys = e.get<GameSystem>();
-    return sys ? std::clamp(sys->difficulty, 0, 2) : 0;
-}
+bool floor_flag(std::int32_t flag) { return (flag >= 100 && flag < 300) || flag == ember_crypt::kSeenFlag || flag == 508 || flag == 599; }
 
 // The table's columns with a value of their own, by difficulty; the rest is
 // the strongest Sukamon's of that difficulty.
@@ -83,17 +82,6 @@ DemoRecord& boss_position(keeper::Talk& t, int slot, std::int64_t delay = 0) {
     return t.set("PLAYER", std::nullopt, slot, "MOVETRANS", places[slot], delay);
 }
 
-bool anybody_lives(const Engine& e) {
-    const auto* sys = e.get<GameSystem>();
-    return sys && std::any_of(sys->players.begin(), sys->players.end(), [](const auto& p) { return p.joined && p.hp > 0; });
-}
-
-void command(Engine& e, const char* category, std::optional<std::string> name, int index, const char* what, std::vector<std::string> strings = {}) {
-    Packet p;
-    for (const auto& s : strings) parse_packet_arguments(s, p);
-    e.messenger().send(e, category, std::move(name), index, what, p);
-}
-
 ModelCtrlManager::ModelRam* king(Engine& e) {
     auto* models = e.get<ModelCtrlManager>();
     if (!models) return nullptr;
@@ -122,23 +110,7 @@ void meet_the_king(Engine& e) {
     t.set("GENERATER", std::nullopt, -1, "START", "GENE-12", 90);
     t.until_true("MODELCTRL", kSukamon, -1, "ISRUN");
     t.set("ENEMY", kSukamon, -1, "OFCTRL");
-    // funcOpenDigimonInfoWin
-    constexpr int at = 60;
-    t.set("LAYERCTL", std::nullopt, -1, "SWITCH", "WN00/CLR", 10);
-    const std::pair<const char*, const char*> lines[4] = {{"DMINFOFONT01/font00", "KingSukamon"},
-                                                          {"DMINFOFONT02/font00", "Mutant King Digimon"},
-                                                          {"DMINFOFONT02/font01", "Royal Dump"},
-                                                          {"DMINFOFONT02/font02", "He broke free of his irons."}};
-    for (const auto& [line, words] : lines) {
-        t.set("TEXTCTL", std::nullopt, -1, "ALIGN", std::string(line) + "/CENTER");
-        t.set("TEXTCTL", std::nullopt, -1, "TEXTSET", std::string(line) + "/" + words);
-    }
-    t.set("MODELCTRL", "i_dminfown", 0, "GENERATE", "SQ_OPEN", at);
-    for (int i = 0; i < 4; ++i) t.set("TEXTCTL", std::nullopt, -1, "SWITCH", std::string(lines[i].first) + "/SET", at + 10 * (i + 1));
-    t.set("MODELCTRL", "i_dminfown", 0, "SQ_CLOSE", std::nullopt, at + 210);
-    for (const auto& [line, words] : lines) t.set("TEXTCTL", std::nullopt, -1, "SWITCH", std::string(line) + "/CLR", at + 210);
-    t.until_true("MODELCTRL", "i_dminfown", 0, "ISRUN");
-    t.while_true("MODELCTRL", "i_dminfown", 0, "ISRUN");
+    own_dungeon::introduce(t, {"KingSukamon", "Mutant King Digimon", "Royal Dump", "He broke free of his irons."});
     t.set("LAYERCTL", std::nullopt, -1, "SWITCH", "WN00/SET");
     t.set("LAYERCTL", std::nullopt, -1, "SWITCH", "WN01/SET");
     t.set("CAMERA", std::nullopt, -1, "SETBOXCAMERA");
@@ -156,22 +128,7 @@ void king_falls(Engine& e) {
             if (ram->generated && ram->info_name == kSukamon) command(e, "MODELCTRL", kSukamon, ram->index, "SQ_ERAS");
     if (living(e, "i_bosshp11", 0)) command(e, "MODELCTRL", "i_bosshp11", 0, "SQ_CLOSE");
     if (!anybody_lives(e) || state.wins++ != 0) return;
-    std::vector<std::string> told;
-    auto* sys = e.get<GameSystem>();
-    const auto* db = e.get<DatabaseManager>();
-    const auto items = rewards(e);
-    for (int slot = 0; slot < 4; ++slot) {
-        const auto& item = items[std::size_t(slot)];
-        if (!item || !sys || !db) continue;
-        auto& player = sys->players[std::size_t(slot)];
-        std::string name = game_text_utf8(db->text(device_table(*item), item->record, "NAME"));
-        if (name.size() > 3 && static_cast<unsigned char>(name[0]) == 0xE2) name.erase(0, 3); // (the kind's sign)
-        if (item->value > 0) name += " +" + std::to_string(item->value);
-        const int where = GameSystem::store_device(player, *item, true);
-        if (!where) e.port_event({PortEvent::Kind::pickup_refused, slot, 1, item->record, device_table(*item)});
-        e.log("vault: player " + std::to_string(slot) + " is given " + name);
-        told.push_back("P" + std::to_string(slot + 1) + ": " + name + (where == 2 ? "\n(in the bank)" : where ? "" : "\n(folder and bank are full)"));
-    }
+    const auto told = own_dungeon::hand_out(e);
     keeper::Talk t{kSukamon, 0, 0};
     command(e, "MODELCTRL", std::nullopt, -1, "OFCTRL");
     t.set("CAMERA", std::nullopt, -1, "SETDEMOCAMERA", "sbossafter");
@@ -217,6 +174,23 @@ void call_guard(Engine& e, const ModelCtrlManager::ModelRam& boss) {
     e.log("vault: the King calls his guard");
 }
 
+// Agumon's quests. A new one is a line here; he lists them by level.
+struct Quest {
+    const char* title;
+    int level;
+    const char* stage;
+    int entry;
+    const char* story;
+    const char* goal;
+};
+constexpr Quest kQuests[] = {
+    {kTitle, kLevel, kStage, kEntry, "KingSukamon broke his irons and\nhides in the Platinum Vault with\nhis PlatinumSukamon.",
+     "Beat the King, and each of you\ngets a rare item of your own."},
+    {ember_crypt::kTitle, ember_crypt::kLevel, ember_crypt::kStage, ember_crypt::kEntry,
+     "Something burns below the desert.\nToyAgumon guard the way, and\nSkullGreymon breathes the fire.",
+     "Put his fire out, and each of you\ngets a rare item of your own."},
+};
+
 bool guide(Engine& e, int player) {
     if (!stands(e)) return false;
     keeper::Talk t{kModel, kIndex, std::clamp(player, 0, 3), "Agumon"};
@@ -235,20 +209,32 @@ bool guide(Engine& e, int player) {
     int low = 0;
     for (int slot = 0; sys && slot < 4; ++slot) {
         const auto& p = sys->players[std::size_t(slot)];
-        if (p.joined && p.stats.level < kLevel && (low == 0 || p.stats.level < sys->players[std::size_t(low - 1)].stats.level)) low = slot + 1;
+        if (p.joined && (low == 0 || p.stats.level < sys->players[std::size_t(low - 1)].stats.level)) low = slot + 1;
     }
-    t.say("KingSukamon broke his irons and\nhides in the Platinum Vault with\nhis PlatinumSukamon.");
-    if (low) {
-        t.say("It is too dangerous for you.\nEverybody has to be level " + std::to_string(kLevel) + ".\nPlayer " + std::to_string(low) + " is level " +
-              std::to_string(sys->players[std::size_t(low - 1)].stats.level) + ".");
-        return end();
+    const int lowest = low ? sys->players[std::size_t(low - 1)].stats.level : 0;
+    std::vector<const Quest*> quests;
+    for (const auto& quest : kQuests) quests.push_back(&quest);
+    std::stable_sort(quests.begin(), quests.end(), [](const Quest* a, const Quest* b) { return a->level < b->level; });
+    std::vector<std::string> lines;
+    for (const auto* quest : quests) lines.push_back("Lv " + std::to_string(quest->level) + "  " + quest->title);
+    lines.emplace_back("Not now.");
+    t.say("I know of a few dangerous places.\nWhich quest will you take?");
+    t.choose(lines);
+    for (std::size_t i = 0; i < quests.size(); ++i) {
+        const auto& quest = *quests[i];
+        t.when(int(i));
+        t.say(quest.story);
+        if (lowest < quest.level) {
+            t.say("It is too dangerous for you.\nEverybody has to be level " + std::to_string(quest.level) + ".\nPlayer " + std::to_string(low) + " is level " +
+                  std::to_string(lowest) + ".");
+            t.close();
+            continue;
+        }
+        t.say(quest.goal);
+        t.put_away();
+        t.to_stage(quest.stage, quest.entry);
     }
-    t.say("Requirement: level " + std::to_string(kLevel) + ". You pass!\nBeat the King, and each of you\ngets a rare item of your own.");
-    t.choose("Enter the Platinum Vault.", "Not now.");
-    t.when(0);
-    t.put_away();
-    t.to_stage("dng102b3", kEntry);
-    t.when(1);
+    t.when(int(quests.size()));
     t.say("Come back when you are ready!");
     t.close();
     t.end_choice();
@@ -259,6 +245,7 @@ bool guide(Engine& e, int player) {
 } // namespace
 
 std::optional<Cell> enemy_cell(int row, std::string_view column) {
+    if (const auto other = ember_crypt::enemy_cell(row, column)) return other;
     if (!is_platinum(row) && !is_king(row)) return std::nullopt;
     const auto at = std::size_t(is_king(row) ? row - kKing : row - kPlatinum);
     for (const auto& cell : kRows)
@@ -266,7 +253,10 @@ std::optional<Cell> enemy_cell(int row, std::string_view column) {
     return Cell{kBase[at], std::nullopt};
 }
 
-bool active(const Engine& e) { return e.vault().active; }
+bool active(const Engine& e) { return e.vault().active && e.vault().quest == 0; }
+
+const char* title(const Engine& e) { return ember_crypt::active(e) ? ember_crypt::kTitle : kTitle; }
+int level(const Engine& e) { return ember_crypt::active(e) ? ember_crypt::kLevel : kLevel; }
 
 void stage_changes(Engine& e, std::string_view next) {
     auto& state = e.vault();
@@ -274,7 +264,8 @@ void stage_changes(Engine& e, std::string_view next) {
         return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return (x | 0x20) == (y | 0x20); });
     };
     const auto* points = e.get<PlayerPointManager>();
-    const bool enters = !e.online().enabled && same(next, kStage) && points && points->point_no() == kEntry;
+    const bool crypt = !e.online().enabled && same(next, ember_crypt::kStage) && points && points->point_no() == ember_crypt::kEntry;
+    const bool enters = crypt || (!e.online().enabled && same(next, kStage) && points && points->point_no() == kEntry);
     if (!enters && !state.active) return;
     // Out first: the story's own values come back (also before a second try).
     if (state.active) {
@@ -288,7 +279,11 @@ void stage_changes(Engine& e, std::string_view next) {
     for (const auto& [flag, value] : e.flags())
         if (floor_flag(flag)) state.story[flag] = value;
     std::erase_if(e.flags(), [](const auto& one) { return floor_flag(one.first); });
-    e.log("vault: entered");
+    if (crypt) {
+        state.quest = ember_crypt::kQuest;
+        e.flags()[ember_crypt::kSeenFlag] = 1; // (no scene of the floor's own guard)
+    }
+    e.log(crypt ? "crypt: entered" : "vault: entered");
 }
 
 bool stands(const Engine& e) { return lobby(e) && living(e, kModel, kIndex); }
@@ -315,15 +310,10 @@ bool script(Engine& e, std::string_view name, int player) {
     if (name == "n_agumon_02.lua") return guide(e, player);
     if (!active(e)) return false;
     if (name == "matg11.lua") {
-        auto* mats = e.get<MatCtrlManager>();
-        std::vector<Lua4Value> out;
-        const bool all = mats && mats->script_call(e, "MATisAllPlayer", {}, out) && !out.empty() && out[0].type() == Lua4Type::Number && out[0].as_number() == 1;
-        if (!all) return true;
+        if (!own_dungeon::everybody_on(e)) return true;
         if (!anybody_lives(e) || e.flag_on(150)) return true;
         meet_the_king(e);
-        const Lua4Value off = Lua4Value::number(0);
-        out.clear();
-        mats->script_call(e, "MATsetRun", std::span<const Lua4Value>(&off, 1), out);
+        own_dungeon::mat_off(e);
         return true;
     }
     if (name == "gene12.lua") {
@@ -382,6 +372,7 @@ void update(Engine& e) {
 }
 
 std::optional<Wave> wave(const Engine& e, std::string_view generator, int players) {
+    if (ember_crypt::active(e)) return ember_crypt::wave(e, generator, players);
     if (!active(e)) return std::nullopt;
     const int grade = difficulty(e), extra = std::clamp(players, 1, 4) - 1;
     if (generator == "GENE-12") return Wave{kKing + grade, 1, 1};
@@ -439,3 +430,46 @@ std::array<std::optional<ItemDevice>, 4> rewards(Engine& e) {
 }
 
 } // namespace dw4::engine::platinum_vault
+
+namespace dw4::engine::own_dungeon {
+
+void introduce(keeper::Talk& t, const std::array<std::string, 4>& words) {
+    // funcOpenDigimonInfoWin
+    constexpr int at = 60;
+    t.set("LAYERCTL", std::nullopt, -1, "SWITCH", "WN00/CLR", 10);
+    static constexpr const char* fonts[4] = {"DMINFOFONT01/font00", "DMINFOFONT02/font00", "DMINFOFONT02/font01", "DMINFOFONT02/font02"};
+    std::array<std::pair<const char*, std::string>, 4> lines;
+    for (std::size_t i = 0; i < 4; ++i) lines[i] = {fonts[i], words[i]};
+    for (const auto& [line, said] : lines) {
+        t.set("TEXTCTL", std::nullopt, -1, "ALIGN", std::string(line) + "/CENTER");
+        t.set("TEXTCTL", std::nullopt, -1, "TEXTSET", std::string(line) + "/" + said);
+    }
+    t.set("MODELCTRL", "i_dminfown", 0, "GENERATE", "SQ_OPEN", at);
+    for (std::size_t i = 0; i < 4; ++i) t.set("TEXTCTL", std::nullopt, -1, "SWITCH", std::string(lines[i].first) + "/SET", at + 10 * std::int64_t(i + 1));
+    t.set("MODELCTRL", "i_dminfown", 0, "SQ_CLOSE", std::nullopt, at + 210);
+    for (const auto& [line, said] : lines) t.set("TEXTCTL", std::nullopt, -1, "SWITCH", std::string(line) + "/CLR", at + 210);
+    t.until_true("MODELCTRL", "i_dminfown", 0, "ISRUN");
+    t.while_true("MODELCTRL", "i_dminfown", 0, "ISRUN");
+}
+
+std::vector<std::string> hand_out(Engine& e) {
+    std::vector<std::string> told;
+    auto* sys = e.get<GameSystem>();
+    const auto* db = e.get<DatabaseManager>();
+    const auto items = platinum_vault::rewards(e);
+    for (int slot = 0; slot < 4; ++slot) {
+        const auto& item = items[std::size_t(slot)];
+        if (!item || !sys || !db) continue;
+        auto& player = sys->players[std::size_t(slot)];
+        std::string name = game_text_utf8(db->text(device_table(*item), item->record, "NAME"));
+        if (name.size() > 3 && static_cast<unsigned char>(name[0]) == 0xE2) name.erase(0, 3); // (the kind's sign)
+        if (item->value > 0) name += " +" + std::to_string(item->value);
+        const int where = GameSystem::store_device(player, *item, true);
+        if (!where) e.port_event({PortEvent::Kind::pickup_refused, slot, 1, item->record, device_table(*item)});
+        e.log("own dungeon: player " + std::to_string(slot) + " is given " + name);
+        told.push_back("P" + std::to_string(slot + 1) + ": " + name + (where == 2 ? "\n(in the bank)" : where ? "" : "\n(folder and bank are full)"));
+    }
+    return told;
+}
+
+} // namespace dw4::engine::own_dungeon

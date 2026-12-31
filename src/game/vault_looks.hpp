@@ -28,9 +28,11 @@ public:
     // In the last picture.
     int platinum() const { return platinum_; }
     int worn() const { return worn_; }
-    // The floor's loading card is in the picture, without its two names: the
-    // vault's own stand there (draw_card).
+    // The floor's loading card (also the Ember Crypt's) is in the picture,
+    // without its two names: the dungeon's own stand there (draw_vault_card).
     bool card() const { return card_; }
+    const char* card_title() const { return title_; }
+    int card_level() const { return level_; }
 
     enum Part { crown, right_cuff, left_cuff, right_chain, left_chain, kParts };
 
@@ -41,6 +43,8 @@ private:
     std::vector<engine::DrawItem> made_;
     int platinum_{}, worn_{};
     bool card_{};
+    const char* title_ = "";
+    int level_{};
 };
 
 } // namespace dw4::game

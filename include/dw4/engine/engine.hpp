@@ -463,9 +463,10 @@ struct Cheats {
 // else is rebuilt by the load). With the controller input of every step since
 // then it reproduces the session exactly: save states restore it into a new
 // engine and replay the steps.
-// A visit to this fork's own dungeon, the Platinum Vault (platinum_vault.hpp).
+// A visit to one of this fork's own dungeons (platinum_vault.hpp, ember_crypt.hpp).
 struct VaultState {
     bool active{};
+    std::int32_t quest{};                       // which: 0 the Platinum Vault, 1 the Ember Crypt (snapshot 52)
     std::map<std::int32_t, std::uint8_t> story; // the story's values of the flags the floor uses
     std::int32_t flinch_hp{};                   // the King's HP at his last flinch
     std::int32_t calls{};                       // how often he has called for help
@@ -1569,6 +1570,9 @@ private:
     std::vector<std::pair<ObjectView, std::set<std::string, std::less<>>>> donor_starters_;
     std::vector<ObjectView> donor_scripts_;
     void load_enemy_donors();
+    // Families by the stage they come from; `problem` hears of one that fails.
+    void load_donor_families(const std::map<std::string, std::vector<std::string>>& by_donor, std::string& text,
+                             const std::function<void(const std::string&, const std::vector<std::string>&)>& problem);
     struct SpawnCache;
     std::shared_ptr<SpawnCache> spawn_cache_;
     std::set<std::string, std::less<>> spawn_donors_;

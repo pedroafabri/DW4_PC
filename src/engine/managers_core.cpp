@@ -4,6 +4,7 @@
 #include "dw4/animation_math.hpp"
 #include "dw4/engine/gekko_math.hpp"
 #include "dw4/engine/lobby_travel.hpp"
+#include "dw4/engine/ember_crypt.hpp"
 #include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/shop_keeper.hpp"
 #include "dw4/engine/save_menu.hpp"
@@ -3316,6 +3317,7 @@ std::optional<Mat4> PlayerPointManager::point_matrix(int group, int player) cons
     // every list of the disc, which would answer with its first group.
     if (travel::is_point(group))
         if (auto m = travel::point_matrix(stage_, group, player)) return m;
+    if (group == ember_crypt::kEntry) return ember_crypt::entry_matrix(player);
     if (group == platinum_vault::kEntry) group = platinum_vault::kEntryPoint;
     for (const auto& info : infos_) {
         const auto groups = info.list(8);
@@ -3340,7 +3342,7 @@ bool PlayerPointManager::command(Engine&, Ram&, std::string_view command, Packet
         return true;
     }
     if (command == "GETGENERATEPOS") {
-        packet.ints.push_back(point_no_ == platinum_vault::kEntry ? platinum_vault::kEntryPoint : travel::script_point(stage_, point_no_));
+        packet.ints.push_back(point_no_ == ember_crypt::kEntry ? 0 : point_no_ == platinum_vault::kEntry ? platinum_vault::kEntryPoint : travel::script_point(stage_, point_no_));
         return true;
     }
     if (command == "GETMATRIX") {

@@ -13,7 +13,9 @@ Android and the online server.)
    compare this number with the newest release. This fork counts from 1.0.0.
 2. Write `docs/changelog/<release>.txt`: a short summary, a few bullets on what
    players notice. Its first line is `Changelog (dd.mm.yyyy) - DW4_PC <release>`
-   with the day of the release.
+   with the day of the release. A line that starts with `BETA:` makes it a
+   pre-release: anybody can download it, but the installed games stay on the
+   newest full release. The next full release needs a higher number.
 3. When the simulation, a menu of the game or the LAN messages changed, raise
    `kProtocol` in `src/game/netplay.cpp`, so different builds refuse each other
    instead of parting in the middle of a LAN game.

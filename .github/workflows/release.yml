@@ -1,7 +1,8 @@
 # Builds and publishes a release of this fork (docs/PUBLISHING.md): the Windows zip, built from the public code, with a
 # signed record of where it comes from. The text of the release is docs/changelog/<release>.txt.
 #
-# A tag v<release> publishes. Started by hand on a branch, it only builds and tests; the files stay with the run.
+# A tag v<release> publishes. Notes with a line that starts with "BETA:" make a pre-release, which the installed games
+# do not take by themselves. Started by hand on a branch, it only builds and tests; the files stay with the run.
 # The original project's own releases (Android, online play) are made another way: docs/RELEASE.md.
 name: Release
 
@@ -92,4 +93,10 @@ jobs:
           fi
           { cat files/NOTES.txt; printf '\nBuilt by GitHub from commit %s: %s\n' "$GITHUB_SHA" "$RUN"; } > notes.txt
           rm files/NOTES.txt
-          gh release create "$TAG" files/* --latest --verify-tag --title "DW4_PC ${TAG#v}" --notes-file notes.txt
+          kind=--latest
+          title="DW4_PC ${TAG#v}"
+          if grep -q '^BETA:' notes.txt; then
+            kind=--prerelease
+            title="$title (beta)"
+          fi
+          gh release create "$TAG" files/* "$kind" --verify-tag --title "$title" --notes-file notes.txt

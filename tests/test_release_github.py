@@ -127,7 +127,9 @@ class Workflow(unittest.TestCase):
         self.assertNotIn(': write', build)
         self.assertNotIn('checkout@', publish)
         self.assertNotIn('scripts/', publish)
-        self.assertIn('--latest --verify-tag', publish)
+        # The newest release for the installed games, unless the notes call it a beta.
+        self.assertRegex(publish, r"kind=--latest\n[^\n]*\n\s+if grep -q '\^BETA:' notes\.txt; then\n\s+kind=--prerelease\n")
+        self.assertIn('"$kind" --verify-tag', publish)
         self.assertIn("if: github.ref_type == 'tag'", publish)
         # Every part of the tests and the zip come first.
         self.assertIn('needs: [tests, windows]', publish)

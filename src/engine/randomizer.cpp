@@ -332,6 +332,17 @@ void Engine::load_enemy_donors() {
         if (std::find(present.begin(), present.end(), name) == present.end())
             if (const auto* family = rnd::family(name); family && family->donor) by_donor[family->donor].push_back(name);
     std::string text = "randomizer: enemy pool loads for " + stage_name_ + ":";
+    load_donor_families(by_donor, text, [&](const std::string& what, const std::vector<std::string>& families) {
+        const auto problem = "randomizer: enemy pool load " + what;
+        if (online_.enabled || lan_session_) throw std::runtime_error(problem);
+        log(problem);
+        for (const auto& name : families) randomizer_pool_.erase(std::remove(randomizer_pool_.begin(), randomizer_pool_.end(), name), randomizer_pool_.end());
+    });
+    log(text);
+}
+
+void Engine::load_donor_families(const std::map<std::string, std::vector<std::string>>& by_donor, std::string& text,
+                                 const std::function<void(const std::string&, const std::vector<std::string>&)>& problem) {
     for (const auto& [donor, families] : by_donor) {
         // Not the stage's own families, whether their load succeeds or not
         // (GeneraterManager::shuffle_generator).
@@ -361,13 +372,9 @@ void Engine::load_enemy_donors() {
                 for (const auto& bank : sound->add_donor_sounds(*this, *sounds, targets)) text += " +" + bank;
             }
         } catch (const std::exception& error) {
-            const auto problem = "randomizer: enemy pool load " + donor + " failed: " + error.what();
-            if (online_.enabled || lan_session_) throw std::runtime_error(problem);
-            log(problem);
-            for (const auto& name : families) randomizer_pool_.erase(std::remove(randomizer_pool_.begin(), randomizer_pool_.end(), name), randomizer_pool_.end());
+            problem(donor + " failed: " + error.what(), families);
         }
     }
-    log(text);
 }
 
 std::set<std::string, std::less<>> Engine::route_donor(const std::shared_ptr<const IgbDocument>& document,

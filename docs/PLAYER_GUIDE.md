@@ -2630,6 +2630,18 @@ DW4_PC.exe --join 192.168.1.20           rem or --join host:port
   rooms of Cliff Dungeon B3; what you did there in the story is kept apart and
   comes back when you leave. You can enter as often as you like. Offline and
   on LAN.
+- **The Ember Crypt**: this fork's second dungeon. Agumon now lists his quests
+  by level, the Platinum Vault at 10 and the Ember Crypt at 20; everybody has
+  to have the level. Two waves of ToyAgumon, who walk up to you and throw
+  fireballs, hold the passage. Behind them waits SkullGreymon: when he glows, he
+  is about to breathe fire in a wide sweep ahead of him. Go to his side or
+  behind him, and bring ice. The reward is the Platinum Vault's: a special
+  weapon, Core or Board for each player. Drops on the way keep the original's
+  odds. It uses the east wing of Sand Labyrinth B2, and your story progress there
+  is kept apart. Offline and on LAN. The two have models of their own when the
+  folder `models` beside the program holds `ToyAgumon` and `SkullGreymon`, each
+  with an `.obj` and a `.png`; otherwise they look like the game's Goburimon and
+  SkullGreymon.
 - **Heal & Save**: the fourth row of a Security Hole's window. For one Gate
   Disk of the player who asks, everybody gets full HP and MP, defeated players
   stand up, and the save room opens. *Return to the field* leads back to the

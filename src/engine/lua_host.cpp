@@ -5,6 +5,7 @@
 #include "dw4/engine/managers.hpp"
 #include "dw4/engine/fight_rules.hpp"
 #include "dw4/engine/gate_keeper.hpp"
+#include "dw4/engine/ember_crypt.hpp"
 #include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/shop_keeper.hpp"
 #include "keeper_talk.hpp"
@@ -140,6 +141,7 @@ bool Engine::run_script(std::string_view name) {
         const auto talker = lua_->get_global("g_messPlayerNo");
         if (platinum_vault::script(*this, name, talker.type() == Lua4Type::Number ? int(sim::to_i32(talker.as_number())) : 0)) return true;
     }
+    if (ember_crypt::active(*this) && ember_crypt::script(*this, name)) return true;
     // LAN with the players' own cameras: a keeper whose service is another
     // stage waits until everybody is there.
     if (lan_cameras() && (name == "saveshop.lua" || name == "cardshop.lua" || name == "callshop.lua" || (name == "digilabshop.lua" && !skip_film()))) {
@@ -596,6 +598,7 @@ std::vector<Lua4Value> Engine::lua_call(const Lua4HostCall& call) {
             return {};
         }
         if (context) {
+            if (!ember_crypt::takes_sequence(*this, context->name, context->index, opt_string(arg(0)).value_or(""))) return {};
             if (!platinum_vault::takes_sequence(*this, context->name, context->index, opt_string(arg(0)).value_or(""))) return {};
             Packet packet;
             messenger().send(*this, "MODELCTRL", context->name, context->index, opt_string(arg(0)).value_or(""), packet);

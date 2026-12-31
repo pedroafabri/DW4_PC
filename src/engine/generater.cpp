@@ -1,5 +1,6 @@
 #include "dw4/engine/boss_reward.hpp"
 #include "dw4/engine/managers.hpp"
+#include "dw4/engine/ember_crypt.hpp"
 #include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/randomizer.hpp"
 #include "dw4/engine/randomizer_loot.hpp"
@@ -124,8 +125,14 @@ bool GeneraterManager::command(Engine& engine, Ram& base, std::string_view comma
 // 802FC9FC: FIND_SPACE a free RAM of the enemy model, place it on the next
 // generation point and GENERATE it with the record number and maximum HP.
 int GeneraterManager::spawn(Engine& engine, GeneRam& ram, int count) {
-    const auto points = vec3_list(ram.data.ref(5));
-    const auto turns = float_list(ram.data.ref(6));
+    auto points = vec3_list(ram.data.ref(5));
+    auto turns = float_list(ram.data.ref(6));
+    // (The Ember Crypt's waves stand where the crypt says, in the world's own space.)
+    const auto own = ember_crypt::places(engine, ram.data.str(2));
+    if (!own.empty()) {
+        points.assign(own.begin(), own.end());
+        turns.assign(own.size(), -1.5707964f);
+    }
     if (points.empty()) return 0;
     int spawned = 0;
     for (; spawned < count; ++spawned) {
@@ -159,7 +166,7 @@ int GeneraterManager::spawn(Engine& engine, GeneRam& ram, int count) {
         ram.enemy_models.push_back(model);
         const auto point = std::size_t(ram.point) % points.size();
         Vec3f position = points[point];
-        if (!ram.data.boolean(4)) {
+        if (own.empty() && !ram.data.boolean(4)) {
             const auto base = ram.data.vec3(3).value_or(Vec3f{});
             position = {base.x + position.x, base.y + position.y, base.z + position.z};
         }

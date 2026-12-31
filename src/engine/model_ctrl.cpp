@@ -1,3 +1,4 @@
+#include "dw4/engine/ember_crypt.hpp"
 #include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/managers.hpp"
 #include "dw4/engine/fight_rules.hpp"
@@ -2453,6 +2454,11 @@ void ModelCtrlManager::update_effects(Engine& engine, ModelRam& ram, std::size_t
         effect.elapsed += step;
         if (effect.started || effect.elapsed < effect.delay) { ++i; continue; }
         effect.started = true;
+        if (!ember_crypt::wants_effect(engine, ram, effect.model)) {
+            ram.effects.erase(ram.effects.begin() + std::ptrdiff_t(i));
+            --count;
+            continue;
+        }
         Packet find;
         engine.messenger().send(engine, "MODELCTRL", effect.model, -1, "FIND_SPACE", find);
         if (find.ints.empty()) {

@@ -1641,6 +1641,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
     engine_storage.emplace(options.data);
     auto& engine = *engine_storage;
     dw4::game::ExtraFormView extra_forms;
+    dw4::game::MonsterModels monsters(program_dir() / "models");
     if (const auto model = dw4::game::embedded_kuzuhamon(); !model.empty())
         extra_forms.load(model);
     else if (const auto file = dw4::game::read_form_file(program_dir()); !file.empty())
@@ -2351,6 +2352,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
         // (host_view.hpp).
         dw4::game::HostView view(settings, dev);
         view.extra_forms = &extra_forms;
+        view.monsters = &monsters;
         view.test_run = options.smoke_frames != 0;
         view.updates.wants_figure = !extra_forms.loaded();
 #ifdef _WIN32
@@ -2864,7 +2866,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
             if (!form) form = dw4::game::form_by_model(player.digimon);
             activity.details = std::string(form ? form->name : "Digimon") + " Lv " + std::to_string(player.stats.level);
             const auto* area = dw4::game::find_area(stage);
-            activity.state = engine.vault().active ? dw4::engine::platinum_vault::kTitle : area ? dw4::game::area_display_name(*area) : stage;
+            activity.state = engine.vault().active ? dw4::engine::platinum_vault::title(engine) : area ? dw4::game::area_display_name(*area) : stage;
             activity.large_image = area ? area->key : dw4::game::kLogoImageKey;
             activity.large_text = area ? area->region : "Digimon World 4";
             if (net.active()) activity.large_text += " - online co-op, " + std::to_string(net.start().players) + " players";
@@ -3213,12 +3215,12 @@ int run(const Options& options, dw4::game::Settings& settings) {
                         toasts.push_back({notice->title, notice->text, std::chrono::steady_clock::now() + std::chrono::seconds(6)});
                     }
                 }
-            // The Platinum Vault's rewards: everybody sees who got what.
+            // An own dungeon's rewards: everybody sees who got what.
             if (!engine.replay())
                 for (const auto& e : events) {
                     if (e.kind != dw4::engine::PortEvent::Kind::vault_reward) continue;
-                    if (options.smoke_frames) std::printf("[%d] toast Platinum Vault: %s\n", frame, e.text.c_str());
-                    toasts.push_back({"Platinum Vault", e.text, std::chrono::steady_clock::now() + std::chrono::seconds(14)});
+                    if (options.smoke_frames) std::printf("[%d] toast %s: %s\n", frame, dw4::engine::platinum_vault::title(engine), e.text.c_str());
+                    toasts.push_back({dw4::engine::platinum_vault::title(engine), e.text, std::chrono::steady_clock::now() + std::chrono::seconds(14)});
                 }
             // The party forms option: the game's own message names player 1's
             // form only, so every machine says who else got which.

@@ -849,6 +849,7 @@ PictureMade make_picture(HostView& view, engine::Engine& engine, int steps, bool
     engine.render(picture.items, picture.camera, picture.clear, &picture.shadow, overrides);
     view.crowns.add(engine, picture.items, picture.camera);
     view.vault_looks.add(engine, picture.items);
+    if (view.monsters) view.monsters->replace(engine, picture.items, picture.shadow, picture.camera);
     if (view.extra_forms) view.extra_forms->replace(engine, picture.items, picture.shadow);
     dev_hide(view.dev, picture.items, picture.shadow);
     picture.items_current = true;
@@ -1226,7 +1227,7 @@ static float tag_scale(const HostView& view, const PresentedScene& scene) {
     return std::max(float(scene.height) / scene.tag_view.scale_y / 960.0f * float(view.settings.label_scale) / 100.0f, 0.5f);
 }
 
-// The Platinum Vault's names on its floor's loading card.
+// An own dungeon's names on its floor's loading card.
 static void draw_vault_card(HostView& view, const PresentedScene& scene) {
     if (!view.vault_looks.card()) return;
     const auto box = hud_frame(scene).screen;
@@ -1241,8 +1242,8 @@ static void draw_vault_card(HostView& view, const PresentedScene& scene) {
             list->AddText(font, pixels, ImVec2(at.x + dx * unit, at.y + dy * unit), IM_COL32(12, 40, 70, 255), text.c_str());
         list->AddText(font, pixels, at, IM_COL32(235, 244, 255, 255), text.c_str());
     };
-    write(engine::platinum_vault::kTitle, 40, 119, 34, false);
-    write("Level " + std::to_string(engine::platinum_vault::kLevel) + "+", 596, 328, 28, true);
+    write(view.vault_looks.card_title(), 40, 119, 34, false);
+    write("Level " + std::to_string(view.vault_looks.card_level()) + "+", 596, 328, 28, true);
 }
 
 void draw_tags(HostView& view, const PresentedScene& scene) {

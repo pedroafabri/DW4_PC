@@ -1,0 +1,15 @@
+Changelog (31.12.2026) - DW4_PC 1.3.1
+
+BETA: a test version. The game does not update to it by itself; download the zip to try it.
+
+## New
+* Agumon in the Terminal Area now has a list of quests, ordered by level: the Platinum Vault (10) and the Ember Crypt (20).
+* The Ember Crypt, a second dungeon of its own: two waves of ToyAgumon who throw fireballs, then SkullGreymon, who
+  breathes fire in a wide sweep. Stay at his side or behind him, and bring ice. On Normal, Hard and Very Hard.
+* Its reward is the Platinum Vault's: a special weapon, Core or Board for every player.
+
+## Good to know
+* The download has no 3D models for the two: they look like the game's Goburimon and SkullGreymon. Models of your own go
+  into models/ToyAgumon and models/SkullGreymon beside the program (an .obj and a .png each).
+* The Ember Crypt uses rooms of Sand Labyrinth B2. Your story progress there stays as it is.
+* Every machine of a LAN game needs this release (LAN version 1058).

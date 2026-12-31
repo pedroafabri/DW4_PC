@@ -816,6 +816,30 @@ shackles. To play it alone in a test run, send `PLAYERPOINT SETGENERATEPOS
 I<77>` and `STAGECTL NEXTSTAGE dng102b3`; `SEEK n explore:matz02` then fights
 through it. ctest `platinum_vault_*`.
 
+Agumon's quests are `kQuests` in `platinum_vault.cpp`: title, level, stage,
+player point and two texts each. He lists them by level (the talk window has
+room for three and "Not now."), and the lowest member's level opens one.
+
+The Ember Crypt (`ember_crypt.hpp`, `VaultState::quest` 1, since snapshot 52
+and LAN 1058) is the east wing of `dng204b2`, player point 78. It shares the
+vault's story flags, `Wave` and `rewards`. `donors` names the families the
+floor lacks and `Engine::load_donor_families` loads them, as the randomizer
+does: Goburimon for ToyAgumon's body, Sukamon's stage for the fireball
+`throw_fire` adds to it. SkullGreymon's `SQ_ATCK2` loses its ring of fire
+(`wants_effect`); `breathe` lays three hit boxes along a jet that sweeps
+(`breath_turn`) in its place. Rows 1020 and 1030 on are virtual. ctest
+`ember_crypt_*`.
+
+How the two look is `monster_models.hpp`: an `.obj` and a `.png` in
+`models/<name>/` beside the program, which this repository does not have (they
+are the player's own; without them the disc's Goburimon and SkullGreymon
+stay). A `MonsterRig` gives the mesh joints of its own and says which connected
+piece follows which; `monster_pose` turns them like the disc skeleton's bones,
+points each limb where the disc's points, and keeps the feet at its height. A
+disc bone without a joint (`Skeleton::joint` -1) has no place at rest and
+cannot be used. The flames follow from the breath's step alone. For a test run
+into the crypt: `--stage dng204b2 --env DW4_ENTRY=78`.
+
 ### Next LV in the HUD
 
 `hud_next_level.hpp` (0.2.6): "Next LV: <amount>" under each visible panel's

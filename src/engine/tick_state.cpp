@@ -491,6 +491,7 @@ void Engine::tick_engine(TickArchive& a, std::optional<std::uint8_t> authorized_
     a.io(vault_.flinch_hp);
     a.io(vault_.calls);
     a.io(vault_.wins);
+    a.io(vault_.quest);
     a.io(counters_);
     a.io(common_queue_);
     a.nodes(attached_roots_);

@@ -34,7 +34,7 @@ Screen2Status screen2_status(engine::Engine& engine, const OverheadLabels& label
     status.loading = engine.loading();
     status.game = sys && !stage.empty() && !is_menu_stage(stage);
     if (!status.game) return status;
-    if (const auto* area = find_area(stage)) status.area = engine.vault().active ? engine::platinum_vault::kTitle : area_display_name(*area);
+    if (const auto* area = find_area(stage)) status.area = engine.vault().active ? engine::platinum_vault::title(engine) : area_display_name(*area);
     status.difficulty = difficulty_name(sys->difficulty);
     for (int slot = 0; slot < 4; ++slot) {
         const auto& player = sys->players[std::size_t(slot)];

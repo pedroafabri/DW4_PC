@@ -54,6 +54,8 @@ std::optional<Cell> enemy_cell(int row, std::string_view column);
 // A stage load begins (never a restore's): the visit starts or ends with it.
 void stage_changes(Engine& engine, std::string_view next);
 bool active(const Engine& engine);
+const char* title(const Engine& engine); // of the own dungeon the visit is in
+int level(const Engine& engine);         // and the level it asks for
 
 // After the lobby's start.lua: he stands there. After the floor's: its light.
 void place(Engine& engine);

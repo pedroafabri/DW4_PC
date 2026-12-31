@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace dw4::engine::keeper {
 
@@ -74,14 +75,14 @@ struct Talk {
         until_true("SELECTCTRL", "i_talkky", player, "ISEND");
         clear("TALKFONT02/font00");
     }
-    void choose(const std::string& first, const std::string& second) { // funcChoiceMessage
-        text("TALKFONT02/font01", first, 12);
-        text("TALKFONT02/font02", second, 12);
-        set("SELECTCTRL", "i_messcr", player, "GENERATE", "NOCANCEL/I<2>/V<80,-2,0>", 12);
+    void choose(const std::string& first, const std::string& second) { choose(std::vector<std::string>{first, second}); }
+    void choose(const std::vector<std::string>& lines) { // funcChoiceMessage (the window has room for four)
+        const auto line = [](std::size_t i) { return "TALKFONT02/font0" + std::to_string(i + 1); };
+        for (std::size_t i = 0; i < lines.size(); ++i) text(line(i), lines[i], 12);
+        set("SELECTCTRL", "i_messcr", player, "GENERATE", "NOCANCEL/I<" + std::to_string(lines.size()) + ">/V<80,-2,0>", 12);
         while_true("SELECTCTRL", "i_messcr", player, "ISEND");
         until_true("SELECTCTRL", "i_messcr", player, "ISEND");
-        clear("TALKFONT02/font01");
-        clear("TALKFONT02/font02");
+        for (std::size_t i = 0; i < lines.size(); ++i) clear(line(i));
         set("SELECTCTRL", "i_messcr", player, "GETSELECT").type = 3;
     }
     void when(int answer) {

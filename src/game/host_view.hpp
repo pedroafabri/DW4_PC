@@ -9,6 +9,7 @@
 // out of run() in their order, nothing else changed).
 
 #include "crown_icons.hpp"
+#include "monster_models.hpp"
 #include "vault_looks.hpp"
 #include "dev_present.hpp"
 #include "gl_renderer.hpp"
@@ -144,6 +145,7 @@ enum class SettingsPage { general, play, states, display, graphics, hud, minimap
 
 struct HostView {
     ExtraFormView* extra_forms{};
+    MonsterModels* monsters{}; // the Ember Crypt's, from the player's files
     HostView(Settings& host_settings, const DevPresent& host_dev) : settings(host_settings), dev(host_dev) {}
     HostView(const HostView&) = delete;
     HostView& operator=(const HostView&) = delete;
