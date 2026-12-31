@@ -343,6 +343,10 @@ defeat it follows the partner you are watching, or on a shared screen a
 player who is still standing. Your capsule shows among the items. With
 nobody left there is no map.
 
+A dungeon floor with a map recorder shows no map until somebody has read it.
+From then on that floor always has its map. The lobby, the fields and the
+quest dungeons have no recorder and always show theirs.
+
 Use **Markers** to show party members, other online players in the area,
 enemies, bosses, NPCs, save points, items, boxes, interactive objects,
 exits and enemy spawners independently. The last layer starts hidden.
@@ -2571,7 +2575,7 @@ DW4_PC.exe --join 192.168.1.20           rem or --join host:port
   game page hosts and joins as the PC's does.
 - This is a modified build of DW4_PC 0.5.0. Release 1.0.0 uses LAN version 1054: the quest
   forms and all four players' saves are part of the session's start. Release 1.1.0 uses LAN
-  version 1055 and release 1.2.0 version 1056, for the changes to the game below. Every machine needs the same version. The original DW4_PC cannot join.
+  version 1055, release 1.2.0 version 1056 and release 1.3.0 version 1057, for the changes to the game below. Every machine needs the same version. The original DW4_PC cannot join.
 
 ## What this fork changes in the game
 
@@ -2610,8 +2614,22 @@ DW4_PC.exe --join 192.168.1.20           rem or --join host:port
   ones too. If your folder is full your copy goes to your bank; only with a
   full bank as well, or nine of that disk, is it lost, and a notice says so.
   The one who picks it up keeps the original's rule: with a full folder it
-  stays on the ground. What a defeated player drops stays their own. Offline
-  and on LAN.
+  stays on the ground. What a defeated player drops stays their own. Each
+  player's copy of a weapon, Core or Board has its own +N and Mods, drawn at
+  the original's odds. Offline and on LAN.
+- **The Platinum Vault**: a dungeon of this fork. Agumon stands beside the
+  Shop Keeper in the Terminal Area and opens it when the whole party is there
+  and everybody is at least level 10. Numemon, Ogremon, Sukamon, Mecha Rogue and
+  the silver PlatinumSukamon hold the rooms; the two buttons in the west open
+  the way to KingSukamon, who calls his guard twice. When he falls, each player
+  gets a special weapon, Core or Board, never the same one twice: the best
+  grade that player can put on at once, a weapon only of a kind they have
+  trained, with a +N above their level and 3 to 5 Mods (a Board has none).
+  Drops on the way keep the original's odds. The gate behind him leads home. Bring thunder, and about four HP Disks for a first try on
+  Normal. Hard and Very Hard have their own, far stronger enemies. It uses the
+  rooms of Cliff Dungeon B3; what you did there in the story is kept apart and
+  comes back when you leave. You can enter as often as you like. Offline and
+  on LAN.
 - **Heal & Save**: the fourth row of a Security Hole's window. For one Gate
   Disk of the player who asks, everybody gets full HP and MP, defeated players
   stand up, and the save room opens. *Return to the field* leads back to the

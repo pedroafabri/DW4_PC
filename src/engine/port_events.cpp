@@ -63,6 +63,7 @@ const char* port_event_name(PortEvent::Kind kind) {
     case PortEvent::Kind::bits_stowed: return "bits_stowed";
     case PortEvent::Kind::option_changed: return "option_changed";
     case PortEvent::Kind::pickup_shared: return "pickup_shared";
+    case PortEvent::Kind::vault_reward: return "vault_reward";
     case PortEvent::Kind::party_apart: return "party_apart";
     case PortEvent::Kind::pickup_banked: return "pickup_banked";
     case PortEvent::Kind::pickup_refused: return "pickup_refused";

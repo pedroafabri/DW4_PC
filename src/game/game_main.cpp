@@ -97,6 +97,8 @@
 #include "dw4/engine/enemy_watch.hpp"
 #include "dw4/engine/engine.hpp"
 #include "dw4/engine/lobby_travel.hpp"
+#include "dw4/engine/gear.hpp"
+#include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/security_hole.hpp"
 #include "dw4/engine/managers.hpp"
 #include "dw4/engine/randomizer.hpp"
@@ -768,8 +770,27 @@ GameWindow& open_game_window(bool test_run, bool dev_window, dw4::game::Settings
     // background at their small size), else ImGui's scalable one.
     auto& fonts = *ImGui::GetIO().Fonts;
     ImFont* pixel_font = fonts.AddFontDefaultBitmap(); // what ImGui picks on its own at this size (13 px)
+    // Neither of the two has the Greek letters of the item names ("Long Sword
+    // α"): a system face fills in what they lack.
+    const auto fill_in = [&](ImFont* font) {
+        const char* windows = std::getenv("WINDIR");
+        if (!windows) return;
+        for (const char* face : {"segoeui.ttf", "arial.ttf"}) {
+            const auto file = std::filesystem::path(windows) / "Fonts" / face;
+            std::error_code error;
+            if (!std::filesystem::is_regular_file(file, error)) continue;
+            ImFontConfig config;
+            config.MergeMode = true;
+            config.DstFont = font;
+            fonts.AddFontFromFileTTF(file.string().c_str(), 13.0f, &config);
+            return;
+        }
+    };
+    fill_in(pixel_font);
     // (The menus above 1x: ImGui's scalable font, update_ui_scale.)
-    dw4::game::set_ui_fonts(pixel_font, fonts.AddFontDefaultVector());
+    ImFont* scalable_font = fonts.AddFontDefaultVector();
+    fill_in(scalable_font);
+    dw4::game::set_ui_fonts(pixel_font, scalable_font);
     if (const char* windows = std::getenv("WINDIR"))
         for (const char* face : {"segoeuib.ttf", "arialbd.ttf"}) {
             const auto file = std::filesystem::path(windows) / "Fonts" / face;
@@ -2843,7 +2864,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
             if (!form) form = dw4::game::form_by_model(player.digimon);
             activity.details = std::string(form ? form->name : "Digimon") + " Lv " + std::to_string(player.stats.level);
             const auto* area = dw4::game::find_area(stage);
-            activity.state = area ? dw4::game::area_display_name(*area) : stage;
+            activity.state = engine.vault().active ? dw4::engine::platinum_vault::kTitle : area ? dw4::game::area_display_name(*area) : stage;
             activity.large_image = area ? area->key : dw4::game::kLogoImageKey;
             activity.large_text = area ? area->region : "Digimon World 4";
             if (net.active()) activity.large_text += " - online co-op, " + std::to_string(net.start().players) + " players";
@@ -3191,6 +3212,13 @@ int run(const Options& options, dw4::game::Settings& settings) {
                             std::printf("[%d] toast %s: %s\n", frame, notice->title.c_str(), dw4::game::prompt_plain(notice->text).c_str());
                         toasts.push_back({notice->title, notice->text, std::chrono::steady_clock::now() + std::chrono::seconds(6)});
                     }
+                }
+            // The Platinum Vault's rewards: everybody sees who got what.
+            if (!engine.replay())
+                for (const auto& e : events) {
+                    if (e.kind != dw4::engine::PortEvent::Kind::vault_reward) continue;
+                    if (options.smoke_frames) std::printf("[%d] toast Platinum Vault: %s\n", frame, e.text.c_str());
+                    toasts.push_back({"Platinum Vault", e.text, std::chrono::steady_clock::now() + std::chrono::seconds(14)});
                 }
             // The party forms option: the game's own message names player 1's
             // form only, so every machine says who else got which.
@@ -3689,6 +3717,24 @@ int run(const Options& options, dw4::game::Settings& settings) {
                         while (*at && *at != ',') ++at;
                         if (*at == ',') ++at;
                     }
+                // DW4_DEVICES_ON_LOAD=type:record:value[:mods],...: items in the
+                // folder (0 weapon, 1 Core, 2 Board), each put on in its
+                // place. (The tables are not loaded yet: nothing is checked.)
+                if (const char* items = std::getenv("DW4_DEVICES_ON_LOAD")) {
+                    for (const char* at = items; *at;) {
+                        dw4::engine::ItemDevice item;
+                        if (std::sscanf(at, "%d:%d:%d:%d", &item.type, &item.record, &item.value, &item.rank) >= 3 && item.type >= 0 && item.type <= 2 &&
+                            item.record >= 0 && item.value >= 0 && item.value <= 1000 && item.rank >= 0 && item.rank <= 5 && player.devices.size() < 36) {
+                            auto& place = item.type == 0 ? player.power_socket : item.type == 1 ? player.main_slot : player.sub_slot;
+                            if (const int old = place.at(0); player.device(old)) player.devices[std::size_t(old)].flag = false;
+                            place[0] = int(player.devices.size());
+                            item.flag = true;
+                            player.devices.push_back(item);
+                        }
+                        while (*at && *at != ',') ++at;
+                        if (*at == ',') ++at;
+                    }
+                }
             }
         }
         // DW4_STAGE_STATES=DIR (test runs): a state file at every stage start

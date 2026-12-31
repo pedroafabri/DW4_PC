@@ -1,5 +1,6 @@
 #include "dw4/engine/boss_reward.hpp"
 #include "dw4/engine/managers.hpp"
+#include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/randomizer.hpp"
 #include "dw4/engine/randomizer_loot.hpp"
 
@@ -413,6 +414,8 @@ void GeneraterManager::drop(Engine& engine, GeneRam& ram, const Vec3f& position,
         for (int t = 0; t < 7; ++t)
             if (table == GameSystem::item_tables[t]) table_id = t;
         if (table_id < 0) return;
+        // (The floor's key belongs to the story, not to the Platinum Vault.)
+        if (table_id == 2 && engine.vault().active) return;
         // Only a generator's ordinary find. The boss reward, its own
         // weapon roll, and key items (impItem) never pass through here.
         if (engine.cheats().randomizer.drops() && table_id != 2) record = randomized_record(engine, table, record);
@@ -814,13 +817,15 @@ void GeneraterManager::start_work(Engine& engine, GeneRam& ram, int live_players
     // a restarted generator spawns from its first point again.
     ram.point = 0;
     ram.enemy_record = ram.data.i32(7);
+    const auto vault = platinum_vault::wave(engine, ram.data.str(2), live_players);
+    if (vault) ram.enemy_record = vault->record;
     if (auto* db = engine.get<DatabaseManager>()) {
         ram.enemy_name = db->text("enemy", ram.enemy_record, "MODEL");
         ram.enemy_max_hp = db->number("enemy", ram.enemy_record, "HPMAX").value_or(1);
     }
     // Randomizer: whether this wave's enemies are swapped (and, one
     // family per wave, which one).
-    if (engine.cheats().enemy_shuffle()) {
+    if (engine.cheats().enemy_shuffle() && !vault) {
         if (!shuffle_ready_) {
             prepare_shuffle(engine);
         } else if (!shuffle_lists_) {
@@ -865,7 +870,8 @@ void GeneraterManager::update(Engine& engine) {
         }
         const auto players = ram.data.list(14);
         const auto& counts = players.empty() ? ObjectView{} : players[std::size_t(std::clamp(ram.player_count, 1, int(players.size())) - 1)];
-        const int max_count = counts ? counts.i32(3) : 1;
+        const auto vault = platinum_vault::wave(engine, ram.data.str(2), ram.player_count);
+        const int max_count = vault ? vault->together : counts ? counts.i32(3) : 1;
         const std::string start_mode(ram.data.str(9));
         const std::string fill_mode(ram.data.str(11));
         switch (ram.state) {
@@ -900,7 +906,7 @@ void GeneraterManager::update(Engine& engine) {
             [[fallthrough]];
         }
         case 1: {
-            const int total = counts ? counts.i32(2) : 1;
+            const int total = vault ? vault->total : counts ? counts.i32(2) : 1;
             ram.struck = 0;
             ram.remaining = total - spawn(engine, ram, max_count);
             ram.state = 2;

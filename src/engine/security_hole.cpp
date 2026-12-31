@@ -23,6 +23,7 @@ bool lobby_available(Engine& engine) {
 }
 
 bool on_pad(const Engine& engine, int slot) {
+    if (engine.vault().active) return false; // (its way back would lead to the story's floor)
     if (!(engine.play_rules() & play_rule::kHoleServices) || slot < 0 || slot >= 4 || engine.loading() || engine.pending_stage()) return false;
     const auto* sys = engine.get<GameSystem>();
     const auto* models = engine.get<ModelCtrlManager>();

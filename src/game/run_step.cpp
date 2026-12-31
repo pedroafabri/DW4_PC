@@ -82,7 +82,9 @@ RunStep run_step(const engine::Engine& engine, const AchievementStep& step, cons
     }
     // (The rest only where a run can be: the town and the field need none of it.)
     const auto* area = find_area(step.stage);
-    if (!step.live || !area || !area->dungeon) return out;
+    // (The Platinum Vault stands on a floor of Cliff Dungeon, but is no run of it.)
+    if (engine.vault().active) out.live = false;
+    if (!out.live || !area || !area->dungeon) return out;
     out.clean = fresh_flags(engine, *area);
     if (std::string_view(area->dungeon) == "dngq1") out.quest_seconds = engine.counter(0);
     for (const auto& ring : engine.online().staff.done)

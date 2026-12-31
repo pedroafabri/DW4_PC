@@ -135,6 +135,7 @@ const Rule kRules[] = {
     {Part::terminal, "Quest: Captive Dungeon", quest<92>},
     {Part::terminal, "Save Keeper", always},
     {Part::terminal, "Shop Keeper", always},
+    {Part::terminal, "Platinum Vault", always},
     {Part::central, "Save Keeper", always},
     {Part::central, "Bank Keeper", always},
     {Part::central, "Digi-Lab", always},

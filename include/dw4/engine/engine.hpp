@@ -463,6 +463,15 @@ struct Cheats {
 // else is rebuilt by the load). With the controller input of every step since
 // then it reproduces the session exactly: save states restore it into a new
 // engine and replay the steps.
+// A visit to this fork's own dungeon, the Platinum Vault (platinum_vault.hpp).
+struct VaultState {
+    bool active{};
+    std::map<std::int32_t, std::uint8_t> story; // the story's values of the flags the floor uses
+    std::int32_t flinch_hp{};                   // the King's HP at his last flinch
+    std::int32_t calls{};                       // how often he has called for help
+    std::int32_t wins{};                        // of this visit: the reward comes once
+};
+
 struct StageSnapshot {
     bool extra_forms_enabled{};
     std::string stage;
@@ -502,6 +511,7 @@ struct StageSnapshot {
     // only by a restored state of version 47 or older, whose recorded presses
     // bought there; a stage load clears it. Snapshot 48, behind classic_keeper.
     bool classic_xdata{};
+    VaultState vault; // snapshot 51
 };
 
 // Save state files: a snapshot as bytes and back (throws on damaged or
@@ -1369,6 +1379,9 @@ public:
 
     // Global game state used by the script bindings.
     std::map<std::int32_t, std::uint8_t>& flags() { return flags_; }
+    // This fork's own dungeon (platinum_vault.hpp): what the visit keeps.
+    VaultState& vault() { return vault_; }
+    const VaultState& vault() const { return vault_; }
     // FLGisOn without making the entry.
     bool flag_on(std::int32_t flag) const {
         const auto found = flags_.find(flag);
@@ -1661,6 +1674,7 @@ private:
     std::vector<PortEvent> port_events_;
     std::vector<std::string> port_boss_scripts_;
     std::map<std::int32_t, std::uint8_t> flags_;
+    VaultState vault_;
     std::map<std::int32_t, std::int32_t> counters_;
     std::vector<DiagnosticCounter> notes_;
     std::vector<ModelScriptContext> model_contexts_;

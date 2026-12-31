@@ -324,6 +324,9 @@ struct RenderState {
     bool color_write = true;
     bool vertex_blend{};
     const FormImage* form_image{};
+    // Presentation only (game/vault_looks.hpp): 1 the texture as polished
+    // silver, 2 the vertex colours as polished metal, 0 as the game draws it.
+    std::int32_t metal{};
 };
 
 struct DrawItem {

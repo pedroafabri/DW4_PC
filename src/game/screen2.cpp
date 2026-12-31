@@ -8,6 +8,7 @@
 #include "overhead_labels.hpp"
 #include "presence_data.hpp"
 
+#include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/engine.hpp"
 #include "dw4/engine/managers.hpp"
 
@@ -33,7 +34,7 @@ Screen2Status screen2_status(engine::Engine& engine, const OverheadLabels& label
     status.loading = engine.loading();
     status.game = sys && !stage.empty() && !is_menu_stage(stage);
     if (!status.game) return status;
-    if (const auto* area = find_area(stage)) status.area = area_display_name(*area);
+    if (const auto* area = find_area(stage)) status.area = engine.vault().active ? engine::platinum_vault::kTitle : area_display_name(*area);
     status.difficulty = difficulty_name(sys->difficulty);
     for (int slot = 0; slot < 4; ++slot) {
         const auto& player = sys->players[std::size_t(slot)];

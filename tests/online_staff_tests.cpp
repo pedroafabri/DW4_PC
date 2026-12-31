@@ -167,7 +167,7 @@ void staff_bytes() {
     // before the pads, so only the older layout can be shortened to 44.
     const auto from48 = decode_snapshot(v48);
     const auto v49 = encode_snapshot_as(s, 49);
-    check(v49.size() == v48.size() + 1 && bytes.size() == v49.size() + 3 && back.cheats.play_rules == play_rule::kOnline &&
+    check(v49.size() == v48.size() + 1 && encode_snapshot_as(s, 50).size() == v49.size() + 3 && back.cheats.play_rules == play_rule::kOnline &&
               from48.cheats.play_rules == 0 && from48.online.staff == s.online.staff,
           "the play byte in 49 leaves the 48 staff state intact");
     auto old = v48;

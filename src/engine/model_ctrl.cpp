@@ -1,3 +1,4 @@
+#include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/managers.hpp"
 #include "dw4/engine/fight_rules.hpp"
 #include "dw4/engine/lobby_travel.hpp"
@@ -2344,11 +2345,12 @@ void ModelCtrlManager::update_hitboxes(Engine& engine, ModelRam& ram) {
 void ModelCtrlManager::fire_hitbox(Engine& engine, ModelRam& ram, const ModelRam::Hitbox& box) {
     if (!ram.node) return;
     const auto& m = ram.node->matrix;
-    const Vec3f o = box.offset;
+    const float size = platinum_vault::scale(ram);
+    const Vec3f o{box.offset.x * size, box.offset.y * size, box.offset.z * size};
     const Vec3f center{o.x * m(0, 0) + o.y * m(1, 0) + o.z * m(2, 0) + m(3, 0),
                        o.x * m(0, 1) + o.y * m(1, 1) + o.z * m(2, 1) + m(3, 1),
                        o.x * m(0, 2) + o.y * m(1, 2) + o.z * m(2, 2) + m(3, 2)};
-    const Vec3f half{box.size.x * 0.5f, box.size.y * 0.5f, box.size.z * 0.5f};
+    const Vec3f half{box.size.x * 0.5f * size, box.size.y * 0.5f * size, box.size.z * 0.5f * size};
     const int group = box.kind / 10000;
     int mode = 0;
     if (group == 0) mode = box.kind < 1000 ? 0 : 2;
@@ -2997,8 +2999,9 @@ bool ModelCtrlManager::hit_check(Engine& engine, ModelRam& ram, Packet& packet) 
         // 80307EAC (from 8030E6A4): the root matrix moves only the box centre
         // (80122D04 on the box, then its centre); the authored half extents
         // are put back around it, so turning or scaling does not grow it.
-        const Vec3f c{(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f};
-        const Vec3f half{(hi.x - lo.x) * 0.5f, (hi.y - lo.y) * 0.5f, (hi.z - lo.z) * 0.5f};
+        const float size = platinum_vault::scale(ram) * 0.5f; // (the vault's King is larger)
+        const Vec3f c{(lo.x + hi.x) * size, (lo.y + hi.y) * size, (lo.z + hi.z) * size};
+        const Vec3f half{(hi.x - lo.x) * size, (hi.y - lo.y) * size, (hi.z - lo.z) * size};
         const Vec3f w{c.x * m(0, 0) + c.y * m(1, 0) + c.z * m(2, 0) + m(3, 0),
                       c.x * m(0, 1) + c.y * m(1, 1) + c.z * m(2, 1) + m(3, 1),
                       c.x * m(0, 2) + c.y * m(1, 2) + c.z * m(2, 2) + m(3, 2)};

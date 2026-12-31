@@ -312,7 +312,8 @@ dw4_game.exe --data GAME --stage stagml11 --smoke-test 600 --screenshot lobby.bm
   `<frame>_<stage>.mem`, which `--load-state` reads back;
   `DW4_CHEATS_FROM_ENV=1` replaces the state's test cheats by the
   environment's from the loaded frame on, and `DW4_LEVEL_ON_LOAD=n` /
-  `DW4_DISKS_ON_LOAD=record:count,...` set player 1's level and disk counts on
+  `DW4_DISKS_ON_LOAD=record:count,...` / `DW4_DEVICES_ON_LOAD=type:record:value[:mods],...`
+  set player 1's level and disk counts and add items (put on) on
   the loaded state, to try a later stage at the level and with the supplies a
   no-cheat run would bring there).
 
@@ -796,6 +797,24 @@ at the arrival number `hole::kSavePoint`, and `SaveCtrl` leaves it through
 shuffled twice. The Shop Keeper's *Item Storage* and *Bit Bank* are SUBWND
 programs 15 and 16, the same window opened at one page (`make_bank_window`).
 ctest `first_changes` and `security_hole` hold them.
+
+Since 1.3.0 (snapshot 51, LAN 1057): `pick_item` calls `roll_item_device`, the
+original's roll of +N and Mods, again for every other player's copy of a find.
+`map_found`
+(`map_placement.hpp`) keeps the minimap away from a floor whose
+`n_recorderdng` has not made its `j_map*` model yet.
+
+The Platinum Vault (`platinum_vault.hpp`) is `dng102b3` entered at the player
+point `kEntry`. `stage_changes` puts the story's flags of the floor aside for
+the visit (`Engine::vault`, in the snapshot and the tick state). Enemy rows
+from 1000 on are virtual (`enemy_cell`: a Sukamon row of the disc with columns
+of its own), `wave` replaces the generators' records and counts, `script` takes
+over the boss mat, the King's defeat and the two mats that lead elsewhere. The
+King's size is `scale`: the drawn matrix, his body boxes and his hit boxes.
+`vault_looks.cpp` draws the silver (`RenderState::metal`), the crown and the
+shackles. To play it alone in a test run, send `PLAYERPOINT SETGENERATEPOS
+I<77>` and `STAGECTL NEXTSTAGE dng102b3`; `SEEK n explore:matz02` then fights
+through it. ctest `platinum_vault_*`.
 
 ### Next LV in the HUD
 

@@ -98,7 +98,7 @@ struct GlRenderer::Impl {
     int u_fog{}, u_fog_color{}, u_fog_range{}, u_skinned{}, u_palette{}, u_tex_matrix{};
     int u_shadow_matrix{}, u_shadow_tex{}, u_shadow_pass{};
     int u_texgen{}, u_pixel_center{}, u_normal{};
-    int u_id_mode{}, u_id{}, u_lod_bias{};
+    int u_id_mode{}, u_id{}, u_lod_bias{}, u_metal{};
     int u_depth_clamp{}, u_palette_tex{};
     PFNGLUNIFORM2FPROC Uniform2f{};
     PFNGLTEXSTORAGE2DPROC TexStorage2D{}; // GL 4.2 / ARB_texture_storage (null without)
@@ -286,6 +286,8 @@ uniform vec4 u_diffuse;
 uniform mat4 u_shadow_matrix;
 uniform vec2 u_pixel_center;
 uniform int u_depth_clamp;
+uniform int u_metal;
+out vec3 v_normal;
 out vec4 v_color;
 out vec2 v_uv;
 out float v_depth;
@@ -353,6 +355,7 @@ void main() {
         base = vec4(clamp(lit, 0.0, 1.0) * material.rgb, material.a);
     }
     v_color = base;
+    v_normal = u_metal != 0 ? normalize(mat3(u_view) * (mat3(u_model) * normal)) : vec3(0.0, 0.0, 1.0);
     if (u_texgen == 2) {
         // igTextureCoordSourceAttr source 2 (800FCEA8 case 2): GX texgen
         // from the normal through the modelview rotation (translation 0),
@@ -368,6 +371,7 @@ void main() {
 )";
 const char* kFragment = R"(#version 330 core
 in vec4 v_color;
+in vec3 v_normal;
 in vec2 v_uv;
 in float v_depth;
 in vec4 v_shadow;
@@ -387,6 +391,7 @@ uniform int u_alpha_func;
 uniform float u_alpha_ref;
 uniform int u_id_mode;
 uniform vec4 u_id;
+uniform int u_metal;
 out vec4 o_color;
 void main() {
     // Receiver pass (801FE190): the light's map is the multiplier (white
@@ -418,6 +423,17 @@ void main() {
     // Shadow map pass: casters in the _shadowColor grey (u_modulate) on the
     // white map. An imported cutout used its texture only for alpha above.
     if (u_shadow_pass != 0) { o_color = vec4(u_modulate.rgb, 1.0); return; }
+    // The Platinum Vault's metal (vault_looks.hpp): a bright sky, a dark
+    // horizon and a pale ground mirrored by the normal, over the texture's
+    // brightness (1: silver) or the vertex colour (2).
+    if (u_metal != 0) {
+        vec3 n = normalize(v_normal);
+        float light = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+        float sky = smoothstep(-0.05, 0.6, n.y) * 0.75 + smoothstep(0.1, -0.7, n.y) * 0.35;
+        float glint = pow(max(dot(n, normalize(vec3(0.35, 0.65, 0.68))), 0.0), 24.0);
+        vec3 body = u_metal == 1 ? vec3(0.80, 0.86, 0.96) * smoothstep(0.02, 0.62, light) : c.rgb;
+        c.rgb = clamp(body * (0.45 + 0.75 * sky) + vec3(glint * 0.55 * smoothstep(0.05, 0.3, light)), 0.0, 1.0);
+    }
     if (u_fog != 0) {
         float f = clamp((u_fog_range.y - v_depth) / max(u_fog_range.y - u_fog_range.x, 0.001), 0.0, 1.0);
         c.rgb = mix(u_fog_color.rgb, c.rgb, f);
@@ -841,7 +857,7 @@ void GlRenderer::create_objects() {
     U(model) U(view) U(proj) U(color) U(modulate) U(use_vcol) U(use_tex) U(alpha_func) U(alpha_ref)
     U(lighting) U(light_dir) U(light_col) U(light_count) U(diffuse) U(tex) U(light_ambient)
     U(fog) U(fog_color) U(fog_range) U(skinned) U(palette) U(tex_matrix)
-    U(shadow_matrix) U(shadow_tex) U(shadow_pass) U(texgen) U(pixel_center) U(normal) U(id_mode) U(id) U(lod_bias) U(depth_clamp) U(palette_tex)
+    U(shadow_matrix) U(shadow_tex) U(shadow_pass) U(texgen) U(pixel_center) U(normal) U(id_mode) U(id) U(metal) U(lod_bias) U(depth_clamp) U(palette_tex)
 #undef U
     const auto driver_text = [](GLenum name) {
         const auto* text = reinterpret_cast<const char*>(glGetString(name));
@@ -2745,6 +2761,7 @@ void GlRenderer::render(const std::vector<engine::DrawItem>& items, const engine
         gl.UniformMatrix4fv(gl.u_tex_matrix, 1, GL_FALSE, tex_matrix.m.data());
         const int texgen = s.texcoord_source == 2 && m->has_normals ? 2 : 0;
         gl.Uniform1i(gl.u_texgen, texgen);
+        gl.Uniform1i(gl.u_metal, m->has_normals ? s.metal : 0);
         if (item.palette && !item.palette->empty()) {
             gl.upload_palette(*item.palette);
             gl.Uniform1i(gl.u_skinned, 1);

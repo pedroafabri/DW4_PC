@@ -243,6 +243,8 @@ void scenes(const std::filesystem::path& data) {
         check(shot.view.has_value() == shot.built, "the floor is built for a picture with a map only");
         return shot.built;
     };
+    check(!map_found(engine) && !shown(), "no map before the floor's recorder was read");
+    world.send("MODELCTRL", "j_map101b1", 0, "GENERATE", {"SQ_OPEN"}); // (as its hit script does)
     check(shown(), "a map while the players walk");
     for (const char* layer : {"WN00", "WN01"}) {
         world.send("LAYERCTL", {}, -1, "SWITCH", {layer, "CLR"});

@@ -114,6 +114,8 @@ struct PortEvent {
         // slot wanted to leave the area while somebody was too far away (LAN,
         // Engine::party_together).
         party_apart,
+        // slot got a reward of the Platinum Vault. text: "P1: name", as the game's own text.
+        vault_reward,
     };
     Kind kind{};
     std::int32_t slot = -1;

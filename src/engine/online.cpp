@@ -157,7 +157,7 @@ const std::vector<std::string_view>& online_forbidden_env() {
         "DW4_FIXED_RANDOM", "DW4_CLOCK_FILE", "DW4_DISC_CLOCK", "DW4_AX_PHASE",
         // test characters and their values
         "DW4_LEVEL", "DW4_BITS", "DW4_DEVICES", "DW4_DISKS", "DW4_FORMS", "DW4_XDATA", "DW4_FLAG_FOLDER",
-        "DW4_CARD_RECORD", "DW4_LEVEL_ON_LOAD", "DW4_DISKS_ON_LOAD", "DW4_BOXES",
+        "DW4_CARD_RECORD", "DW4_LEVEL_ON_LOAD", "DW4_DISKS_ON_LOAD", "DW4_DEVICES_ON_LOAD", "DW4_BOXES",
         // test run starts
         "DW4_COUNTERS", "DW4_DIFFICULTY", "DW4_ENTRY", "DW4_PLAYERS", "DW4_WEAPON",
         // the randomizer, load timing, data and cards (the room's settings decide them online)

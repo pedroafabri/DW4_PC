@@ -9,6 +9,7 @@
 // out of run() in their order, nothing else changed).
 
 #include "crown_icons.hpp"
+#include "vault_looks.hpp"
 #include "dev_present.hpp"
 #include "gl_renderer.hpp"
 #include "hud_charge_bar.hpp"
@@ -322,6 +323,7 @@ struct HostView {
     WeaponPreview weapon_preview; // the panel with the selected weapon's 3D model
     LexiconPictures lexicon_pictures; // the Digimon Lexicon's small and turning figures
     CrownIcons crowns; // the crowns beside crowned enemies
+    VaultLooks vault_looks; // the Platinum Vault's silver, crown and shackles
     GlobalMap minimap;
     GameUpdates updates;
     // Smooth motion draws between the previous step and this one.

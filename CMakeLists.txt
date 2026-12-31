@@ -3,7 +3,7 @@ project(DW4_PC VERSION 0.58.0 LANGUAGES C CXX)
 # The release number (docs/RELEASE.md): the tag v<release>, the packages and the notes docs/changelog/<release>.txt.
 # The game's own version above is what the online server and LAN compare; the updater compares this one with the newest
 # tag on GitHub. scripts/release.ps1 reads both lines.
-set(DW4_PC_RELEASE "1.2.0")
+set(DW4_PC_RELEASE "1.3.0")
 if(NOT DW4_PC_RELEASE MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
   message(FATAL_ERROR "DW4_PC_RELEASE must be x.y.z: ${DW4_PC_RELEASE}")
 endif()
@@ -58,7 +58,7 @@ add_library(dw4_engine src/engine/math.cpp src/engine/gekko_math.cpp src/engine/
   src/engine/engine.cpp src/engine/lua_host.cpp src/engine/managers_core.cpp src/engine/model_ctrl.cpp
   src/engine/actor.cpp src/engine/collision.cpp src/engine/ui.cpp src/engine/text_l10n.cpp src/engine/title.cpp src/engine/load_intf.cpp
   src/engine/mat_ctrl.cpp src/engine/generater.cpp src/engine/enemy_watch.cpp src/engine/randomizer.cpp src/engine/randomizer_loot.cpp src/engine/combat.cpp src/engine/status.cpp src/engine/save_game.cpp src/engine/save_util.cpp src/engine/save_menu.cpp src/engine/menu_text.cpp src/engine/shadow.cpp src/engine/particles.cpp src/engine/water.cpp src/engine/change_pos.cpp
-  src/engine/hud.cpp src/engine/items.cpp src/engine/panel.cpp src/engine/weapon_fusion.cpp src/engine/loot_box.cpp
+  src/engine/hud.cpp src/engine/platinum_vault.cpp src/engine/items.cpp src/engine/panel.cpp src/engine/weapon_fusion.cpp src/engine/loot_box.cpp
   src/engine/subwnd.cpp src/engine/subwnd_folder.cpp src/engine/subwnd_skill.cpp
   src/engine/subwnd_shop.cpp src/engine/save_state.cpp src/engine/port_events.cpp src/engine/online.cpp
   src/engine/online_cameras.cpp src/engine/online_exits.cpp src/engine/online_scenes.cpp src/engine/online_story.cpp src/engine/sound_origins.cpp
@@ -748,7 +748,7 @@ if(DW4_BUILD_APP)
     src/game/online_achievements.cpp src/game/host_view.cpp src/game/online_prompt_ui.cpp src/game/lan_page.cpp
     src/game/game_font.cpp src/game/hud_next_level.cpp src/game/weapon_preview.cpp src/game/turning_figure.cpp src/game/chat_overlay.cpp src/game/idle_tracker.cpp
     src/game/map_markers.cpp src/game/map_floor.cpp src/game/global_map.cpp src/game/game_updates.cpp)
-  target_sources(dw4_game PRIVATE src/game/extra_form_view.cpp src/game/form_portrait.cpp src/game/form_file.cpp src/game/crown_icons.cpp)
+  target_sources(dw4_game PRIVATE src/game/extra_form_view.cpp src/game/form_portrait.cpp src/game/form_file.cpp src/game/crown_icons.cpp src/game/vault_looks.cpp)
   include(cmake/kuzuhamon.cmake)
   target_compile_definitions(dw4_game PRIVATE DW4_RELEASE_VERSION="${DW4_PC_RELEASE}")
   if(WIN32)
@@ -936,6 +936,14 @@ if(DW4_BUILD_APP)
     target_include_directories(dw4_first_changes_tests PRIVATE src/game)
     target_link_libraries(dw4_first_changes_tests PRIVATE dw4_engine SDL3::SDL3)
     add_test(NAME first_changes COMMAND dw4_first_changes_tests "${DW4_TEST_DATA}")
+    # This fork's 1.3.0: the Platinum Vault, the finds' attributes and the
+    # dungeon maps (one test per section: they load many stages).
+    add_executable(dw4_platinum_vault_tests tests/platinum_vault_tests.cpp)
+    target_include_directories(dw4_platinum_vault_tests PRIVATE src/game)
+    target_link_libraries(dw4_platinum_vault_tests PRIVATE dw4_engine SDL3::SDL3)
+    foreach(part items maps state normal hard veryhard)
+      add_test(NAME platinum_vault_${part} COMMAND dw4_platinum_vault_tests "${DW4_TEST_DATA}" ${part})
+    endforeach()
     # This fork's LAN games (1.2.0): a camera for every player, areas left together, a lobby trip for one.
     add_executable(dw4_lan_cameras_tests tests/lan_cameras_tests.cpp)
     target_include_directories(dw4_lan_cameras_tests PRIVATE src/game)

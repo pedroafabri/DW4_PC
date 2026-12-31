@@ -14,6 +14,7 @@
 #include "switch2_pro.hpp"
 #include "texture_pack.hpp"
 
+#include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/lobby_travel.hpp"
 
 #include <SDL3/SDL_hidapi.h>
@@ -847,6 +848,7 @@ PictureMade make_picture(HostView& view, engine::Engine& engine, int steps, bool
     make_party_panes(view, engine, overrides);
     engine.render(picture.items, picture.camera, picture.clear, &picture.shadow, overrides);
     view.crowns.add(engine, picture.items, picture.camera);
+    view.vault_looks.add(engine, picture.items);
     if (view.extra_forms) view.extra_forms->replace(engine, picture.items, picture.shadow);
     dev_hide(view.dev, picture.items, picture.shadow);
     picture.items_current = true;
@@ -1224,7 +1226,27 @@ static float tag_scale(const HostView& view, const PresentedScene& scene) {
     return std::max(float(scene.height) / scene.tag_view.scale_y / 960.0f * float(view.settings.label_scale) / 100.0f, 0.5f);
 }
 
+// The Platinum Vault's names on its floor's loading card.
+static void draw_vault_card(HostView& view, const PresentedScene& scene) {
+    if (!view.vault_looks.card()) return;
+    const auto box = hud_frame(scene).screen;
+    ImFont* font = view.tag_font ? view.tag_font : ImGui::GetFont();
+    auto* list = ImGui::GetBackgroundDrawList();
+    const float unit = box.height() / 480.0f;
+    const auto write = [&](const std::string& text, float x, float y, float size, bool right) {
+        const float pixels = size * unit;
+        if (right) x -= font->CalcTextSizeA(pixels, FLT_MAX, 0.0f, text.c_str()).x / unit;
+        const ImVec2 at{box.left + x * unit, box.top + y * unit};
+        for (const auto& [dx, dy] : {std::pair{-1.0f, 0.0f}, std::pair{1.0f, 0.0f}, std::pair{0.0f, -1.0f}, std::pair{0.0f, 1.0f}, std::pair{1.5f, 1.5f}})
+            list->AddText(font, pixels, ImVec2(at.x + dx * unit, at.y + dy * unit), IM_COL32(12, 40, 70, 255), text.c_str());
+        list->AddText(font, pixels, at, IM_COL32(235, 244, 255, 255), text.c_str());
+    };
+    write(engine::platinum_vault::kTitle, 40, 119, 34, false);
+    write("Level " + std::to_string(engine::platinum_vault::kLevel) + "+", 596, 328, 28, true);
+}
+
 void draw_tags(HostView& view, const PresentedScene& scene) {
+    draw_vault_card(view, scene);
     // (Under the tags.)
     draw_combat_marks(ImGui::GetBackgroundDrawList(), scene.enemy_bars, scene.aim_beams, scene.tag_view,
                       float(scene.height) / std::max(scene.tag_view.scale_y, 1e-3f) / 960.0f);

@@ -358,8 +358,22 @@ void shared(const std::filesystem::path& data) {
     drop("g_000weapon", 3, 25);
     take();
     check(rig.player(0).devices.size() == had[0] + 1 && rig.player(2).devices.size() == had[2] + 1, "a weapon for the others");
-    if (rig.player(0).devices.size() > had[0] && !rig.player(1).bank_devices.empty())
-        check(rig.player(1).bank_devices.back().pack() == rig.player(0).devices.back().pack(), "the very same one, in the bank of the one with a full folder");
+    if (rig.player(0).devices.size() > had[0] && !rig.player(1).bank_devices.empty()) {
+        const auto &own = rig.player(0).devices.back(), &banked = rig.player(1).bank_devices.back(), &third = rig.player(2).devices.back();
+        check(banked.type == own.type && banked.record == own.record, "the same item, in the bank of the one with a full folder");
+        // Since 1.3.0 everybody's own roll of +N and Mods, the original's (at
+        // level 300 one in four has a +N; at level 1 next to none).
+        rig.player(0).stats.level = 300;
+        rig.player(0).stats.exp = GameSystem::level_start_exp(300);
+        std::set<std::uint32_t> words{own.pack(), banked.pack(), third.pack()};
+        for (int i = 0; i < 8 && words.size() < 2; ++i) {
+            drop("g_000weapon", 3, 25);
+            take();
+            words.insert(rig.player(0).devices.back().pack());
+            words.insert(rig.player(2).devices.back().pack());
+        }
+        check(words.size() > 1, "each with attributes of its own");
+    }
     else check(false, "the full folder's copy is in the bank");
 }
 

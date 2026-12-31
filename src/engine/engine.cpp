@@ -6,6 +6,7 @@
 #include "playable_forms.hpp"
 #include "dw4/engine/online_membership.hpp"
 #include "dw4/engine/gate_keeper.hpp"
+#include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/shop_keeper.hpp"
 
 #include "dw4/engine/managers.hpp"
@@ -772,6 +773,7 @@ void Engine::begin_stage_load(const StageSnapshot* restoring) {
     const std::string next = pending_stage_;
     pending_stage_.clear();
     log("stage change -> " + next);
+    if (!restoring) platinum_vault::stage_changes(*this, next);
     // This is the first update after the application loop's module reload
     // (Engine::step, loader_teardown_cost): its world clock sample came late
     // by the reload's fraction of a field, the next one is on time again.
@@ -862,6 +864,7 @@ void Engine::begin_stage_load(const StageSnapshot* restoring) {
     snapshot.clock_lateness = applied_lateness_;
     snapshot.frame = frame_;
     snapshot.flags = flags_;
+    snapshot.vault = vault_;
     snapshot.counters = counters_;
     snapshot.pad_input_enabled = pad_input_enabled_;
     snapshot.cheats = cheats_;
@@ -922,6 +925,7 @@ void Engine::restore(const StageSnapshot& snapshot, std::uint8_t authorized_kuzu
     clock_lateness_ = 0;
     world_delta_ = frame_delta(); // the field that step added (no stage is active in it)
     flags_ = snapshot.flags;
+    vault_ = snapshot.vault;
     counters_ = snapshot.counters;
     pad_input_enabled_ = snapshot.pad_input_enabled;
     cheats_ = snapshot.cheats;
@@ -1982,6 +1986,7 @@ void Engine::loader_update() {
         run_script("start.lua");
         gate_keeper::place(*this);
         shop_keeper::place(*this);
+        platinum_vault::place(*this);
         loader_cost_ += loader_start_cost();
         if (trace_loader())
             if (auto* models = get<ModelCtrlManager>()) {
@@ -2277,6 +2282,7 @@ void Engine::update_managers() {
         if (!m->scheduled_at_registration() &&
             std::none_of(schedule_run_.begin(), schedule_run_.end(), [&](const Scheduled& e) { return e.manager == m.get(); }))
             m->update(*this);
+    platinum_vault::update(*this);
     if (sound) sound->server_tick(*this);
     if (sound) sound->update_movie_player(*this);
 }

@@ -28,6 +28,7 @@ struct Talk {
     std::string model;
     int npc;
     int player;
+    std::string name{}; // over the window (empty: the stage's own "Digi-Elf")
     std::unique_ptr<DemoWork> work = std::make_unique<DemoWork>();
 
     DemoRecord& set(std::string category, std::optional<std::string> name, int index, std::string command,
@@ -60,7 +61,7 @@ struct Talk {
         set("MODELCTRL", "i_talkwn", 0, "GENERATE", "SQ_OPENL");
         set("MODELCTRL", model + "ic", 0, "GENERATE", "SQ_OPENL");
         set("TEXTCTL", std::nullopt, -1, "COLOR", "TALKFONT03/font00/V<0.9,0.9,0.47>");
-        set("TEXTCTL", std::nullopt, -1, "TEXTSET", "TALKFONT03/font00/I<36>"); // (this stage's own "Digi-Elf")
+        set("TEXTCTL", std::nullopt, -1, "TEXTSET", name.empty() ? std::string("TALKFONT03/font00/I<36>") : "TALKFONT03/font00/" + name); // (this stage's own "Digi-Elf")
         until_true("MODELCTRL", "i_talkwn", 0, "ISRUN");
         until_true("MODELCTRL", "i_talkwn", 0, "ISSEQNAME", "SQ_OPENL");
         while_true("MODELCTRL", "i_talkwn", 0, "ISSEQNAME", "SQ_OPENL");

@@ -5,6 +5,7 @@
 #include "dw4/engine/managers.hpp"
 #include "dw4/engine/fight_rules.hpp"
 #include "dw4/engine/gate_keeper.hpp"
+#include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/shop_keeper.hpp"
 #include "keeper_talk.hpp"
 #include "playable_forms.hpp"
@@ -133,6 +134,11 @@ bool Engine::run_script(std::string_view name) {
         const auto talker = lua_->get_global("g_messPlayerNo");
         const int player = talker.type() == Lua4Type::Number ? sim::to_i32(talker.as_number()) : 0;
         if (gate_keeper::talk(*this, name, player) || shop_keeper::talk(*this, name, player)) return true;
+    }
+    // This fork's own dungeon and the Agumon who opens it.
+    if (platinum_vault::active(*this) || name == "n_agumon_02.lua") {
+        const auto talker = lua_->get_global("g_messPlayerNo");
+        if (platinum_vault::script(*this, name, talker.type() == Lua4Type::Number ? int(sim::to_i32(talker.as_number())) : 0)) return true;
     }
     // LAN with the players' own cameras: a keeper whose service is another
     // stage waits until everybody is there.
@@ -590,6 +596,7 @@ std::vector<Lua4Value> Engine::lua_call(const Lua4HostCall& call) {
             return {};
         }
         if (context) {
+            if (!platinum_vault::takes_sequence(*this, context->name, context->index, opt_string(arg(0)).value_or(""))) return {};
             Packet packet;
             messenger().send(*this, "MODELCTRL", context->name, context->index, opt_string(arg(0)).value_or(""), packet);
         }

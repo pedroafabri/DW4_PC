@@ -1,3 +1,4 @@
+#include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/managers.hpp"
 #include "dw4/engine/save_menu.hpp"
 #include "menu_text.hpp"
@@ -179,6 +180,9 @@ void DatabaseManager::add_info(Engine& engine, const ObjectView& info) {
 }
 
 std::string DatabaseManager::text(std::string_view table, int row, std::string_view column) const {
+    // (This fork's own enemies stand behind the disc's rows.)
+    if (table == "enemy")
+        if (const auto own = platinum_vault::enemy_cell(row, column)) row = own->row;
     const auto found = tables_.find(table);
     if (found == tables_.end() || row < 0) return {};
     const auto names = found->second.list(12);
@@ -192,6 +196,11 @@ std::string DatabaseManager::text(std::string_view table, int row, std::string_v
 }
 
 std::optional<std::int32_t> DatabaseManager::number(std::string_view table, int row, std::string_view column) const {
+    if (table == "enemy")
+        if (const auto own = platinum_vault::enemy_cell(row, column)) {
+            if (own->value) return own->value;
+            row = own->row;
+        }
     const auto found = tables_.find(table);
     if (found == tables_.end() || row < 0) return std::nullopt;
     // beDataBase column/data pairs: char, short, int (float skipped), bool.

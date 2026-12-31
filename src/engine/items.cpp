@@ -496,7 +496,10 @@ bool ModelCtrlManager::pick_item(Engine& engine, ModelRam& ram, int player) {
                 }
                 ++count;
             } else {
-                const int destination = GameSystem::store_device(other, ram.item_device, true);
+                // The same item, but everybody's copy has its own +N and Mods: the
+                // original's roll, once more.
+                const auto copy = roll_item_device(ram.item_table, ram.item_record, std::max(1, sys->players[0].stats.fight_level()));
+                const int destination = GameSystem::store_device(other, copy, true);
                 if (!destination) {
                     full(1);
                     continue;

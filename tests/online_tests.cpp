@@ -165,7 +165,7 @@ GameSystem::PlayerSlot sample_player(const char* digimon, int level) {
 }
 
 void snapshot_bytes() {
-    check(snapshot_version() == 50 && tick_state_version() == 50001, "snapshot version 50, the tick state's with it");
+    check(snapshot_version() == 51 && tick_state_version() == 51001, "snapshot version 51, the tick state's with it");
     StageSnapshot s;
     s.stage = "dng101b1";
     s.frame = 4711;
@@ -256,8 +256,8 @@ void snapshot_bytes() {
         // one more without classic_xdata. Its blue is today's for weapons,
         // bound to the level.
         const auto v47 = encode_snapshot_as(s, 47);
-        // (48 also has the level sync: the order and every slot's cap. 49 also has the trip and equipment data.)
-        check(v46.size() + 8 == v47.size() && v47.size() + 16 + 1 + kOrderBytes + 4 * kCapBytes + kRuleBytes + kRunBytes == bytes.size() &&
+        // (48 also has the level sync: the order and every slot's cap. 49 also has the trip and equipment data. 51, this fork's, is not counted.)
+        check(v46.size() + 8 == v47.size() && v47.size() + 16 + 1 + kOrderBytes + 4 * kCapBytes + kRuleBytes + kRunBytes == encode_snapshot_as(s, 50).size() &&
                   decode_snapshot(v47).online.bonus == BonusRates{},
               "a 47 state without an event");
         // A 47 state (0.2.9, 0.2.10) replays its purchases at the X-Data
@@ -361,7 +361,7 @@ void snapshot_bytes() {
         const auto v48 = encode_snapshot_as(ruled, 48);
         const auto from48 = decode_snapshot(v48);
         const auto* system48 = static_cast<const GameSystem*>(from48.system.get());
-        check(v48.size() + kRuleBytes + kRunBytes == bytes.size() && from48.cheats.play_rules == 0 && !from48.classic_xdata &&
+        check(v48.size() + kRuleBytes + kRunBytes == encode_snapshot_as(ruled, 50).size() && from48.cheats.play_rules == 0 && !from48.classic_xdata &&
                   system48 && std::all_of(system48->players.begin(), system48->players.end(), [](const auto& p) {
                       return p.hp_rest == 0 && p.mp_rest == 0 && p.stowed_bits == 0 && !p.stow_if_redirected && !p.form_sets_on &&
                              p.form_sets == gear::FormSets{};

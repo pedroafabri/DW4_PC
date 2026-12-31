@@ -7,6 +7,7 @@
 // four. The keepers' positions are the start scripts' GENERATE lines.
 #include "dw4/engine/lobby_travel.hpp"
 #include "dw4/engine/gate_keeper.hpp"
+#include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/shop_keeper.hpp"
 #include "dw4/engine/security_hole.hpp"
 
@@ -81,7 +82,7 @@ bool emergency_gate(const Engine& engine) {
 // ---- The places. An id stands in state files: never reuse one. The first
 // spot faces the keeper (or the gate); the others stand behind, or beside
 // where the ground is wide enough.
-constexpr std::array<Place, 29> kPlaces{{
+constexpr std::array<Place, 30> kPlaces{{
     {0, Part::terminal, "Outside World Gate", {{{{8, 20, -78}, 180}, {{14, 20, -78}, 180}, {{20, 20, -79}, 180}, {{26, 20, -81}, 180}}}, always},
     {1, Part::terminal, "Commander Room Gate", {{{{8, 20, -3}, 0}, {{2, 20, -2}, 0}, {{14, 20, -2}, 0}, {{20, 20, -2}, 0}}},
      [](const Engine& e) { return !e.flag_on(kRoomShut); }},
@@ -103,6 +104,8 @@ constexpr std::array<Place, 29> kPlaces{{
     {gate_keeper::kPlace, Part::terminal, "Save Keeper", {{{{53, 10, -80}, 180}, {{53, 10, -74}, 180}, {{53, 10, -68}, 180}, {{53, 10, -62}, 180}}},
      [](const Engine& e) { return !e.online().enabled; }},
     {shop_keeper::kPlace, Part::terminal, "Shop Keeper", {{{{67, 10, -80}, 180}, {{67, 10, -74}, 180}, {{67, 10, -68}, 180}, {{67, 10, -62}, 180}}},
+     [](const Engine& e) { return !e.online().enabled; }},
+    {platinum_vault::kPlace, Part::terminal, "Platinum Vault", {{{{81, 10, -80}, 180}, {{81, 10, -74}, 180}, {{81, 10, -68}, 180}, {{81, 10, -62}, 180}}},
      [](const Engine& e) { return !e.online().enabled; }},
 
     {20, Part::central, "Save Keeper", {{{{-120, 40, -40}, -90}, {{-114, 40, -40}, -90}, {{-108, 40, -40}, -90}, {{-102, 40, -40}, -90}}}, always},
