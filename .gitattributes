@@ -25,5 +25,7 @@
 # notes: the same bytes in every checkout, because contract.sha256 and the server's pin.txt name their SHA-256.
 /data/online/* text eol=lf
 /docs/changelog/*.txt text eol=lf
+# The models compiled into the program: the same bytes in every checkout.
+/data/models/** -text
 # The program's icon (tools/icon/make_icon.py writes it): bytes, never text.
 *.ico binary

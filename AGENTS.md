@@ -87,7 +87,10 @@ Use the current repository checkout. Preserve user changes and keep generated
 builds in ignored build/ or dist/. Original game data is supplied outside this
 repository through --data; do not commit game binaries, textures, archive
 payloads or generated disassembly. Source code and synthetic fixtures are the
-public deliverables. Record source provenance when adapting reference work.
+public deliverables. The one exception, by decision of this fork's owner: the 3D
+models (and their pictures) the owner supplies are committed in data/models/<name>/
+and compiled into the program (src/game/res/monster_models.rc), never added to the
+package as files. Record source provenance when adapting reference work.
 
 Core code must not depend on SDL or ImGui. Validate file ranges before reads,
 bound allocation sizes, use explicit byte order and widths, and keep guest

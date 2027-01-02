@@ -863,9 +863,10 @@ does: Goburimon for ToyAgumon's body, Sukamon's stage for the fireball
 `ember_crypt_*`.
 
 How the two look is `monster_models.hpp`: an `.obj` and a `.png` in
-`models/<name>/` beside the program, which this repository does not have (they
-are the player's own; without them the disc's Goburimon and SkullGreymon
-stay). A `MonsterRig` gives the mesh joints of its own and says which connected
+`data/models/<name>/`, compiled into the program (`res/monster_models.rc`; the
+zip gets no new file, because installed updaters refuse another layout). Files of
+the player's in `models/<name>/` beside the program go before them; without either
+the disc's Goburimon and SkullGreymon stay. A `MonsterRig` gives the mesh joints of its own and says which connected
 piece follows which; `monster_pose` turns them like the disc skeleton's bones,
 points each limb where the disc's points, and keeps the feet at its height. A
 disc bone without a joint (`Skeleton::joint` -1) has no place at rest and

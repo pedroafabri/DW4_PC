@@ -19,6 +19,14 @@
 #include <stdexcept>
 #include <tuple>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#undef near
+#undef far
+#endif
+
 namespace dw4::game {
 namespace {
 using namespace engine;
@@ -403,6 +411,19 @@ std::vector<Mat4> monster_pose(const MonsterRig& rig, const ActorPose& pose) {
     return out;
 }
 
+namespace {
+// A model inside the program (res/monster_models.rc), empty where there is none.
+std::string built_in([[maybe_unused]] const std::string& name) {
+#ifdef _WIN32
+    // (RT_RCDATA is 10; the names are not case-sensitive.)
+    if (const HRSRC found = FindResourceA(nullptr, name.c_str(), MAKEINTRESOURCEA(10)))
+        if (const HGLOBAL loaded = LoadResource(nullptr, found))
+            if (const void* bytes = LockResource(loaded)) return {static_cast<const char*>(bytes), SizeofResource(nullptr, found)};
+#endif
+    return {};
+}
+} // namespace
+
 MonsterModels::MonsterModels(std::filesystem::path folder) : folder_(std::move(folder)) {}
 
 void MonsterModels::load() {
@@ -419,16 +440,18 @@ void MonsterModels::load() {
                 if (kind == ".obj" && model.empty()) model = file.path();
                 if (kind == ".png" && picture.empty()) picture = file.path();
             }
-            require(!model.empty() && !picture.empty(), "no .obj and .png");
+            const bool own = !model.empty() && !picture.empty(); // the player's files go before the program's
             const auto read = [](const std::filesystem::path& path) {
                 std::error_code size_error;
                 require(std::filesystem::file_size(path, size_error) <= 32u * 1024 * 1024 && !size_error, "too large");
                 std::ifstream in(path, std::ios::binary);
                 return std::string(std::istreambuf_iterator<char>(in), {});
             };
+            const std::string name = rigs[i]->name;
+            const auto shape = own ? read(model) : built_in(name + "_OBJ"), png = own ? read(picture) : built_in(name + "_PNG");
+            require(!shape.empty() && !png.empty(), "no .obj and .png");
             auto made = std::make_unique<MonsterMesh>();
-            read_monster_obj(read(model), *rigs[i], made->mesh);
-            const auto png = read(picture);
+            read_monster_obj(shape, *rigs[i], made->mesh);
             int width{}, height{}, channels{};
             const auto* bytes = reinterpret_cast<const stbi_uc*>(png.data());
             require(stbi_info_from_memory(bytes, int(png.size()), &width, &height, &channels) && width > 0 && height > 0 && width <= 4096 && height <= 4096, "a bad picture");
@@ -437,7 +460,7 @@ void MonsterModels::load() {
             made->image.width = width;
             made->image.height = height;
             made->image.pixels.assign(rgba.get(), rgba.get() + std::size_t(width) * std::size_t(height) * 4);
-            std::clog << rigs[i]->name << ": " << made->mesh.positions.size() << " vertices, " << made->mesh.indices.size() / 3 << " triangles loaded\n";
+            std::clog << rigs[i]->name << ": " << made->mesh.positions.size() << " vertices, " << made->mesh.indices.size() / 3 << " triangles loaded" << (own ? " from its folder\n" : "\n");
             meshes_[i] = std::move(made);
         } catch (const std::exception& error) {
             std::clog << rigs[i]->name << ": the disc's model stays (" << error.what() << ")\n";

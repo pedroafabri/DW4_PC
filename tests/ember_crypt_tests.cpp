@@ -311,16 +311,20 @@ void mesh(const std::filesystem::path& data) {
     if (!check(waves(rig, met) && to_the_fight(rig), "mesh: the fight")) return;
     look(crypt::kBossModel, skull_greymon(), 28.5f);
 
-    // In the picture: the disc's model without files, the mesh with them.
+    // In the picture: without files of the player's, the models inside the program (Windows) or the disc's.
     std::vector<DrawItem> items;
     ShadowFrame shadow;
     FrameCamera camera;
     Vec4f clear;
     rig.engine->render(items, camera, clear, &shadow);
-    const auto drawn = items.size();
+    [[maybe_unused]] const auto drawn = items.size();
     MonsterModels none(rig.card_root / "no such folder");
     none.replace(*rig.engine, items, shadow, camera);
+#ifdef _WIN32
+    check(none.replaced() > 0, "mesh: without files the program's own models stand in");
+#else
     check(none.replaced() == 0 && items.size() >= drawn, "mesh: without files the disc's model stays");
+#endif
 }
 
 } // namespace

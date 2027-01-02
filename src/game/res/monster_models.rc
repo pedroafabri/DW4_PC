@@ -1,0 +1,7 @@
+// The models in data/models, inside the program (monster_models.cpp reads
+// them as <NAME>_OBJ and <NAME>_PNG). Not files of the package: the updaters
+// of the installed games take the release layout they know and no other.
+TOYAGUMON_OBJ RCDATA "../../../data/models/ToyAgumon/ToyAgumon.obj"
+TOYAGUMON_PNG RCDATA "../../../data/models/ToyAgumon/Toyagumon.png"
+SKULLGREYMON_OBJ RCDATA "../../../data/models/SkullGreymon/SkullGreymon.obj"
+SKULLGREYMON_PNG RCDATA "../../../data/models/SkullGreymon/SkullGreymon.png"

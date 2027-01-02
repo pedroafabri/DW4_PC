@@ -52,6 +52,8 @@ preview.html
 *.lib
 *.pdb
 *.obj
+# The models the owner of this fork supplies for it (AGENTS.md).
+!/data/models/**
 *.zip
 # What the game's PAL import writes (docs/L10N_PS2.md 8: Bandai's text from the
 # player's own PS2 disc) never enters the repository.

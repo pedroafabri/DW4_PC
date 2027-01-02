@@ -3,7 +3,13 @@
 The MIT license in this repository covers the new DW4_PC code, except where
 an individual file or the notices below identify an upstream adaptation. It does not
 license Digimon World 4 or its game content. Users supply their own local data.
-The source tree contains no original game executable or model files.
+The source tree contains no executable or model file of Digimon World 4.
+
+## ToyAgumon and SkullGreymon
+
+The models and pictures in `data/models`, also compiled into `DW4_PC.exe`, were
+supplied by the owner of this fork. Their author is not recorded and the MIT
+license does not cover them. The characters belong to their rightsholders.
 
 ## Kuzuhamon Maid Mode
 

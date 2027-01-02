@@ -2694,10 +2694,9 @@ DW4_PC.exe --join 192.168.1.20           rem or --join host:port
   behind him, and bring ice. The reward is the Platinum Vault's: a special
   weapon, Core or Board for each player. Drops on the way keep the original's
   odds. It uses the east wing of Sand Labyrinth B2, and your story progress there
-  is kept apart. Offline and on LAN. The two have models of their own when the
-  folder `models` beside the program holds `ToyAgumon` and `SkullGreymon`, each
-  with an `.obj` and a `.png`; otherwise they look like the game's Goburimon and
-  SkullGreymon.
+  is kept apart. Offline and on LAN. The two have models of their own; to
+  use others, put an `.obj` and a `.png` each into `models/ToyAgumon` and
+  `models/SkullGreymon` beside the program.
 - **Four further dungeons** on Agumon's list, which now has pages (*More...*).
   Each asks its level of everybody, gives each player a special weapon, Core or
   Board, and keeps the story's progress of the floor it uses apart:

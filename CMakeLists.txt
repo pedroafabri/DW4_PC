@@ -856,7 +856,7 @@ if(DW4_BUILD_APP)
   endif()
   if(WIN32)
     # The program's icon (src/game/res/dw4_pc.rc; tools/icon/make_icon.py draws it).
-    target_sources(dw4_game PRIVATE src/game/res/dw4_pc.rc)
+    target_sources(dw4_game PRIVATE src/game/res/dw4_pc.rc src/game/res/monster_models.rc)
   endif()
   # Texture pack authoring (docs/TEXTURES.md): dw4_texpack export writes every
   # texture of the game data once under the renderer's pack hash, which it
@@ -951,6 +951,9 @@ if(DW4_BUILD_APP)
     endforeach()
     # The Ember Crypt and Agumon's list of quests (sections as above).
     add_executable(dw4_ember_crypt_tests tests/ember_crypt_tests.cpp src/game/monster_models.cpp src/game/flame_puffs.cpp)
+    if(WIN32)
+      target_sources(dw4_ember_crypt_tests PRIVATE src/game/res/monster_models.rc)
+    endif()
     target_include_directories(dw4_ember_crypt_tests PRIVATE src/game ${stb_src_SOURCE_DIR})
     target_link_libraries(dw4_ember_crypt_tests PRIVATE dw4_engine SDL3::SDL3)
     foreach(part mesh state lockstep breath normal hard veryhard)
@@ -1133,6 +1136,10 @@ if(DW4_BUILD_APP)
 endif()
 install(FILES docs/PLAYER_GUIDE.md DESTINATION docs)
 install(FILES tools/verify_game.py DESTINATION tools)
+# (The models of data/models are compiled in: a change of one builds the resource again.)
+file(GLOB dw4_model_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/data/models/*/*")
+set_source_files_properties(src/game/res/monster_models.rc PROPERTIES OBJECT_DEPENDS "${dw4_model_files}")
+
 if(DW4_BUILD_APP)
   # (Never a pack of the PAL import, <code>-pal: the official text of a player's own disc, docs/L10N_PS2.md 8.)
   install(DIRECTORY data/lang/ DESTINATION lang FILES_MATCHING PATTERN "language.ini" PATTERN "textures.tsv" PATTERN "game.tsv" PATTERN "pal_map.tsv"
