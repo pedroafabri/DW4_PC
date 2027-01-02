@@ -253,7 +253,7 @@ int binding_button(int sdl_button, PadFamily family, NintendoLayout nintendo) {
 
 HostPadInput gamecube_input(const GamepadState& raw, bool clicks) {
     const GamepadState state = binding_state(raw, PadFamily::gamecube, NintendoLayout::by_label, clicks);
-    static const Settings defaults; // the default bindings are 1:1 in the GameCube binding space
+    static const Settings defaults = Settings::classic(); // the default bindings are 1:1 in the GameCube binding space
     return gamepad_input(defaults, state);
 }
 
@@ -442,6 +442,13 @@ PromptFace prompt_face(PadFamily family, const Settings& settings, PromptControl
     case PromptControl::dpad_down: key = PadKey::dpad_down; break;
     case PromptControl::menu: break;
     case PromptControl::count: break;
+    }
+    // The new controls leave R without a binding: in the windows the special
+    // skill's button is it (control_scheme.hpp).
+    if (key == PadKey::r && settings.new_controls) {
+        const bool free = family == PadFamily::keyboard ? settings.keys[std::size_t(key)] == std::array<SDL_Scancode, Settings::kKeysPerButton>{}
+                                                        : settings.pad[std::size_t(key)] == std::array<PadInput, Settings::kKeysPerButton>{};
+        if (free) key = PadKey::special_skill;
     }
     if (family == PadFamily::keyboard) {
         auto first_key = [&](PadKey k) -> std::string {

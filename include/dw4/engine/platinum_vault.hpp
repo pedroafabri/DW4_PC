@@ -34,7 +34,7 @@ inline constexpr int kEntryPoint = 1; // the floor's own point behind it: its Se
 // Who opens it.
 inline constexpr const char* kModel = "n_agumon";
 inline constexpr int kIndex = 2; // the last of the stage's three
-inline constexpr Vec3f kPosition{81, 10, -90};
+inline constexpr Vec3f kPosition{61, 10, -109}; // behind the Save and the Shop Keeper
 inline constexpr float kYaw = 0;
 inline constexpr int kPlace = 11; // his entry of the lobby fast travel's table
 

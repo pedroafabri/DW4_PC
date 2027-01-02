@@ -62,6 +62,12 @@ struct SubWindowManager::Window {
             if (const int slot = (*child)->techniques_player(); slot >= 0) return slot;
         return -1;
     }
+    virtual int technique_line() const {
+        if (!running || state >= 2) return -1;
+        for (auto child = children.rbegin(); child != children.rend(); ++child)
+            if (const int line = (*child)->technique_line(); line >= 0) return line;
+        return -1;
+    }
     virtual std::optional<WeaponRow> weapon_row(const Engine& engine) const {
         if (state >= 2) return std::nullopt;
         for (auto child = children.rbegin(); child != children.rend(); ++child)
@@ -136,6 +142,13 @@ struct SubWindowManager::Window {
         p.strings = {layer, line};
         if (rgb) p.vectors.push_back(*rgb);
         engine.messenger().send(engine, "TEXTCTL", std::nullopt, -1, command, p);
+    }
+    // A cursor sound of the port's own.
+    void sound(Engine& engine, const char* name) const {
+        const Messenger::PortOnly port_only(engine.messenger());
+        Packet p;
+        p.strings.emplace_back(name);
+        engine.messenger().send(engine, "SOUND", std::nullopt, -1, "PLAY", p);
     }
     void textset(Engine& engine, const std::string& layer, const std::string& line, const std::string& value) const {
         Packet p;
@@ -531,6 +544,7 @@ struct DeviceList : Window {
     // equipped; a chip, an equipped or an unidentified device answers
     // CURSOR_NG. The parent reads quick when the list waits in sub 2.
     bool quick_equip{};
+    quick_menus::Marks marks; // Port: L marks lines of every page (the same list as quick_equip)
     static constexpr int kAutoEquip = GameSystem::kFolderDevices; // outside the valid folder indices
     int quick = -1;
     // Port (docs/ROUND_WEAPON_NOTES.md; off for every list of the original
@@ -612,7 +626,7 @@ struct DeviceList : Window {
                     } else {
                         textctl(engine, "STWINFONT14", lines[i], "CANCELCOLOR");
                     }
-                    textset(engine, "STWINFONT16", lines[i], d.favorite ? "F" : " ");
+                    textset(engine, "STWINFONT16", lines[i], d.favorite ? "F" : marks.has(at) ? "+" : " ");
                 }
                 switch_line(engine, "STWINFONT14", lines[i], shown);
                 switch_line(engine, "STWINFONT16", lines[i], shown);
@@ -628,6 +642,7 @@ struct DeviceList : Window {
                 std::string txt = db->text(device_table(d), d.record, "TXT");
                 // Weapons and boards end in "Mods:" followed by the rank.
                 if ((d.type == 0 && d.record != 276) || (d.type == 1 && d.record != 31)) txt += char('0' + d.rank);
+                if (const auto marked = marks.down(*devices).size()) txt += "   " + std::to_string(marked) + (marked == 1 ? " item marked" : " items marked");
                 textset(engine, "STWINFONT29", "font000", txt);
             }
             switch_line(engine, "STWINFONT29", "font000", shown);
@@ -645,8 +660,25 @@ struct DeviceList : Window {
         auto& items = bank ? p->bank_devices : p->devices;
         if (at >= int(items.size())) return false;
         auto& d = items[std::size_t(at)];
+        if (marks.has(at)) marks.toggle(at, d);
         d.favorite = !d.favorite;
         textset(engine, "STWINFONT16", lines[selection], d.favorite ? "F" : " ");
+        return true;
+    }
+    // Port: L marks or unmarks the line for the item menu (nothing equipped, no favorite).
+    bool take_mark(Engine& engine) {
+        const auto& pad = engine.pads()[std::size_t(engine.pad_reader_slot(player, player))];
+        if (!(pad.buttons.trigger & pad_button::l) || !quick_menus::enabled(engine)) return false;
+        const auto* devices = folder(engine);
+        const int at = hovered();
+        if (!devices || selection < 0 || selection >= 12 || at < 0 || at >= int(devices->size())) return false;
+        const auto& d = (*devices)[std::size_t(at)];
+        const bool may = !d.flag && !d.favorite;
+        if (may) {
+            marks.toggle(at, d);
+            fill(engine, true, true);
+        }
+        sound(engine, may ? "CURSOR_MOVE" : "CURSOR_NG");
         return true;
     }
     // Port (quick_equip): Y on the idle cursor's line.
@@ -745,6 +777,7 @@ struct DeviceList : Window {
                             return;
                         }
                     }
+                    if (quick_equip && take_mark(engine)) return;
                     if (quick_equip) {
                         take_quick(engine, *select);
                         if (quick >= 0) return;

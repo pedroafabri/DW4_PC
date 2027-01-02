@@ -1,4 +1,5 @@
 #include "dw4/engine/ember_crypt.hpp"
+#include "dw4/engine/special_skills.hpp"
 #include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/managers.hpp"
 #include "dw4/engine/fight_rules.hpp"
@@ -680,6 +681,8 @@ void ModelCtrlManager::run_commands(Engine& engine, ModelRam& ram) {
                 engine.note(std::string("MODELCTRL MOVE decode: ") + error.what());
             }
             ++at;
+        } else if (type == "beModelCtrlHITBOX" && special::borrows(engine, ram)) {
+            ++at; // (the skill's own strikes, special_skills.hpp)
         } else if (type == "beModelCtrlHITBOX") {
             // Set appends one beModelCtrlSCHitBox; AllClear drops them all.
             if (name == "Set") {
@@ -1362,6 +1365,61 @@ const ModelCtrlManager::ModelRam* ModelCtrlManager::player(int index) const {
     return nullptr;
 }
 
+// An attack begins (8034CEF8..8034D0B0): its delay, its sequence, the ring.
+void ModelCtrlManager::start_attack(Engine& engine, ModelRam& ram, bool spiral) {
+    auto& messenger = engine.messenger();
+    // The named RAM timer "ATDELAY" (8031E238 at 0x8034CEF8, missing
+    // = expired): the next attack waits the player's ATTACKDELAY
+    // frames, restarted by 8031DE44 (0x8034D080) with the integer
+    // end (int64)frames * 1000000000 / 60 (__div2i 800A3AF8).
+    int delay = 30;
+    if (auto* sys = engine.get<GameSystem>()) delay = sys->players[std::size_t(std::clamp(ram.index, 0, 3))].stats.attack_delay;
+    if (!ram.attack_delay) ram.attack_delay.emplace();
+    timer_start(*ram.attack_delay, engine.time(), std::int64_t(delay) * 1000000000 / 60);
+    ram.combo_phase = 0;
+    if (spiral) ram.spin.fill(0);
+    select_sequence(engine, ram, spiral ? "SQ_ATCK2" : "SQ_ATCK1");
+    // 8034D084..8034D0B0: the HUD portrait ring blinks for the
+    // delay, sd MODELCTRL i_stpnl05 <player> with the sequence
+    // (ATTACKDELAY - 22) / 4 (srawi/addze: truncated) of the
+    // SQ_DLTM01..SQ_DLTM13 table at 804E7C34. The original does
+    // not check the index; one outside the table reads past it.
+    static constexpr const char* kDelayRings[13] = {"SQ_DLTM01", "SQ_DLTM02", "SQ_DLTM03", "SQ_DLTM04", "SQ_DLTM05",
+                                                    "SQ_DLTM06", "SQ_DLTM07", "SQ_DLTM08", "SQ_DLTM09", "SQ_DLTM10",
+                                                    "SQ_DLTM11", "SQ_DLTM12", "SQ_DLTM13"};
+    if (const int ring = (delay - 22) / 4; ring >= 0 && ring < 13) {
+        Packet blink;
+        messenger.send(engine, "MODELCTRL", "i_stpnl05", ram.index, kDelayRings[ring], blink);
+    }
+}
+
+// The new controls' command of this step (pad_command), where the player has
+// its own control: the panel pays for it and the use begins.
+bool ModelCtrlManager::quick_command(Engine& engine, ModelRam& ram) {
+    const int command = engine.slot_controls(ram.index).command;
+    if (command == 0 || command == pad_command::spin || command == pad_command::gate) return false;
+    Packet use;
+    use.ints.push_back(command);
+    engine.messenger().send(engine, "NDMWPANEL", std::nullopt, ram.index, "QUICKUSE", use);
+    if (use.bools.empty()) return false;
+    if (use.bools[1]) select_sequence(engine, ram, "SQ_ITEM");
+    else {
+        ram.labels["SQ_WAZA"] = std::string(use.string(0));
+        select_sequence(engine, ram, "SQ_WAZA");
+    }
+    return true;
+}
+
+// The double tap on guard: also out of the guard, which takes no control.
+bool ModelCtrlManager::quick_spin(Engine& engine, ModelRam& ram) {
+    if (engine.slot_controls(ram.index).command != pad_command::spin || !ram.control_enabled || engine.main_lobby() || ram.ride ||
+        (ram.seq_name != "SQ_WAIT" && ram.seq_name != "SQ_WALK" && ram.seq_name != "SQ_GUARD" && ram.seq_name != "SQ_GUARD2") ||
+        (ram.attack_delay && !timer_expired(*ram.attack_delay, engine.time())))
+        return false;
+    start_attack(engine, ram, true);
+    return true;
+}
+
 void ModelCtrlManager::update_player(Engine& engine, ModelRam& ram) {
     // (Online: the neutral pad while the member is in its own window or
     // scene - their cursors read the pad - Engine::player_pad; offline and
@@ -1374,19 +1432,6 @@ void ModelCtrlManager::update_player(Engine& engine, ModelRam& ram) {
     // activation radius _enaLen 0.4 and covers every angle above it, so a
     // stick at 0.3 neither steps nor turns. There is no other magnitude test.
     ram.key_input = ram.control_enabled && pad.left_directions.held != 0;
-    // This fork: the C-stick turns a standing player without a step. Letting
-    // go stops the turn where it is, so a tap aims between the stick's eight
-    // directions; the rate itself tells that a turn of ours is under way.
-    // (With a quick panel up the C-stick is the panel's.)
-    const bool turning = ram.control_enabled && !ram.key_input && !ram.panel_open && ram.seq_name == "SQ_WAIT" && fight::turn_stick(engine, pad);
-    if (!turning && ram.turn_rate_y == fight::kTurnInPlace) {
-        ram.desired[1] = ram.applied[1];
-        ram.turn_rate_y = 7.0f;
-    }
-    if (turning) {
-        ram.desired[1] = fight::stick_heading(engine, ram.index, pad.right);
-        ram.turn_rate_y = fight::kTurnInPlace;
-    }
     if (ram.key_input) {
         ram.desired[1] = fight::stick_heading(engine, ram.index, pad.left);
     }
@@ -1491,6 +1536,7 @@ void ModelCtrlManager::update_player(Engine& engine, ModelRam& ram) {
                 return;
             }
         }
+        if (quick_command(engine, ram)) return;
         if (panel_branch) {
             // The key flag (+70) is set before the panel branch (8034C6BC,
             // 8034C960) and 80309168 applies the walk/wait change after this
@@ -1511,6 +1557,8 @@ void ModelCtrlManager::update_player(Engine& engine, ModelRam& ram) {
             finish();
             return;
         }
+        // The special skill (special_skills.hpp); its key does nothing before the gauge is full.
+        if ((trigger & dw4::pad_button::skill) && (ram.seq_name == "SQ_WAIT" || ram.seq_name == "SQ_WALK") && special::press(engine, ram)) return;
         // Gameplay only. A fresh D-pad press outside a panel changes the
         // hand without interrupting movement, attacks or a button chord.
         if ((trigger == dw4::pad_button::left || trigger == dw4::pad_button::right) && pad.buttons.held == trigger &&
@@ -1529,6 +1577,12 @@ void ModelCtrlManager::update_player(Engine& engine, ModelRam& ram) {
         // when this player has switched off fast travel.
         if ((engine.travel_allowed() || engine.online().enabled) && trigger == travel::kButton && pad.buttons.held == trigger &&
             (ram.seq_name == "SQ_WAIT" || ram.seq_name == "SQ_WALK") && engine.main_lobby() && travel::press(engine, ram.index)) {
+            finish();
+            return;
+        }
+        // The new controls' A on a Security Hole: the Gate Disk's question.
+        if (engine.slot_controls(ram.index).command == pad_command::gate && (ram.seq_name == "SQ_WAIT" || ram.seq_name == "SQ_WALK") &&
+            hole::press(engine, ram.index, true)) {
             finish();
             return;
         }
@@ -1567,29 +1621,7 @@ void ModelCtrlManager::update_player(Engine& engine, ModelRam& ram) {
                        (engine.messenger().send(engine, "DROPITEM", std::nullopt, -1, "ACTION1", pick), !pick.bools.empty())) {
                 return; // 8034CEB0: DROPITEM ACTION1 took an item instead of attacking
             } else if (!ram.attack_delay || timer_expired(*ram.attack_delay, engine.time())) {
-                // The named RAM timer "ATDELAY" (8031E238 at 0x8034CEF8, missing
-                // = expired): the next attack waits the player's ATTACKDELAY
-                // frames, restarted by 8031DE44 (0x8034D080) with the integer
-                // end (int64)frames * 1000000000 / 60 (__div2i 800A3AF8).
-                int delay = 30;
-                if (auto* sys = engine.get<GameSystem>()) delay = sys->players[std::size_t(std::clamp(ram.index, 0, 3))].stats.attack_delay;
-                if (!ram.attack_delay) ram.attack_delay.emplace();
-                timer_start(*ram.attack_delay, engine.time(), std::int64_t(delay) * 1000000000 / 60);
-                ram.combo_phase = 0;
-                if (spiral) ram.spin.fill(0);
-                select_sequence(engine, ram, spiral ? "SQ_ATCK2" : "SQ_ATCK1");
-                // 8034D084..8034D0B0: the HUD portrait ring blinks for the
-                // delay, sd MODELCTRL i_stpnl05 <player> with the sequence
-                // (ATTACKDELAY - 22) / 4 (srawi/addze: truncated) of the
-                // SQ_DLTM01..SQ_DLTM13 table at 804E7C34. The original does
-                // not check the index; one outside the table reads past it.
-                static constexpr const char* kDelayRings[13] = {"SQ_DLTM01", "SQ_DLTM02", "SQ_DLTM03", "SQ_DLTM04", "SQ_DLTM05",
-                                                                "SQ_DLTM06", "SQ_DLTM07", "SQ_DLTM08", "SQ_DLTM09", "SQ_DLTM10",
-                                                                "SQ_DLTM11", "SQ_DLTM12", "SQ_DLTM13"};
-                if (const int ring = (delay - 22) / 4; ring >= 0 && ring < 13) {
-                    Packet blink;
-                    messenger.send(engine, "MODELCTRL", "i_stpnl05", ram.index, kDelayRings[ring], blink);
-                }
+                start_attack(engine, ram, spiral);
                 return;
             }
         }
@@ -2139,7 +2171,9 @@ void ModelCtrlManager::update_slot(Engine& engine, int slot) {
         if (ram.frozen) continue;
         // 8030CCDC: input, AI and the control transitions run only while the
         // sequence has a CTRL mode; otherwise a running AITIMER is dropped.
-        if (ram.ctrl_mode != 0) {
+        if (ram.is_player && quick_spin(engine, ram)) {
+            // (The spin's own sequence runs from here on.)
+        } else if (ram.ctrl_mode != 0) {
             if (ram.is_player) update_player(engine, ram);
             else if (ram.category == "ENEMY") update_enemy(engine, ram);
             else if (ram.category == "PLAYER2") {

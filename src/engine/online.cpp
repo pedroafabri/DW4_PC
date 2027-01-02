@@ -156,7 +156,7 @@ const std::vector<std::string_view>& online_forbidden_env() {
         // the world clock, the disc and the AX phase
         "DW4_FIXED_RANDOM", "DW4_CLOCK_FILE", "DW4_DISC_CLOCK", "DW4_AX_PHASE",
         // test characters and their values
-        "DW4_LEVEL", "DW4_BITS", "DW4_DEVICES", "DW4_DISKS", "DW4_FORMS", "DW4_XDATA", "DW4_FLAG_FOLDER",
+        "DW4_LEVEL", "DW4_PARTNER", "DW4_BITS", "DW4_DEVICES", "DW4_DISKS", "DW4_FORMS", "DW4_XDATA", "DW4_FLAG_FOLDER",
         "DW4_CARD_RECORD", "DW4_LEVEL_ON_LOAD", "DW4_DISKS_ON_LOAD", "DW4_DEVICES_ON_LOAD", "DW4_BOXES",
         // test run starts
         "DW4_COUNTERS", "DW4_DIFFICULTY", "DW4_ENTRY", "DW4_PLAYERS", "DW4_WEAPON",
@@ -195,6 +195,7 @@ const std::vector<std::string_view>& online_presentation_env() {
         "DW4_ENEMY_HP", "DW4_AIM_LINE",
         // Personal Play options in a test run. DW4_FORM_SETS has no effect online.
         "DW4_AIM_HELP", "DW4_AREA_QUESTION", "DW4_FORM_SETS", "DW4_EASY_SPECIALS", "DW4_HEAL_TECHNIQUE",
+        "DW4_CONTROLS", "DW4_STRONG_DISKS", "DW4_FAVOURITES_ONLY", // (the new controls: none online)
         // the panel with the results after a boss, and invented ones for its pictures (hud_results.hpp)
         "DW4_RESULTS", "DW4_RESULTS_PREVIEW", "DW4_TEST_BEST_TIMES",
         // the lobby fast travel in a test run (lobby_travel.hpp: a window in the member's own private lobby, never in a

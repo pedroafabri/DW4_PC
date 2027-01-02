@@ -192,6 +192,56 @@ void keeper(const std::filesystem::path& data) {
     check(!left && lower(rig.engine->stage_name()) == "stagml12" && rig.settle(1200), "keeper: the talk ends, everybody stays with control");
 }
 
+// The floor field of the next room ends a wave (GENERATER STOPREVERS) under
+// any player's feet: not while the other one still fights there.
+void waves(const std::filesystem::path& data, bool cameras) {
+    const std::string who = cameras ? "waves: " : "waves, one camera: ";
+    Rig rig(data, cameras ? "lan_cameras_waves" : "lan_cameras_waves_one", 2);
+    rig.engine->set_lan_session(cameras);
+    if (!check(rig.enter("dng102b1", 0), who + "starts")) return;
+    auto& engine = *rig.engine;
+    const std::string wave = "GENE-01";
+    const auto tell = [&](const char* command) {
+        Packet packet;
+        packet.strings = {wave};
+        engine.messenger().send(engine, "GENERATER", std::nullopt, -1, command, packet);
+    };
+    const auto alive = [&] {
+        for (const auto& one : engine.get<GeneraterManager>()->status())
+            if (one.name == wave) return one.alive;
+        return -1;
+    };
+    tell("RESTART");
+    for (int i = 0; i < 600 && alive() < 1; ++i) rig.step();
+    if (!check(alive() >= 1, who + "the wave is out")) return;
+    Vec3f at{};
+    for (const auto& ram : engine.get<ModelCtrlManager>()->rams())
+        if (ram->category == "ENEMY" && ram->generated && ram->node) at = {ram->node->matrix(3, 0), ram->node->matrix(3, 1), ram->node->matrix(3, 2)};
+    const Vec3f away{at.x + 900, at.y, at.z};
+    put(rig, 0, at);
+    put(rig, 1, away);
+    rig.idle(2);
+    const int fighting = alive();
+    tell("STOPREVERS");
+    rig.idle(2);
+    if (!cameras) {
+        check(alive() == 0, who + "the original's rule");
+        return;
+    }
+    check(!engine.party_together(0) && fighting > 0 && alive() == fighting, who + "the enemies stay with the player who fights them");
+    put(rig, 0, away);
+    rig.idle(4);
+    check(alive() == 0, who + "and go once he left too");
+    tell("START");
+    put(rig, 0, at);
+    put(rig, 1, at);
+    for (int i = 0; i < 600 && alive() < 1; ++i) rig.step();
+    check(alive() > 0, who + "the wave comes back with him");
+    tell("STOPREVERS");
+    rig.idle(2);
+    check(alive() == 0, who + "together the original's rule holds");
+}
+
 void offline(const std::filesystem::path& data) {
     Rig rig(data, "lan_cameras_offline", 2);
     if (!check(rig.enter("dng102b1", 0), "offline: starts")) return;
@@ -211,6 +261,8 @@ int main(int argc, char** argv) {
         left_behind(data);
         lobby(data);
         keeper(data);
+        waves(data, true);
+        waves(data, false);
         offline(data);
     } catch (const std::exception& e) {
         check(false, std::string("stopped: ") + e.what());

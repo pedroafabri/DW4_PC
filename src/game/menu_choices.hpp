@@ -55,13 +55,16 @@ inline constexpr int kChatScaleValues[] = {100, 125, 150, 175, 200};
 inline constexpr const char* kChatKeyNames[] = {"T", "Y", "U", "C", "V", "`", "F2"};
 // ---- The gestures' [gestures] rows (F1 > Gestures; GesturePad order: off, dpad_up, left_stick, right_stick, back)
 inline constexpr const char* kGestureKeyOff = "Off"; // (no key: SDL knows no key of this name)
+// (D-pad up stands for D-pad down with the new controls, whose selector has up.)
+inline constexpr const char* kGesturePadNewNames[] = {"Off", "D-pad down", "Left stick press", "Right stick press", "View / Back"};
 inline constexpr const char* kGesturePadNames[] = {"Off", "D-pad up", "Left stick press", "Right stick press", "View / Back"};
 // The keys the wheel key row offers (none bound by the default keyboard, the
 // chat's T neither), then Off.
-inline constexpr const char* kGestureKeyNames[] = {"B", "C", "F", "G", "H", "M", "N", "R", "V", "X", kGestureKeyOff};
+// (Not R: an MP disk with the new controls.)
+inline constexpr const char* kGestureKeyNames[] = {"B", "C", "F", "G", "H", "M", "N", "V", "X", kGestureKeyOff};
 // The direct keys': Off first (their default), the numbers, then the same letters.
 inline constexpr const char* kGestureDirectKeyNames[] = {kGestureKeyOff, "1", "2", "3", "4", "5", "6", "7", "8", "C",
-                                                         "F",            "G", "H", "M", "N", "R", "V", "X", "B"};
+                                                         "F",            "G", "H", "M", "N", "V", "X", "B"};
 
 // ---- Controls (host_view.cpp settings_controllers_section)
 inline constexpr PadFamily kPromptFamilies[] = {PadFamily::ps5,        PadFamily::ps4,         PadFamily::xbox360,  PadFamily::xbox_one,

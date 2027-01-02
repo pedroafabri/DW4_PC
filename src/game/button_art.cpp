@@ -809,7 +809,7 @@ bool PromptAtlasCache::current(PadFamily family) const {
 const PromptAtlas& PromptAtlasCache::atlas(PadFamily family) {
     const auto f = std::size_t(family < PadFamily::count ? family : PadFamily::generic);
     if (!current(PadFamily(f))) {
-        static const Settings defaults;
+        static const Settings defaults = Settings::classic();
         atlases_[f] = build_prompt_atlas(PadFamily(f), settings_ ? *settings_ : defaults);
         drawn_for_[f] = signature_;
         ++generation_[f];

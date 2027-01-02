@@ -443,20 +443,6 @@ void MonsterModels::load() {
             std::clog << rigs[i]->name << ": the disc's model stays (" << error.what() << ")\n";
         }
     }
-    // A soft round glow.
-    constexpr int size = 64;
-    glow_.width = glow_.height = size;
-    glow_.pixels.resize(size * size * 4);
-    for (int y = 0; y < size; ++y)
-        for (int x = 0; x < size; ++x) {
-            const float dx = (float(x) + 0.5f) / (size / 2) - 1, dy = (float(y) + 0.5f) / (size / 2) - 1;
-            const float r = std::sqrt(dx * dx + dy * dy);
-            const float wave = 1 + 0.14f * std::sin(std::atan2(dy, dx) * 5 + r * 4) + 0.08f * std::sin(std::atan2(dy, dx) * 9 - r * 7);
-            const float light = std::pow(std::clamp(1 - r * wave, 0.0f, 1.0f), 1.3f);
-            auto* pixel = &glow_.pixels[std::size_t(y * size + x) * 4];
-            pixel[0] = pixel[1] = pixel[2] = 255;
-            pixel[3] = std::uint8_t(light * 255);
-        }
 }
 
 void MonsterModels::replace(const Engine& engine, std::vector<DrawItem>& items, ShadowFrame& shadow, const FrameCamera& camera) {
@@ -513,17 +499,9 @@ void MonsterModels::replace(const Engine& engine, std::vector<DrawItem>& items, 
 void MonsterModels::breathe(const Engine& engine, const Mat4& body, const Vec3f& mouth, const DrawItem& like, const FrameCamera& camera, std::vector<DrawItem>& items) {
     const int clock = ember_crypt::breath(engine);
     constexpr int kLife = 26, kEach = 4;
-    fire_ = {};
-    fire_.streamed = true;
+    fire_.begin(camera);
     if (clock < ember_crypt::kBreathFirst) return;
-    const Vec3f right{camera.view(0, 0), camera.view(1, 0), camera.view(2, 0)}, up{camera.view(0, 1), camera.view(1, 1), camera.view(2, 1)};
-    const auto noise = [](int seed) {
-        std::uint32_t x = std::uint32_t(seed) * 2654435761u;
-        x ^= x >> 15;
-        x *= 2246822519u;
-        x ^= x >> 13;
-        return float(x & 0xFFFF) / 65535.0f;
-    };
+    const auto noise = [](int seed) { return FlamePuffs::noise(seed); };
     const auto turned = [&](const Vec3f& v) { return transform_point(v, body) - origin(body); };
     for (int born = std::max(ember_crypt::kBreathFirst, clock - kLife + 1); born <= std::min(clock, ember_crypt::kBreathLast); ++born)
         for (int n = 0; n < kEach; ++n) {
@@ -539,54 +517,10 @@ void MonsterModels::breathe(const Engine& engine, const Mat4& body, const Vec3f&
             const float light = t < 0.7f ? 1.0f : (1 - t) / 0.3f;
             // White-hot at the mouth, then yellow, orange, red, no two puffs alike.
             const float heat = 1 - t + (noise(seed + 6) - 0.5f) * 0.5f;
-            const float red = std::clamp(0.55f + heat, 0.45f, 1.0f), green = std::clamp(heat * 1.05f - 0.05f, 0.08f, 0.95f), blue = std::clamp(heat * 1.8f - 1.15f, 0.02f, 0.8f);
-            const auto byte = [](float v) { return std::uint32_t(std::clamp(v, 0.0f, 1.0f) * 255); };
-            const std::uint32_t colour = byte(red) | byte(green) << 8 | byte(blue) << 16 | byte(0.8f * light) << 24;
-            const float spin = noise(seed + 5) * 6.28f + t * 2;
-            const Vec3f x = (right * std::cos(spin) + up * std::sin(spin)) * size, y = (up * std::cos(spin) - right * std::sin(spin)) * size;
-            const auto base = std::uint32_t(fire_.positions.size());
-            for (const auto& [u, v] : {std::pair{0.0f, 0.0f}, std::pair{1.0f, 0.0f}, std::pair{1.0f, 1.0f}, std::pair{0.0f, 1.0f}}) {
-                fire_.positions.push_back(at + x * (u * 2 - 1) + y * (v * 2 - 1));
-                fire_.normals.push_back({0, 1, 0});
-                fire_.colors.push_back(colour);
-                fire_.texcoords.push_back(u);
-                fire_.texcoords.push_back(v);
-            }
-            for (const std::uint32_t corner : {0u, 1u, 2u, 0u, 2u, 3u}) fire_.indices.push_back(base + corner);
+            fire_.flame(at, size, noise(seed + 5) * 6.28f + t * 2, heat, 0.8f * light);
             ++flames_;
         }
-    if (fire_.positions.empty()) return;
-    fire_.bounds_min = fire_.bounds_max = fire_.positions.front();
-    for (const auto& p : fire_.positions) {
-        fire_.bounds_min = {std::min(fire_.bounds_min.x, p.x), std::min(fire_.bounds_min.y, p.y), std::min(fire_.bounds_min.z, p.z)};
-        fire_.bounds_max = {std::max(fire_.bounds_max.x, p.x), std::max(fire_.bounds_max.y, p.y), std::max(fire_.bounds_max.z, p.z)};
-    }
-    fire_.valid = true;
-    DrawItem draw = like;
-    draw.geometry = &fire_;
-    draw.palette.reset();
-    draw.model = {};
-    draw.node = nullptr;
-    draw.owner = nullptr;
-    draw.instance = 0;
-    auto& s = draw.state;
-    s = {};
-    s.texture_enabled = s.blend_enabled = true;
-    s.form_image = &glow_;
-    s.blend_src = 4; // SRC_ALPHA
-    s.blend_dst = 5; // ONE_MINUS_SRC_ALPHA: the young flames over the old ones
-    s.alpha_test = s.depth_write = s.cull_enabled = false;
-    s.projection = like.state.projection;
-    s.view = like.state.view;
-    s.viewport = like.state.viewport;
-    // After everything of the world, before the panels (they have their own projection).
-    const auto same = [](const auto& a, const auto& b) { return a.has_value() == b.has_value() && (!a || a->m == b->m); };
-    const auto last = std::find_if(items.rbegin(), items.rend(), [&](const DrawItem& item) {
-        return item.layer == like.layer && item.owner != nullptr && item.owner == like.owner && same(item.state.projection, like.state.projection);
-    });
-    auto at = last.base();
-    while (at != items.end() && same(at->state.projection, like.state.projection) && at->layer == like.layer) ++at;
-    items.insert(at, std::move(draw));
+    fire_.draw(like, items);
 }
 
 } // namespace dw4::game

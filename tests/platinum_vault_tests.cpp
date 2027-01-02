@@ -109,6 +109,8 @@ bool clear(Rig& rig, int flag, std::map<int, int>& met) {
 bool talk(Rig& rig, bool agree) {
     rig.press(b::a, 80);
     if (!rig.engine->demo().running()) return false;
+    rig.press(b::a, 80);
+    rig.press(b::down, 12); // (the list goes by level: the vault is its second line)
     for (int i = 0; i < 1600 && rig.engine->demo().running() && lower(rig.engine->stage_name()) == "stagml11"; ++i) rig.step(i % 50 < 3 ? b::a : 0u);
     (void)agree;
     return true;

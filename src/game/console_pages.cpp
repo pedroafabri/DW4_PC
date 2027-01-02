@@ -898,6 +898,8 @@ void controls_root(Builder& b) {
         glyphs.glyph_captions = {"Confirm", "Back"};
     }
     b.section("Bindings");
+    b.choice("controls.scheme", "Controls", {"Classic", "New"}, settings.new_controls ? 1 : 0, [&view](int i) { ops::set_controls(host_ops(view), i == 1); }).desc =
+        kControlsNote;
     for (int group = 0; group < 4; ++group) {
         static const char* ids[] = {"buttons", "stick", "dpad", "cstick"};
         b.link(std::string("controls.bind.") + ids[group], pad_group_name(PadGroup(group)), std::string("bindings.") + ids[group]);
@@ -973,7 +975,7 @@ void gestures_page(Builder& b) {
     const char* pad_clash = gesture_button_clash(view);
     const char* key_clash = gesture_key_clash(settings);
     b.info(kGestureIntro, InfoTone::normal);
-    for (const auto& line : gesture_how_to(pad_clash ? GesturePad::off : settings.gesture_pad, key_name && !key_clash ? key_name : "")) b.info(line);
+    for (const auto& line : gesture_how_to(pad_clash ? GesturePad::off : settings.gesture_pad, key_name && !key_clash ? key_name : "", settings.new_controls)) b.info(line);
 
     b.section("Play");
     // Offline the open menu pauses the game, and the figure would never come to
@@ -1036,7 +1038,8 @@ void gestures_page(Builder& b) {
 
     b.section("Settings");
     {
-        std::vector<std::string> names(std::begin(menu::kGesturePadNames), std::end(menu::kGesturePadNames));
+        const auto& pad_names = settings.new_controls ? menu::kGesturePadNewNames : menu::kGesturePadNames;
+        std::vector<std::string> names(std::begin(pad_names), std::end(pad_names));
         Row& r = b.choice("gestures.pad", "Wheel button", std::move(names), int(settings.gesture_pad),
                           [&view](int i) { ops::set_gesture_pad(host_ops(view), GesturePad(i)); });
         r.desc = pad_clash                                   ? gesture_clash_text(pad_clash, false)

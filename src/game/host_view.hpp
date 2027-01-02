@@ -10,6 +10,9 @@
 
 #include "crown_icons.hpp"
 #include "monster_models.hpp"
+#include "foe_looks.hpp"
+#include "skill_flames.hpp"
+#include "hud_skill_bar.hpp"
 #include "vault_looks.hpp"
 #include "dev_present.hpp"
 #include "gl_renderer.hpp"
@@ -21,6 +24,7 @@
 #include "hud_status_time.hpp"
 #include "hud_technique.hpp"
 #include "hud_weapon_window.hpp"
+#include "hud_technique_selector.hpp"
 #include "pause_notice.hpp"
 #include "hud_zones.hpp"
 #include "weapon_preview.hpp"
@@ -303,7 +307,10 @@ struct HostView {
     double hud_clock(const engine::Engine& engine) const;
     LocalSlots slots; // which slots play on this machine (the story loop, every pass)
     ChargeBarHud charge_bar;
+    SkillBarHud skill_bar;
     WeaponWindowHud weapon_window;
+    ControlScheme controls;
+    TechniqueSelectorHud technique_selector;
     ItemNeedsHud item_needs;
     ItemValuesHud item_values;     // Sale price in the item's description
     StatusTimeHud status_time;     // the seconds at the icons of buffs and status effects
@@ -325,6 +332,8 @@ struct HostView {
     WeaponPreview weapon_preview; // the panel with the selected weapon's 3D model
     LexiconPictures lexicon_pictures; // the Digimon Lexicon's small and turning figures
     CrownIcons crowns; // the crowns beside crowned enemies
+    FoeLooks foe_looks; // the further dungeons' enemies
+    SkillFlames skill_flames;
     VaultLooks vault_looks; // the Platinum Vault's silver, crown and shackles
     GlobalMap minimap;
     GameUpdates updates;

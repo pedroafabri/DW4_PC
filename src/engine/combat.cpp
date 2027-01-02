@@ -1,3 +1,4 @@
+#include "dw4/engine/special_skills.hpp"
 #include "dw4/engine/level_sync.hpp"
 #include "dw4/engine/managers.hpp"
 #include "dw4/engine/fight_rules.hpp"
@@ -112,7 +113,7 @@ const char* bullet_name(int kind) {
 // (The fight reads the skill a slot plays with, Stats::fight_skill: the
 // player's own without a level cap.)
 bool player_hits(Engine& engine, const GameSystem::Stats& stats, int enemy_record, int kind, int evade_down, float pistol_distance) {
-    if (kind / 10000 == 4) return true;
+    if (kind / 10000 == 4 || special::is_kind(kind)) return true;
     auto* db = engine.get<DatabaseManager>();
     const int enemy_speed = db ? db->number("enemy", enemy_record, "SUBAYASA").value_or(1) : 1;
     const int skill = stats.fight_skill(std::clamp(stats.weapon_skill_no, 0, 8));
@@ -142,6 +143,7 @@ int technique_element(DatabaseManager& db, int row) {
 }
 
 int player_attack_attribute(Engine& engine, const GameSystem::PlayerSlot& player, int kind) {
+    if (kind == special::kFlameKind) return 0;
     if (kind / 10000 != 4) return player.stats.attack_zokusei;
     auto* db = engine.get<DatabaseManager>();
     if (!db) return -1;
@@ -214,7 +216,8 @@ FightResult player_damage(Engine& engine, const GameSystem::PlayerSlot& player, 
     const int defense = db->number("enemy", enemy_record, "MAMORI").value_or(1) - defense_down;
     int damage = base_weapon_damage(stats, defense);
     // Attack attribute: the enemy's resistance may add up to the full damage again.
-    if (damage != 0 && stats.attack_zokusei >= 0 && stats.attack_zokusei <= 4) {
+    if (kind == special::kFlameKind) result.attribute = 0;
+    else if (damage != 0 && stats.attack_zokusei >= 0 && stats.attack_zokusei <= 4) {
         static const char* resist[] = {"RES_FIRE", "RES_ICE", "RES_THUNDER", "RES_DARK", "RES_POISON"};
         const int res = db->number("enemy", enemy_record, resist[stats.attack_zokusei]).value_or(1000);
         if (res < int(random() % 1000u)) damage += damage * (1000 - res) / 1000;
@@ -231,6 +234,7 @@ FightResult player_damage(Engine& engine, const GameSystem::PlayerSlot& player, 
         }
     }
     if (engine.play_rules() & play_rule::kFightRules) damage = charged_damage(damage, kind, enemy_record);
+    if (special::is_kind(kind)) damage = special::damage(engine, damage, kind, enemy_record);
     result.damage = variance(damage, result.flag);
     return result;
 }
@@ -593,6 +597,22 @@ std::vector<int> models_around(Engine& engine, bool players, const Vec3f& point,
 
 // P2PKOUKAMAGIC (80376EE4): a support technique acts once, when its bullet
 // reaches the caster itself, on the players around the caster.
+bool fallen_partner(const Engine& engine, int slot) {
+    const auto* models = engine.get<ModelCtrlManager>();
+    const auto* own = models ? models->player(slot) : nullptr;
+    if (!own || !own->node) return false;
+    const auto& at = own->node->matrix;
+    for (const auto& ram : models->rams()) {
+        if (ram->category != "PLAYER2" || !ram->generated || !ram->node || ram->index == slot || ram->hp == 0 || ram->capsule_age < 10) continue;
+        const auto& m = ram->node->matrix;
+        const float dx = m(3, 0) - at(3, 0), dy = m(3, 1) - at(3, 1), dz = m(3, 2) - at(3, 2);
+        if (dz * dz + (dx * dx + dy * dy) >= 900.0f) continue; // (models_around)
+        // (One who stands again has only its bits there.)
+        if (const auto* owner = models->player(ram->index); !owner || !owner->generated) return true;
+    }
+    return false;
+}
+
 int support_magic(Engine& engine, int target, int shooter, int kind) {
     if (target != shooter) return 0;
     auto* sys = engine.get<GameSystem>();

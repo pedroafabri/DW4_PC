@@ -210,6 +210,9 @@ public:
     // Whether the slot's picture is a demo viewer's, a scene every member
     // watches, not its own (or the shared) box camera (presentation).
     bool demo_picture(int slot) const;
+    // The free camera of `slot`'s picture: how open the way to its player is
+    // drawn through the scenery (presentation: GlRenderer::set_see_through).
+    float see_through(const Engine& engine, int slot) const;
     // A hash of every slot's box state (the membership lane's net
     // fingerprint; not in Engine::fingerprint).
     std::uint64_t player_box_hash() const;
@@ -315,7 +318,17 @@ private:
     void update_box(Engine& engine, CameraRam& ram);
     void set_viewer(const CameraRam& ram, const CameraPath& path, std::int64_t duration);
     // The frame's camera: the shared one (`own` null) or a slot's.
-    void compute_camera(Engine& engine, FrameCamera& camera, const PlayerBox* own = nullptr, int slot = 0);
+    // `orbit`: where a box camera looks and from how far, for free_view.
+    struct Orbit {
+        Vec3f pivot{};
+        float distance{}; // 0: no box camera (a demo's)
+    };
+    void compute_camera(Engine& engine, FrameCamera& camera, const PlayerBox* own = nullptr, int slot = 0, Orbit* orbit = nullptr);
+    // This fork's free camera (Engine::slot_controls): the box camera's place
+    // and distance, seen from the player's own angles. hidden_: 0 to 1, how far
+    // what stands between is taken out of the picture (see_through).
+    void free_view(Engine& engine, FrameCamera& camera, const Orbit& orbit, int slot);
+    std::array<float, 4> hidden_{};
     bool named_demo_running(const Engine& engine) const;
 };
 
@@ -1764,6 +1777,7 @@ private:
         int state{};               // RAM +1C
         bool work{};               // RAM +2C allocated
         bool freeze{}, system_freeze{}; // work +8 / +9
+        bool leaving{};            // LAN: STOPREVERS came while somebody still fights here (dismiss)
         int player_count = 1;      // work +C
         int remaining{};           // work +10 (_nokoriKazu)
         std::vector<int> enemies;  // work +14 (_enemyRamList): generated RAM numbers
@@ -1825,6 +1839,8 @@ private:
     // Without a payment nothing is drawn.
     void boss_reward(Engine& engine, GeneRam& ram, const Vec3f& position, bool last);
     void forget(GeneRam& ram, std::size_t member);
+    static bool attended(Engine& engine, const GeneRam& ram); // a living player is near the wave
+    void dismiss(Engine& engine, GeneRam& ram);               // STOPREVERS itself
     void start_work(Engine& engine, GeneRam& ram, int live_players);
     void sweep(Engine& engine);
     void sweep_stand(Engine& engine, GeneRam& ram);
@@ -2248,6 +2264,9 @@ public:
 private:
     const Sequence* find_sequence(std::string_view model, std::string_view sequence) const;
     void update_player(Engine& engine, ModelRam& ram);
+    void start_attack(Engine& engine, ModelRam& ram, bool spiral);
+    bool quick_command(Engine& engine, ModelRam& ram);
+    bool quick_spin(Engine& engine, ModelRam& ram);
     bool advance_motion(Engine& engine, ModelRam& ram);
     void ride_step(ModelRam& ram);
     void land_ride(Engine& engine, ModelRam& ram, const Packet& floor);
@@ -2395,6 +2414,7 @@ public:
     // The device whose description is actually shown in the viewer's list.
     std::optional<ItemDevice> described_device(const Engine& engine, int view_slot) const;
     int techniques_player(int view_slot) const;
+    int technique_line(int view_slot) const; // its cursor, -1 none
     // GETSHOPDATA 9 also returns COUNTER[1] as it was when the junk stock was made.
     int junk_counter() const { return junk_counter_; }
     // A status / shop window program is open (SUBWND START until its end):
@@ -2439,6 +2459,7 @@ private:
         std::unique_ptr<Window> window;
         bool running{};
         int state{}, program{}, player{};
+        bool gate{}; // a Security Hole's window with the Gate Disk's question alone
         std::array<int, 11> shown{}; // UPDATE snapshot for ONPREVIEW / OFPREVIEW
         int shown_hp{}, shown_mp{};
         // An own window: the HP / MP its last run left, so OFPREVIEW keeps
@@ -2483,6 +2504,7 @@ public:
     // open disk panel, 8 the gate disk; none while it is closed or shows
     // another list.)
     std::optional<int> disk_under_cursor(int slot) const;
+    bool disk_refused(int slot, int record) const; // the stage's NOGATEDISK / NOCURELING
 
 private:
     struct List {
@@ -2511,6 +2533,9 @@ private:
     bool queue_buff(Engine& engine, PanelRam& ram, bool start);
     bool emergency_item(Engine& engine, PanelRam& ram);
     bool emergency_waza(Engine& engine, PanelRam& ram);
+    // The new controls' one-button use (pad_command) without the panel.
+    bool quick_use(Engine& engine, PanelRam& ram, int command, Packet& packet);
+    void read_list(Engine& engine, PanelRam& ram, List& list, std::vector<std::string>& names, std::vector<std::string>& counts);
     void display(Engine& engine, PanelRam& ram, List& list);
     std::int64_t select(Engine& engine, PanelRam& ram, List& list);
     void set_line(Engine& engine, PanelRam& ram, int font, int line, const std::string* text, int color);
@@ -3049,6 +3074,8 @@ int player_power_down(Engine& engine, const GameSystem::PlayerSlot& player, int 
 // P2PKOUKAMAGIC (80376EE4): a support technique of the caster (or a disk's
 // raise, kind -50); 1 when it acted.
 int support_magic(Engine& engine, int target, int shooter, int kind);
+// A defeated partner's bit capsule within the Raise Disk's reach of `slot`.
+bool fallen_partner(const Engine& engine, int slot);
 // The combat random numbers.
 std::uint32_t random();
 // P2ESKILLUP (803736C8): the shooter's weapon or technique skill may grow.

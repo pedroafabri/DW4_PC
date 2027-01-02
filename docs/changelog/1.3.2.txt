@@ -1,0 +1,36 @@
+Changelog (01.01.2027) - DW4_PC 1.3.2
+
+BETA: a test version. The game does not update to it by itself; download the zip to try it.
+
+## New
+* Agumon in the Terminal Area has a list of quests by level: the Platinum Vault (10) and, new, the Ember Crypt (20),
+  where ToyAgumon throw fireballs and SkullGreymon breathes fire. (1.3.1 had it, but was never released.)
+* Four further dungeons on Agumon's list: Pagumon Burrow (level 5), Crimson Roost (15), Twin Horn Hold (25) and
+  Bone Glacier (30), each with its boss and a special weapon, Core or Board for every player.
+* New enemies: Shamamon, Geremon, Akatorimon, SnowGoburimon, Hyogamon, Fugamon, SkullMammothmon, and Pagumon, whose
+  model was made for this port.
+* New controls, on by default (Classic in START > Options > Controls or F1 > Controls brings the old ones back):
+  - The right stick turns the camera all the way round (keyboard: right mouse button or the keypad).
+    It keeps its distance, walls before your Digimon open, and pressing the stick in (keypad 5, Home) resets it.
+  - D-pad up opens a strip with your weapons or your techniques, left and right choose, North (I) casts.
+  - Left and right shoulder (R / E): an MP or HP Disk. Left trigger (Q): all disks. Right trigger (U): special skill.
+  - Guard twice quickly: Spiral Attack. D-pad down: the window of a Security Hole or the lobby, else gestures.
+  - South on a Security Hole uses a Gate Disk, beside a fallen partner a Raise Disk. The screen says when.
+  - Left stick pressed in (Z): the status panel.
+  - F1 > Settings > Play: weakest or strongest disk first, technique before disk, all or only favourite techniques.
+    START > Options has the same choices, on its pages Combat and Controls.
+* Special skills for Agumon (Baby Flame) and V-mon (Veemon Punch). Hits fill the bar beside your HP; U or the right trigger
+  uses the full bar.
+* Mark several items with L and sell, give or break them in one go.
+
+## Fixed
+* LAN: enemies no longer vanish around one player when another, far away, walks into the next room.
+
+## Changed
+* Agumon, who has the dungeons, stands behind the Save Keeper and the Shop Keeper in the Terminal Area.
+* The right stick no longer turns a standing Digimon (Turn in place is gone).
+
+## Good to know
+* The download has no 3D models for ToyAgumon and SkullGreymon: they look like the game's Goburimon and SkullGreymon.
+* The dungeons use floors of the story. Your progress there stays as it is.
+* Every machine of a LAN game needs this release (LAN version 1060).

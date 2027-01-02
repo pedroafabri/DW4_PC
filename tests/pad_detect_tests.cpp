@@ -72,7 +72,7 @@ SDL_JoystickID attach(const Device& device) {
 struct Host {
     std::vector<SDL_Gamepad*> pads;
     PromptTracker tracker;
-    Settings settings;
+    Settings settings = Settings::classic();
     int pump() {
         SDL_UpdateJoysticks();
         int count = 0;

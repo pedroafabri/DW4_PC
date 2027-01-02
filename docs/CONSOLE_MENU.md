@@ -13,7 +13,7 @@ A change sends a port event. Only its local owner applies it through
 to local values only when laying out the game's own glyphs. The snapshot
 and the replay keep the original keys.
 
-The `pause_loadout` test covers the seven Status pages, two simultaneous
+The `pause_loadout` test covers the eight Status pages, two simultaneous
 online windows and the fingerprints with different display languages.
 The `online_title` test covers the title's second page and the return to
 the camera and light values.

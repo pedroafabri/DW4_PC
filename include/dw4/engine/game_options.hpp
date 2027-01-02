@@ -17,6 +17,7 @@ enum class Key {
     map_enabled, map_fit, map_size, map_zoom, map_opacity, map_team, map_online,
     map_enemies, map_bosses, map_npcs, map_saves, map_items, map_boxes, map_objects, map_exits, map_spawners,
     volume, music_volume, effects_volume, movie_volume,
+    controls, disk_order, technique_selector,
     count
 };
 
@@ -37,6 +38,11 @@ inline constexpr Row kCombat[] = {
     {Key::heal_technique, "Heal first", "Choose a disk or a healing technique."},
     {Key::charge_bar, "Charge bar", "Show your charge during attacks."},
     {Key::weapon_window, "Weapon window", "Show your weapon when switching."},
+};
+inline constexpr Row kControls[] = {
+    {Key::controls, "Controls", "Sets the buttons of the chosen layout."},
+    {Key::disk_order, "Disk buttons", "New controls: which disk goes first."},
+    {Key::technique_selector, "Techniques", "Favourites: mark with Y in MP Tech."},
 };
 inline constexpr Row kGameplay[] = {
     {Key::quick_menus, "Game menus", "Hold a direction to start scrolling."},
@@ -95,6 +101,7 @@ inline constexpr Row kSound[] = {
 
 inline constexpr Page kPages[] = {
     {"Combat", kCombat},
+    {"Controls", kControls},
     {"Gameplay", kGameplay},
     {"Screen", kScreen},
     {"Players", kPlayers},
@@ -106,10 +113,13 @@ inline constexpr Page kPages[] = {
 // Online characters have no local equipment sets. All machines in the
 // session see the same rows, even when their other settings differ.
 static_assert(kGameplay[std::size(kGameplay) - 1].key == Key::form_sets);
+static_assert(kPages[2].rows.data() == kGameplay);
 inline constexpr Page kOnlinePages[] = {
-    kPages[0], {"Gameplay", std::span{kGameplay}.first(std::size(kGameplay) - 1)},
-    kPages[2], kPages[3], kPages[4], kPages[5], kPages[6],
+    kPages[0], kPages[1], {"Gameplay", std::span{kGameplay}.first(std::size(kGameplay) - 1)},
+    kPages[3], kPages[4], kPages[5], kPages[6], kPages[7],
 };
+
+static_assert(std::size(kOnlinePages) == std::size(kPages));
 
 inline std::span<const Page> pages(bool online) { return online ? kOnlinePages : kPages; }
 

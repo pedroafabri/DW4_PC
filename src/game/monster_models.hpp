@@ -8,6 +8,8 @@
 //
 // Also the flames of SkullGreymon's breath. Presentation only: it reads the
 // simulation and changes the picture's list.
+#include "flame_puffs.hpp"
+
 #include "dw4/engine/actor.hpp"
 #include "dw4/engine/scene_graph.hpp"
 
@@ -72,8 +74,7 @@ public:
 private:
     std::filesystem::path folder_;
     std::array<std::unique_ptr<MonsterMesh>, 2> meshes_; // toy, skull; made at the first visit
-    engine::GeometryData fire_;
-    engine::FormImage glow_;
+    FlamePuffs fire_;
     int replaced_{}, flames_{};
     bool tried_{};
 

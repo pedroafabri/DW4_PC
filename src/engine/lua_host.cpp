@@ -6,6 +6,8 @@
 #include "dw4/engine/fight_rules.hpp"
 #include "dw4/engine/gate_keeper.hpp"
 #include "dw4/engine/ember_crypt.hpp"
+#include "dw4/engine/expeditions.hpp"
+#include "dw4/engine/special_skills.hpp"
 #include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/shop_keeper.hpp"
 #include "keeper_talk.hpp"
@@ -137,11 +139,12 @@ bool Engine::run_script(std::string_view name) {
         if (gate_keeper::talk(*this, name, player) || shop_keeper::talk(*this, name, player)) return true;
     }
     // This fork's own dungeon and the Agumon who opens it.
-    if (platinum_vault::active(*this) || name == "n_agumon_02.lua") {
+    if (platinum_vault::active(*this) || name.starts_with("n_agumon_02")) {
         const auto talker = lua_->get_global("g_messPlayerNo");
         if (platinum_vault::script(*this, name, talker.type() == Lua4Type::Number ? int(sim::to_i32(talker.as_number())) : 0)) return true;
     }
     if (ember_crypt::active(*this) && ember_crypt::script(*this, name)) return true;
+    if (expeditions::script(*this, name)) return true;
     // LAN with the players' own cameras: a keeper whose service is another
     // stage waits until everybody is there.
     if (lan_cameras() && (name == "saveshop.lua" || name == "cardshop.lua" || name == "callshop.lua" || (name == "digilabshop.lua" && !skip_film()))) {
@@ -599,6 +602,7 @@ std::vector<Lua4Value> Engine::lua_call(const Lua4HostCall& call) {
         }
         if (context) {
             if (!ember_crypt::takes_sequence(*this, context->name, context->index, opt_string(arg(0)).value_or(""))) return {};
+            if (!expeditions::takes_sequence(*this, context->name, context->index, opt_string(arg(0)).value_or(""))) return {};
             if (!platinum_vault::takes_sequence(*this, context->name, context->index, opt_string(arg(0)).value_or(""))) return {};
             Packet packet;
             messenger().send(*this, "MODELCTRL", context->name, context->index, opt_string(arg(0)).value_or(""), packet);
@@ -758,11 +762,12 @@ std::vector<Lua4Value> Engine::lua_call(const Lua4HostCall& call) {
         if (slot->stats.lowered() && model->category == "ENEMY")
             result.damage = std::min(result.damage, guest_hit_limit(*this, *model, defense_down));
         if (one_hit_for(context->shooter) && result.damage > 0) result.damage = std::max(result.damage, model->hp);
+        if (model->category == "ENEMY" && result.damage > 0) special::charge(*this, context->shooter, bullet_kind);
         context->damage = result.damage;
         context->attribute = result.attribute;
         context->damage_flag = result.flag;
         // HPDRAIN / MPDRAIN of the weapon chips return a share of weapon damage.
-        if (bullet_kind / 10000 != 4 && result.damage > 0) {
+        if (bullet_kind / 10000 != 4 && !special::is_kind(bullet_kind) && result.damage > 0) {
             auto* sys = get<GameSystem>();
             auto& player = sys->players[std::size_t(context->shooter)];
             auto share = [&](int percent, std::uint8_t& rest) {

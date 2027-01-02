@@ -54,7 +54,7 @@ HostPadInput keys_down(const Settings& settings, std::initializer_list<SDL_Scanc
 }
 
 void keyboard_defaults() {
-    const Settings settings;
+    const Settings settings = Settings::classic();
     // WASD walk: main stick only, no D-pad bits, the panel cursor stays.
     for (const auto code : {SDL_SCANCODE_W, SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_D}) {
         const auto input = keys_down(settings, {code});
@@ -95,7 +95,7 @@ void keyboard_defaults() {
 }
 
 void controller_defaults() {
-    const Settings settings;
+    const Settings settings = Settings::classic();
     GamepadState pad;
     // The D-pad is the D-pad only.
     pad.buttons[SDL_GAMEPAD_BUTTON_DPAD_UP] = true;
@@ -134,7 +134,7 @@ void controller_defaults() {
     pad.buttons[SDL_GAMEPAD_BUTTON_EAST] = true;
     check(gamepad_input(settings, pad).buttons == (pad_button::z | pad_button::a | pad_button::b), "Face buttons / Z changed");
     // A button bound to a stick direction walks (rebinding in the F1 menu).
-    Settings walk_dpad;
+    Settings walk_dpad = Settings::classic();
     walk_dpad.pad[std::size_t(PadKey::stick_up)][0] = {PadInput::Kind::button, SDL_GAMEPAD_BUTTON_DPAD_UP};
     walk_dpad.pad[std::size_t(PadKey::dpad_up)] = {};
     pad = {};
@@ -162,7 +162,7 @@ void migration() {
                               "[gamepad]\na=a\nb=b\nx=x\ny=y\nstart=start\nup=dpup\ndown=dpdown\nleft=dpleft\nright=dpright\n"
                               "l=lefttrigger, leftshoulder\nr=righttrigger\nz=rightshoulder\n";
     auto s = parsed(old_default);
-    const Settings fresh;
+    const Settings fresh; // (the new controls, control_scheme.hpp)
     check(s.keys == fresh.keys, "The old default keyboard layout did not become the new default");
     check(s.pad == fresh.pad, "The old default controller layout did not become the new default");
     // Saving writes the new names and drops the old ones.
@@ -280,15 +280,18 @@ std::string text_of(const char* name) { return name ? name : ""; }
 // up and down, the C-stick) do not count. With the default bindings (D-pad up
 // is bound to "D-pad up") nothing clashes, else the wheel would never open.
 void gesture_clashes() {
-    const Settings fresh;
+    const Settings fresh = Settings::classic();
     check(fresh.gesture_key == SDL_SCANCODE_B && fresh.gesture_pad == GesturePad::dpad_up, "gestures: B and D-pad up by default");
     check(fresh.pad[std::size_t(PadKey::dpad_up)][0] == gesture_pad_input(fresh.gesture_pad), "D-pad up is bound to the game's D-pad up");
     check(!gesture_pad_clash(fresh) && !gesture_key_clash(fresh), "gestures: no clash with the default bindings (the wheel opens)");
-    for (const GesturePad pad : {GesturePad::off, GesturePad::dpad_up, GesturePad::left_stick, GesturePad::right_stick, GesturePad::back}) {
-        Settings s;
+    for (const GesturePad pad : {GesturePad::off, GesturePad::dpad_up, GesturePad::left_stick, GesturePad::back}) {
+        Settings s = Settings::classic();
         s.gesture_pad = pad;
         check(!gesture_pad_clash(s), std::string("gestures: every button is free by default: " + std::string(gesture_pad_id(pad))).c_str());
     }
+    Settings pressed = Settings::classic(); // (the right stick pressed is the special skill's by default: the menu says so)
+    pressed.gesture_pad = GesturePad::right_stick;
+    check(gesture_pad_clash(pressed), "gestures: the right stick has the special skill by default");
     check(gesture_pad_input(GesturePad::off) == PadInput{}, "gestures: off has no button");
     check(gesture_pad_input(GesturePad::left_stick) == PadInput{PadInput::Kind::button, SDL_GAMEPAD_BUTTON_LEFT_STICK} &&
               gesture_pad_input(GesturePad::right_stick) == PadInput{PadInput::Kind::button, SDL_GAMEPAD_BUTTON_RIGHT_STICK} &&
@@ -299,7 +302,7 @@ void gesture_clashes() {
         const bool shared = control == PadKey::dpad_up || control == PadKey::dpad_down || pad_key_group(control) == PadGroup::c_stick;
         const std::string expected = shared ? "" : pad_key_name(control);
         // The button on that control alone, in any of its slots.
-        Settings s;
+        Settings s = Settings::classic();
         s.gesture_pad = GesturePad::left_stick;
         s.pad[i][2] = gesture_pad_input(GesturePad::left_stick);
         check(text_of(gesture_pad_clash(s)) == expected, ("gestures: the wheel's button is also " + std::string(pad_key_name(control))).c_str());
@@ -313,7 +316,7 @@ void gesture_clashes() {
         check(!gesture_key_clash(s), "gestures: no key, no clash");
     }
     // D-pad up bound to something else is a clash.
-    Settings s;
+    Settings s = Settings::classic();
     s.pad[std::size_t(PadKey::stick_up)][0] = {PadInput::Kind::button, SDL_GAMEPAD_BUTTON_DPAD_UP};
     check(text_of(gesture_pad_clash(s)) == "Stick up", "gestures: a D-pad that walks keeps its button");
     // The keys' own names, and the chat's key.

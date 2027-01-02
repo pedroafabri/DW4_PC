@@ -298,6 +298,11 @@ void reset_pad_bindings(Target t) {
     t.changed = true;
 }
 
+void set_controls(Target t, bool modern) {
+    t.settings.set_controls(modern);
+    t.changed = true;
+}
+
 void set_screen2_mode(Target t, Screen2Mode mode) {
     t.settings.screen2_mode = mode;
     t.changed = true;

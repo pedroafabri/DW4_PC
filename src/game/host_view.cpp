@@ -14,6 +14,7 @@
 #include "switch2_pro.hpp"
 #include "texture_pack.hpp"
 
+#include "dw4/engine/special_skills.hpp"
 #include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/lobby_travel.hpp"
 
@@ -566,7 +567,7 @@ std::array<HostPadInput, 4> read_live_input(HostView& view) {
             const PadFamily family = view.family_of(view.gamepads[i]);
             const bool clicks = family != PadFamily::gamecube || trigger_clicks(view.gamepads[i]);
             const auto layout = binding_state(read_pad(view.gamepads[i], family), family, view.settings.nintendo_layout, clicks);
-            static const Settings defaults; // GameCube original, as in gamecube_input.
+            static const Settings defaults = Settings::classic(); // GameCube original, as in gamecube_input.
             pad = view.window_pads.apply(i, uses_bindings(view.settings, family) ? view.settings : defaults, layout);
         } else {
             pad = pad_input(view, view.gamepads[i]);
@@ -598,7 +599,9 @@ GestureWheelInput read_gesture_wheel_input(HostView& view, double now, std::uint
     // triggers. A game control on the same button wins, on the pads that play
     // through the bindings.)
     const PadInput wheel_button = gesture_pad_input(settings.gesture_pad);
-    const bool clash = gesture_pad_clash(settings) != nullptr;
+    // (D-pad up is the new controls' selector: there D-pad down opens the
+    // wheel, which the caller decides, control_scheme.hpp.)
+    const bool clash = gesture_pad_clash(settings) != nullptr || (settings.new_controls && settings.gesture_pad == GesturePad::dpad_up);
     for (std::size_t i = 0; i < view.gamepads.size() && i < input.pads.size(); ++i) {
         SDL_Gamepad* device = view.gamepads[i];
         const PadFamily family = view.family_of(device);
@@ -846,11 +849,21 @@ PictureMade make_picture(HostView& view, engine::Engine& engine, int steps, bool
         engine.picture_previous_view = std::nullopt;
     }
     make_party_panes(view, engine, overrides);
-    engine.render(picture.items, picture.camera, picture.clear, &picture.shadow, overrides);
+    // V-mon's punches are his fists': the weapon in his hand waits.
+    engine::PictureOverrides fists;
+    if (const auto* weapons = engine.get<engine::WeaponManager>())
+        for (int slot = 0; slot < 4; ++slot) {
+            if (engine.special().casts[std::size_t(slot)].skill != engine::special::veemon_punch) continue;
+            if (fists.hidden.empty() && overrides) fists = *overrides;
+            weapons->picture_parts(slot, fists.hidden);
+        }
+    engine.render(picture.items, picture.camera, picture.clear, &picture.shadow, fists.hidden.empty() ? overrides : &fists);
     view.crowns.add(engine, picture.items, picture.camera);
     view.vault_looks.add(engine, picture.items);
+    view.foe_looks.replace(engine, picture.items, picture.shadow);
     if (view.monsters) view.monsters->replace(engine, picture.items, picture.shadow, picture.camera);
     if (view.extra_forms) view.extra_forms->replace(engine, picture.items, picture.shadow);
+    view.skill_flames.add(engine, picture.items, picture.camera);
     dev_hide(view.dev, picture.items, picture.shadow);
     picture.items_current = true;
     return PictureMade::drawn;
@@ -940,7 +953,10 @@ PresentedScene present_scene(HostView& view, engine::Engine& engine, double accu
     const HudContext hud{engine, *frame_items, view.slots, view.hud_clock(engine),
                          smooth_blending ? (1.0 - double(present_alpha)) * engine::kFieldSeconds : 0.0};
     if (view.comfort(&ComfortOptions::charge_bar)) view.charge_bar.collect(hud, inserts);
-    if (view.comfort(&ComfortOptions::weapon_window)) {
+    view.skill_bar.collect(hud, inserts);
+    view.technique_selector.collect(hud, inserts);
+    if (view.settings.new_controls) view.technique_selector.mark_favourites(hud, view.settings.favourite_techniques, inserts);
+    if (view.comfort(&ComfortOptions::weapon_window) || view.settings.new_controls) { // (the new controls' selector)
         view.weapon_window.update(engine, view.slots, hud.now);
         view.weapon_window.collect(hud, inserts);
     } else if (view.weapon_window.open()) view.weapon_window.reset();
@@ -967,6 +983,22 @@ PresentedScene present_scene(HostView& view, engine::Engine& engine, double accu
     view.stat_icons.update(&engine, view.comfort(&ComfortOptions::stat_icons));
     renderer->set_stat_icons(&view.stat_icons);
     renderer->set_shadow(frame_shadow);
+    // The free camera looks through the walls before the players of this
+    // picture: one camera's own player, all of a shared one.
+    GlRenderer::SeeThrough see_through;
+    if (const auto* cameras = engine.get<engine::CameraManager>(); cameras && engine.presenting()) {
+        const int own = engine.view_slot();
+        see_through.strength = cameras->see_through(engine, own);
+        if (const auto* models = engine.get<engine::ModelCtrlManager>(); models && see_through.strength > 0)
+            for (int slot = 0; slot < 4; ++slot) {
+                if (engine.player_cameras() && slot != own) continue;
+                const auto* player = models->player(slot);
+                if (!player || !player->generated || !player->node) continue;
+                const auto& at = player->node->matrix;
+                see_through.feet[std::size_t(see_through.count++)] = {at(3, 0), at(3, 1), at(3, 2)};
+            }
+    }
+    renderer->set_see_through(see_through);
     int width = 0, height = 0;
     SDL_GetWindowSizeInPixels(view.window, &width, &height);
     scene.width = width;
@@ -1766,7 +1798,8 @@ void settings_play_section(HostView&, bool online, const std::function<bool(cons
     enum class Group { combat, travel, inventory };
     const auto category = [](const PlayRow& row) {
         if (row.on == &PlayOptions::fight_rules || row.on == &PlayOptions::aim_help ||
-            row.on == &PlayOptions::easy_specials || row.on == &PlayOptions::heal_technique) return Group::combat;
+            row.on == &PlayOptions::easy_specials || row.on == &PlayOptions::heal_technique || row.on == &PlayOptions::strong_disks ||
+            row.on == &PlayOptions::favourites_only) return Group::combat;
         if (row.on == &PlayOptions::area_at_once || row.on == &PlayOptions::hole_services ||
             row.on == &PlayOptions::lobby_digivolve || row.on == &PlayOptions::skip_film) return Group::travel;
         return Group::inventory;
@@ -2200,6 +2233,16 @@ void settings_keyboard_section(HostView& view) {
 void settings_controllers_section(HostView& view) {
     auto& settings = view.settings;
     auto& capture = view.capture;
+    {
+        int scheme = settings.new_controls ? 1 : 0;
+        if (ImGui::Combo("Controls", &scheme, "Classic\0New\0")) {
+            ops::set_controls(host_ops(view), scheme == 1);
+            capture.reset();
+        }
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextDisabled("%s", kControlsNote);
+        ImGui::PopTextWrapPos();
+    }
     if (ImGui::CollapsingHeader("Controllers", ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::PushTextWrapPos(0.0f); // (the notes wrap at the window's edge)
         // The detected controllers, player by player (player 1 is also the

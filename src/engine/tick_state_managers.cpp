@@ -282,6 +282,7 @@ void CameraManager::tick_state(TickArchive& a) {
     a.io(viewer_events_);
     a.io(demo_event_);
     a.io(player_frame_);
+    for (auto& hidden : hidden_) a.io(hidden);
 }
 void CameraManager::owned_nodes(std::vector<Node*>&) const {}
 void CameraManager::tick_rams(std::vector<const Ram*>& out) const { ram_list(out, rams_); }
@@ -658,6 +659,7 @@ void GeneraterManager::tick_state(TickArchive& a) {
         a.io(r->work);
         a.io(r->freeze);
         a.io(r->system_freeze);
+        a.io(r->leaving);
         a.io(r->player_count);
         a.io(r->remaining);
         a.io(r->enemies);

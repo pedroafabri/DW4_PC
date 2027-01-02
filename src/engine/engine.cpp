@@ -7,6 +7,8 @@
 #include "dw4/engine/online_membership.hpp"
 #include "dw4/engine/gate_keeper.hpp"
 #include "dw4/engine/ember_crypt.hpp"
+#include "dw4/engine/expeditions.hpp"
+#include "dw4/engine/special_skills.hpp"
 #include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/shop_keeper.hpp"
 
@@ -775,6 +777,7 @@ void Engine::begin_stage_load(const StageSnapshot* restoring) {
     pending_stage_.clear();
     log("stage change -> " + next);
     if (!restoring) platinum_vault::stage_changes(*this, next);
+    special_.casts = {};
     // This is the first update after the application loop's module reload
     // (Engine::step, loader_teardown_cost): its world clock sample came late
     // by the reload's fraction of a field, the next one is on time again.
@@ -866,6 +869,7 @@ void Engine::begin_stage_load(const StageSnapshot* restoring) {
     snapshot.frame = frame_;
     snapshot.flags = flags_;
     snapshot.vault = vault_;
+    snapshot.skill_gauge = special_.gauge;
     snapshot.counters = counters_;
     snapshot.pad_input_enabled = pad_input_enabled_;
     snapshot.cheats = cheats_;
@@ -927,6 +931,8 @@ void Engine::restore(const StageSnapshot& snapshot, std::uint8_t authorized_kuzu
     world_delta_ = frame_delta(); // the field that step added (no stage is active in it)
     flags_ = snapshot.flags;
     vault_ = snapshot.vault;
+    special_ = {};
+    special_.gauge = snapshot.skill_gauge;
     counters_ = snapshot.counters;
     pad_input_enabled_ = snapshot.pad_input_enabled;
     cheats_ = snapshot.cheats;
@@ -1924,13 +1930,21 @@ void Engine::loader_update() {
         for (const auto& path : common_queue_) loader_queue_.push_back({path});
         // Randomizer: the enemy pool's families from donor stages (no disc
         // time; every machine loads the same).
-        if (cheats_.enemy_shuffle() && !ember_crypt::active(*this)) load_enemy_donors();
+        if (cheats_.enemy_shuffle() && !ember_crypt::active(*this) && !expeditions::current(*this)) load_enemy_donors();
         // The Ember Crypt's guests, on every machine alike.
         if (ember_crypt::active(*this)) {
             std::string text = "ember crypt: guests";
             load_donor_families(ember_crypt::donors(), text, [&](const std::string& what, const auto&) {
                 if (lan_session_) throw std::runtime_error("ember crypt: " + what);
                 log("ember crypt: " + what);
+            });
+            log(text);
+        }
+        if (const auto* quest = expeditions::current(*this)) {
+            std::string text = "expedition: guests";
+            load_donor_families(quest->donors, text, [&](const std::string& what, const auto&) {
+                if (lan_session_) throw std::runtime_error("expedition: " + what);
+                log("expedition: " + what);
             });
             log(text);
         }
@@ -1998,6 +2012,7 @@ void Engine::loader_update() {
         shop_keeper::place(*this);
         platinum_vault::place(*this);
         ember_crypt::place(*this);
+        expeditions::place(*this);
         loader_cost_ += loader_start_cost();
         if (trace_loader())
             if (auto* models = get<ModelCtrlManager>()) {
@@ -2080,6 +2095,9 @@ void Engine::step(const std::array<PadSample, 4>& pads, bool legacy_controls, bo
         const bool plays = online_.enabled ? ((online_.present & ~online_.leaving) >> slot & 1) != 0 : pad.connected;
         aim_help_[std::size_t(slot)] = plays && (pad.buttons & pad_button::aim) != 0;
         pad.buttons &= ~pad_button::aim;
+        controls_[std::size_t(slot)] = {};
+        if (pad.connected && !online_.enabled)
+            controls_[std::size_t(slot)] = {pad.command, pad.free_camera, pad.camera_yaw, pad.camera_pitch};
     }
     if (!online_.enabled) {
         apply_lan_cameras();
@@ -2295,6 +2313,8 @@ void Engine::update_managers() {
             m->update(*this);
     platinum_vault::update(*this);
     ember_crypt::update(*this);
+    expeditions::update(*this);
+    special::update(*this);
     if (sound) sound->server_tick(*this);
     if (sound) sound->update_movie_player(*this);
 }

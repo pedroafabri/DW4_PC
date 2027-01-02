@@ -98,7 +98,7 @@ struct GlRenderer::Impl {
     int u_fog{}, u_fog_color{}, u_fog_range{}, u_skinned{}, u_palette{}, u_tex_matrix{};
     int u_shadow_matrix{}, u_shadow_tex{}, u_shadow_pass{};
     int u_texgen{}, u_pixel_center{}, u_normal{};
-    int u_id_mode{}, u_id{}, u_lod_bias{}, u_metal{};
+    int u_id_mode{}, u_id{}, u_lod_bias{}, u_metal{}, u_open{}, u_open_at{};
     int u_depth_clamp{}, u_palette_tex{};
     PFNGLUNIFORM2FPROC Uniform2f{};
     PFNGLTEXSTORAGE2DPROC TexStorage2D{}; // GL 4.2 / ARB_texture_storage (null without)
@@ -292,6 +292,7 @@ out vec4 v_color;
 out vec2 v_uv;
 out float v_depth;
 out vec4 v_shadow;
+out vec4 v_place; // in the eye's space, and the height in the world
 // The skinning palette's matrix i (Impl::palette_texture; PALETTE_ROWS:
 // kPaletteRows, put in by create_objects). An index outside the texture has
 // no defined value: kept inside.
@@ -330,6 +331,7 @@ void main() {
     v_shadow = u_shadow_matrix * world;
     vec4 eye = u_view * world;
     v_depth = -eye.z;
+    v_place = vec4(eye.xyz, world.y);
     gl_Position = u_proj * eye;
     // GX pixel centre at 7/12 (see Impl::pixel_center): GL y points up.
     gl_Position.xy += gl_Position.w * u_pixel_center;
@@ -375,6 +377,7 @@ in vec3 v_normal;
 in vec2 v_uv;
 in float v_depth;
 in vec4 v_shadow;
+in vec4 v_place;
 uniform sampler2D u_shadow_tex;
 uniform int u_shadow_pass;
 uniform int u_fog;
@@ -392,8 +395,28 @@ uniform float u_alpha_ref;
 uniform int u_id_mode;
 uniform vec4 u_id;
 uniform int u_metal;
+// Scenery before a player (GlRenderer::SeeThrough): how far it opens, and the
+// players in the eye's space with the height of their feet in the world.
+uniform float u_open;
+uniform vec4 u_open_at[4];
 out vec4 o_color;
+// 0 to 1 in a 4 x 4 pattern: the way from open to solid without blending.
+float pattern() {
+    ivec2 p = ivec2(gl_FragCoord.xy) & 3;
+    int a = p.x ^ p.y;
+    return (float(((a & 1) << 3) | ((p.y & 1) << 2) | (a & 2) | ((p.y & 2) >> 1)) + 0.5) / 16.0;
+}
 void main() {
+    if (u_open > 0.0) {
+        float solid = 1.0;
+        for (int i = 0; i < 4; ++i) {
+            vec4 at = u_open_at[i];
+            // (Nearer than the player, and no floor: higher than the feet.)
+            if (at.z >= 0.0 || v_place.z <= at.z + 5.0 || v_place.w <= at.w + 6.0 || v_place.z >= 0.0) continue;
+            solid = min(solid, smoothstep(15.0, 30.0, length(v_place.xy * (at.z / v_place.z) - at.xy)));
+        }
+        if (mix(1.0, solid, u_open) <= pattern()) discard;
+    }
     // Receiver pass (801FE190): the light's map is the multiplier (white
     // where lit, _shadowFactor inside a shadow), MODULATE with white.
     // v_shadow is already the map coordinate; outside the light box the
@@ -857,7 +880,7 @@ void GlRenderer::create_objects() {
     U(model) U(view) U(proj) U(color) U(modulate) U(use_vcol) U(use_tex) U(alpha_func) U(alpha_ref)
     U(lighting) U(light_dir) U(light_col) U(light_count) U(diffuse) U(tex) U(light_ambient)
     U(fog) U(fog_color) U(fog_range) U(skinned) U(palette) U(tex_matrix)
-    U(shadow_matrix) U(shadow_tex) U(shadow_pass) U(texgen) U(pixel_center) U(normal) U(id_mode) U(id) U(metal) U(lod_bias) U(depth_clamp) U(palette_tex)
+    U(shadow_matrix) U(shadow_tex) U(shadow_pass) U(texgen) U(pixel_center) U(normal) U(id_mode) U(id) U(metal) U(open) U(open_at) U(lod_bias) U(depth_clamp) U(palette_tex)
 #undef U
     const auto driver_text = [](GLenum name) {
         const auto* text = reinterpret_cast<const char*>(glGetString(name));
@@ -2681,6 +2704,22 @@ void GlRenderer::render(const std::vector<engine::DrawItem>& items, const engine
     gl.Uniform1i(gl.u_tex, 0);
     gl.Uniform1i(gl.u_shadow_tex, 1);
     gl.Uniform1i(gl.u_shadow_pass, 0);
+    // Scenery the free camera looks through (items without a model instance).
+    const bool see_through = !id_pass_ && !figure_ && see_through_.strength > 0 && see_through_.count > 0;
+    bool opened = false;
+    gl.Uniform1f(gl.u_open, 0.0f);
+    if (see_through) {
+        float at[16]{};
+        for (int i = 0; i < std::min(see_through_.count, 4); ++i) {
+            const auto& feet = see_through_.feet[std::size_t(i)];
+            const auto eye = engine::transform_point({feet.x, feet.y + 10.0f, feet.z}, screen_camera.view);
+            at[i * 4] = eye.x;
+            at[i * 4 + 1] = eye.y;
+            at[i * 4 + 2] = eye.z;
+            at[i * 4 + 3] = feet.y;
+        }
+        for (int i = 0; i < 4; ++i) gl.Uniform4f(gl.u_open_at + i, at[i * 4], at[i * 4 + 1], at[i * 4 + 2], at[i * 4 + 3]);
+    }
     gl.ActiveTexture(GL_TEXTURE0);
     const float sx = screen.width / 640.0f, sy = screen.height / 480.0f;
     if (id_pass_ || figure_) receivers_drawn = true;
@@ -2708,6 +2747,7 @@ void GlRenderer::render(const std::vector<engine::DrawItem>& items, const engine
             glViewport(wide.x, wide.y, wide.width, wide.height);
             gl.pixel_center(wide.width, wide.height);
             glScissor(wide.x, wide.y, wide.width, wide.height);
+            if (std::exchange(opened, false)) gl.Uniform1f(gl.u_open, 0.0f);
             render_shadow_receivers(camera);
             receivers_drawn = true;
         }
@@ -2716,6 +2756,8 @@ void GlRenderer::render(const std::vector<engine::DrawItem>& items, const engine
         const bool flat = authored(2, 3) == 0.0f;
         const bool on_wide = widen != 1.0f && !s.viewport && (!flat || full_screen(item, view, authored));
         const auto proj = !flat && !s.viewport ? widened(authored) : authored;
+        if (const bool open = see_through && !flat && !item.owner && !s.view && !s.projection && !s.viewport; open != opened)
+            gl.Uniform1f(gl.u_open, (opened = open) ? see_through_.strength : 0.0f);
         if (on_wide) {
             glViewport(wide.x, wide.y, wide.width, wide.height);
             gl.pixel_center(wide.width, wide.height);
@@ -2908,6 +2950,7 @@ void GlRenderer::render(const std::vector<engine::DrawItem>& items, const engine
     }
     gl.BindVertexArray(0);
     set_bias(0.0f);
+    if (opened) gl.Uniform1f(gl.u_open, 0.0f);
     if (!receivers_drawn) {
         glViewport(wide.x, wide.y, wide.width, wide.height);
         gl.pixel_center(wide.width, wide.height);

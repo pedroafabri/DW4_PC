@@ -223,7 +223,7 @@ void MenuScript::update(Host& host) {
             {"down", SDL_GAMEPAD_BUTTON_DPAD_DOWN}, {"left", SDL_GAMEPAD_BUTTON_DPAD_LEFT},   {"right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT},
             {"thor-l2", kThorL2Button},             {"thor-r2", kThorR2Button}};
         if (name == "l2" || name == "r2") {
-            SDL_SetJoystickVirtualAxis(joystick_, name == "l2" ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, down ? 32767 : 0);
+            SDL_SetJoystickVirtualAxis(joystick_, name == "l2" ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, down ? 32767 : -32768);
             return;
         }
         for (const auto& [n, button] : map)

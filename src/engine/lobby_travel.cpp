@@ -105,7 +105,7 @@ constexpr std::array<Place, 30> kPlaces{{
      [](const Engine& e) { return !e.online().enabled; }},
     {shop_keeper::kPlace, Part::terminal, "Shop Keeper", {{{{67, 10, -80}, 180}, {{67, 10, -74}, 180}, {{67, 10, -68}, 180}, {{67, 10, -62}, 180}}},
      [](const Engine& e) { return !e.online().enabled; }},
-    {platinum_vault::kPlace, Part::terminal, "Platinum Vault", {{{{81, 10, -80}, 180}, {{81, 10, -74}, 180}, {{81, 10, -68}, 180}, {{81, 10, -62}, 180}}},
+    {platinum_vault::kPlace, Part::terminal, "Platinum Vault", {{{{61, 10, -99}, 180}, {{54, 10, -102}, 180}, {{68, 10, -102}, 180}, {{73.5f, 10, -105}, 180}}},
      [](const Engine& e) { return !e.online().enabled; }},
 
     {20, Part::central, "Save Keeper", {{{{-120, 40, -40}, -90}, {{-114, 40, -40}, -90}, {{-108, 40, -40}, -90}, {{-102, 40, -40}, -90}}}, always},

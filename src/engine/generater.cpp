@@ -1,6 +1,7 @@
 #include "dw4/engine/boss_reward.hpp"
 #include "dw4/engine/managers.hpp"
 #include "dw4/engine/ember_crypt.hpp"
+#include "dw4/engine/expeditions.hpp"
 #include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/randomizer.hpp"
 #include "dw4/engine/randomizer_loot.hpp"
@@ -73,6 +74,7 @@ bool GeneraterManager::command(Engine& engine, Ram& base, std::string_view comma
             if (!ram.done) ram.started = true;
         } else {
             ram.system_freeze = false;
+            ram.leaving = false;
         }
         return true;
     }
@@ -82,22 +84,24 @@ bool GeneraterManager::command(Engine& engine, Ram& base, std::string_view comma
     }
     if (command == "STOPREVERS") {
         if (!ram.work) return true;
-        ram.system_freeze = true;
-        for (std::size_t i = 0; i < ram.enemies.size(); ++i) {
-            Packet p;
-            engine.messenger().send(engine, "MODELCTRL", i < ram.enemy_models.size() ? ram.enemy_models[i] : ram.enemy_name, ram.enemies[i],
-                                    "SQ_ERAS", p);
-        }
-        ram.remaining += int(ram.enemies.size());
-        ram.enemies.clear();
-        ram.enemy_models.clear();
-        ram.watch.clear();
-        if (ram.remaining != 0 && ram.state == 3) ram.state = 2;
+        // The floor fields of a dungeon end the waves of the rooms behind as
+        // soon as ANY player steps on them: in the original the leash keeps
+        // everybody together. With a camera each, somebody may still fight
+        // there: that wave goes once nobody is near it (update).
+        bool apart = false;
+        if (engine.lan_cameras())
+            if (const auto* models = engine.get<ModelCtrlManager>())
+                for (int slot = 0; slot < 4; ++slot) {
+                    const auto* player = models->player(slot);
+                    apart = apart || (player && player->hp > 0 && !engine.party_together(slot));
+                }
+        if (apart && attended(engine, ram)) ram.leaving = true;
+        else dismiss(engine, ram);
         return true;
     }
     if (command == "RESET") {
         ram.started = false;
-        ram.work = false;
+        ram.work = ram.leaving = false;
         ram.done = false;
         ram.state = 0;
         ram.enemies.clear();
@@ -107,7 +111,7 @@ bool GeneraterManager::command(Engine& engine, Ram& base, std::string_view comma
     }
     if (command == "RESTART") {
         ram.started = true;
-        ram.work = false;
+        ram.work = ram.leaving = false;
         ram.state = 0;
         ram.enemies.clear();
         ram.enemy_models.clear();
@@ -122,25 +126,75 @@ bool GeneraterManager::command(Engine& engine, Ram& base, std::string_view comma
     return false;
 }
 
+void GeneraterManager::dismiss(Engine& engine, GeneRam& ram) {
+    ram.leaving = false;
+    ram.system_freeze = true;
+    for (std::size_t i = 0; i < ram.enemies.size(); ++i) {
+        Packet p;
+        engine.messenger().send(engine, "MODELCTRL", i < ram.enemy_models.size() ? ram.enemy_models[i] : ram.enemy_name, ram.enemies[i],
+                                "SQ_ERAS", p);
+    }
+    ram.remaining += int(ram.enemies.size());
+    ram.enemies.clear();
+    ram.enemy_models.clear();
+    ram.watch.clear();
+    if (ram.remaining != 0 && ram.state == 3) ram.state = 2;
+}
+
+// Near one of its enemies, or of the places they come from.
+bool GeneraterManager::attended(Engine& engine, const GeneRam& ram) {
+    constexpr float kNear = 150.0f; // (about what a player's camera shows)
+    auto* models = engine.get<ModelCtrlManager>();
+    if (!models) return false;
+    std::vector<Vec3f> places;
+    for (std::size_t i = 0; i < ram.enemies.size(); ++i) {
+        const auto* enemy = models->find(i < ram.enemy_models.size() ? ram.enemy_models[i] : ram.enemy_name, ram.enemies[i]);
+        if (enemy && enemy->generated && enemy->node) places.push_back({enemy->node->matrix(3, 0), enemy->node->matrix(3, 1), enemy->node->matrix(3, 2)});
+    }
+    const auto base = ram.data.boolean(4) ? Vec3f{} : ram.data.vec3(3).value_or(Vec3f{});
+    for (const auto& p : vec3_list(ram.data.ref(5))) places.push_back(base + p);
+    for (int slot = 0; slot < 4; ++slot) {
+        const auto* player = models->player(slot);
+        if (!player || !player->node || player->hp <= 0 || (engine.lan_left() & (1u << slot))) continue;
+        const Vec3f at{player->node->matrix(3, 0), player->node->matrix(3, 1), player->node->matrix(3, 2)};
+        for (const auto& place : places) {
+            const auto way = place - at;
+            if (dot(way, way) < kNear * kNear) return true;
+        }
+    }
+    return false;
+}
+
 // 802FC9FC: FIND_SPACE a free RAM of the enemy model, place it on the next
 // generation point and GENERATE it with the record number and maximum HP.
 int GeneraterManager::spawn(Engine& engine, GeneRam& ram, int count) {
     auto points = vec3_list(ram.data.ref(5));
     auto turns = float_list(ram.data.ref(6));
-    // (The Ember Crypt's waves stand where the crypt says, in the world's own space.)
-    const auto own = ember_crypt::places(engine, ram.data.str(2));
+    // (An own dungeon's waves may stand where it says, in the world's own space.)
+    auto own = ember_crypt::places(engine, ram.data.str(2));
+    const bool crypt = !own.empty();
+    if (!crypt) own = expeditions::places(engine, ram.data.str(2));
     if (!own.empty()) {
         points.assign(own.begin(), own.end());
-        turns.assign(own.size(), -1.5707964f);
+        if (crypt || turns.empty()) turns.assign(own.size(), -1.5707964f);
+        else turns.assign(own.size(), float(turns.front()));
     }
+    const auto* db = engine.get<DatabaseManager>();
     if (points.empty()) return 0;
     int spawned = 0;
     for (; spawned < count; ++spawned) {
         std::string model = ram.enemy_name;
+        // (A wave of an own dungeon may have more than one kind.)
+        const int record = expeditions::record_at(engine, ram.data.str(2), std::size_t(ram.point) % points.size(), ram.enemy_record);
+        int max_hp = ram.enemy_max_hp;
+        if (record != ram.enemy_record && db) {
+            model = db->text("enemy", record, "MODEL");
+            max_hp = db->number("enemy", record, "HPMAX").value_or(1);
+        }
         int index = -1;
         if (!ram.shuffled) {
             Packet find;
-            engine.messenger().send(engine, "MODELCTRL", ram.enemy_name, -1, "FIND_SPACE", find);
+            engine.messenger().send(engine, "MODELCTRL", model, -1, "FIND_SPACE", find);
             if (find.ints.empty()) break;
             index = find.ints[0];
         } else {
@@ -175,7 +229,7 @@ int GeneraterManager::spawn(Engine& engine, GeneRam& ram, int count) {
         // Prefer a usable entry of the generator, then the ordinary
         // entrance for that family. Infermon enters with SQ_SWON,
         // Minotarumon's only turns labels. Rules 1 keep SQ_ENTR.
-        if (model != ram.enemy_name && !seq.empty())
+        if ((model != ram.enemy_name || expeditions::current(engine)) && !seq.empty())
             if (auto* models = engine.get<ModelCtrlManager>(); models && !models->enters_with(model, seq)) seq.clear();
         if (ram.shuffled && model != ram.enemy_name && engine.cheats().randomizer.rules == randomizer::kRulesPlaces &&
             (seq.empty() || seq == "SQ_ENTR")) seq = randomizer::entry_sequence(model);
@@ -183,7 +237,7 @@ int GeneraterManager::spawn(Engine& engine, GeneRam& ram, int count) {
         Packet generate;
         generate.vectors = {position, Vec3f{0, turn, 0}};
         generate.strings.emplace_back(seq.empty() ? std::string("SQ_ENTR") : seq);
-        generate.ints = {ram.enemy_record, ram.enemy_max_hp};
+        generate.ints = {record, max_hp};
         engine.messenger().send(engine, "MODELCTRL", model, index, "GENERATE", generate);
         char at[64];
         std::snprintf(at, sizeof(at), " at (%.0f, %.0f, %.0f)", position.x, position.y, position.z);
@@ -814,7 +868,7 @@ void GeneraterManager::static_check(Engine& engine) {
 // comes from DATABASE enemy.
 void GeneraterManager::start_work(Engine& engine, GeneRam& ram, int live_players) {
     ram.work = true;
-    ram.freeze = ram.system_freeze = false;
+    ram.freeze = ram.system_freeze = ram.leaving = false;
     ram.player_count = live_players;
     ram.remaining = 0;
     ram.enemies.clear();
@@ -871,6 +925,7 @@ void GeneraterManager::update(Engine& engine) {
             if (live_players == 0) continue;
             start_work(engine, ram, live_players);
         }
+        if (ram.leaving && !attended(engine, ram)) dismiss(engine, ram);
         if (ram.freeze || ram.system_freeze) {
             refresh(engine, ram);
             continue;

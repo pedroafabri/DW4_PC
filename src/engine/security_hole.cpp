@@ -65,10 +65,10 @@ bool offered(Engine& engine, int slot) {
     return engine.messenger().count("SUBWND", std::nullopt, -1) != 0;
 }
 
-bool press(Engine& engine, int slot) {
+bool press(Engine& engine, int slot, bool gate) {
     if (!offered(engine, slot)) return false;
     Packet window;
-    window.ints.push_back(slot);
+    window.ints = {slot, gate ? 1 : 0};
     window.strings.emplace_back(kProgramName);
     engine.messenger().send(engine, "SUBWND", std::nullopt, 0, "GENERATE", window);
     const auto* windows = engine.get<SubWindowManager>();
@@ -101,6 +101,26 @@ void heal_and_save(Engine& engine, int slot) {
     for (const char* category : {"PLAYER", "ENEMY"}) engine.messenger().send(engine, category, std::nullopt, -1, "OFCTRL", packet);
     engine.messenger().send(engine, "PLAYER", std::nullopt, -1, "ALLCLEARSTATUS", packet);
     engine.lobby_depart("stagIS12", kSavePoint);
+}
+
+void gate_trip(Engine& engine, int slot) {
+    // 803B1390: 802EBCFC("Player", index) sets GAMERAM GETCOMMON
+    // GATESTAGENAME / GATESTAGENO before gatedisc.lua.
+    auto* sys = engine.get<GameSystem>();
+    sys->gate_stage_name = "Player";
+    sys->gate_stage_no = slot;
+    const Engine::TriggerScope trigger(engine, slot);
+    engine.run_script("gatedisc.lua");
+}
+
+void use_gate_disk(Engine& engine, int slot) {
+    auto* sys = engine.get<GameSystem>();
+    if (!sys || !on_pad(engine, slot) || engine.demo().running()) return;
+    auto& count = sys->players[std::size_t(slot)].disk_count(kGateDisk);
+    if (count <= 0) return;
+    if (!engine.party_together(slot)) return engine.report_party_apart(slot);
+    --count;
+    gate_trip(engine, slot);
 }
 
 bool saving(const Engine& engine) {

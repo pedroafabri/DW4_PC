@@ -127,7 +127,7 @@ const Vec3f kMenuCursor{115.0f, 145.0f, 0.0f};     // 8045A368 / 8045A36C
 // Port (the pause Device Folder's quick equip, docs/ROUND_PAUSE_LOADOUT_NOTES.md
 // stage 5): use the game's button glyphs in the shortcuts. The
 // letter F matches the right column and the disabled shop price.
-constexpr const char* kQuickEquipHint = "\x81\xe0 Favorite (F)   \x81\xdc Equip   \x81\xe6 Auto";
+constexpr const char* kQuickEquipHint = "\x81\xe0 Favorite (F)   \x81\xdc Equip   \x81\xe6 Auto   L Mark";
 
 // The i_stmenu02 frame for one to three partners (SQ_1xOPEN .. SQ_3xOPEN).
 std::string partner_frame(const char* kind, std::size_t partners) {
@@ -140,6 +140,7 @@ std::string partner_frame(const char* kind, std::size_t partners) {
 // ---------------------------------------------------------------------------
 struct DeviceMenu : Window {
     int device{};                   // +84
+    quick_menus::Marks marks;       // Port: with marks Break and Give take all of them, not the line under the cursor
     std::shared_ptr<Window> list;   // +88: the device list, closed to give
     int target{};                   // +92
     std::vector<int> partners;      // +96
@@ -151,6 +152,16 @@ struct DeviceMenu : Window {
         note.remember("STWINFONT29", "font000");
         note.text_script(engine, "txt_status.lua", call);
         return note;
+    }
+    static std::string count(std::size_t n) { return std::to_string(n) + (n == 1 ? " marked item" : " marked items"); }
+    // A device the game lets its player give away now.
+    static bool may_give(Engine& engine, int player, int at) {
+        auto* sys = engine.get<GameSystem>();
+        auto* db = engine.get<DatabaseManager>();
+        const auto* p = slot_of(engine, player);
+        if (!sys || !db || !p || at < 0 || at >= int(p->devices.size())) return false;
+        const auto& d = p->devices[std::size_t(at)];
+        return !d.flag && sys->device_may_leave(engine, player, at) && db->number(device_table(d), d.record, "ISJYOUDO").value_or(0) != 0;
     }
     // Port: the device may leave the folder (GameSystem::device_may_leave).
     bool may_leave(Engine& engine) const {
@@ -212,7 +223,11 @@ struct DeviceMenu : Window {
                 // no form loses its last usable weapon
                 // (GameSystem::device_may_leave); otherwise the original's
                 // "This Item cannot be damaged." (call 145) as before.
-                if (d.flag) {
+                if (const auto marked = marks.down(p->devices); !marked.empty()) {
+                    auto& note = add_message(engine, 78);
+                    note.textset(engine, "STWINFONT29", "font000", "Break " + count(marked.size()) + "?");
+                    set_step(1);
+                } else if (d.flag) {
                     add_message(engine, 144);
                     set_step(10);
                 } else if (may_leave(engine)) {
@@ -234,7 +249,12 @@ struct DeviceMenu : Window {
             }
             if (step == 2) {
                 if (!child_done()) return;
-                if (selection == 0 && may_leave(engine)) p->remove_device(device);
+                if (const auto marked = marks.down(p->devices); !marked.empty()) {
+                    auto* sys = engine.get<GameSystem>();
+                    if (selection == 0 && sys)
+                        for (const int at : marked)
+                            if (sys->device_may_leave(engine, player, at)) p->remove_device(at);
+                } else if (selection == 0 && may_leave(engine)) p->remove_device(device);
             }
             if (child_done()) next_state(2);
             return;
@@ -255,7 +275,9 @@ struct DeviceMenu : Window {
             // while it is the last one the form can equip or the last one a
             // form could use, GameSystem::device_may_leave: "This Item
             // cannot be sent." as for the devices the original never gives.)
-            if (d.flag) call = 146;
+            if (const auto marked = marks.down(p.devices); !marked.empty())
+                call = std::none_of(marked.begin(), marked.end(), [&](int at) { return may_give(engine, player, at); }) ? 147 : partners.empty() ? 148 : 0;
+            else if (d.flag) call = 146;
             else if (!may_leave(engine)) call = 147;
             else if (db.number(device_table(d), d.record, "ISJYOUDO").value_or(0)) call = partners.empty() ? 148 : 0;
             else call = 147;
@@ -282,8 +304,9 @@ struct DeviceMenu : Window {
             open_model(engine, "i_stmenu02", 0, partner_frame("CHIP", partners.size()), "SQ_CLOSE");
             remember("STWINFONT39", "font000");
             text_script(engine, "txt_status.lua", 73);
-            text(engine, "STWINFONT14", "font000", db.text(device_table(d), d.record, "NAME"), "LEFT");
-            const Vec3f rgb = device_color(d);
+            const auto marked = marks.down(p.devices);
+            text(engine, "STWINFONT14", "font000", marked.empty() ? db.text(device_table(d), d.record, "NAME") : count(marked.size()), "LEFT");
+            const Vec3f rgb = marked.empty() ? device_color(d) : Vec3f{1, 1, 1};
             textctl(engine, "STWINFONT14", "font000", "COLOR", &rgb);
             sizes.clear();
             for (std::size_t k = 0; k < partners.size() && k < 3; ++k) {
@@ -320,7 +343,20 @@ struct DeviceMenu : Window {
             // again; offline the frozen world keeps the size the partner
             // list showed.)
             auto* other = target >= 0 && target < int(partners.size()) ? slot_of(engine, partners[std::size_t(target)]) : nullptr;
-            if (!may_leave(engine)) {
+            if (const auto marked = marks.down(p.devices); !marked.empty()) {
+                std::size_t sent = 0;
+                for (const int at : marked) {
+                    if (!other || other->devices.size() >= 36 || !may_give(engine, player, at)) continue;
+                    ItemDevice moved = p.devices[std::size_t(at)];
+                    if (moved.type == 3) moved.rank = 0; // (as below)
+                    p.remove_device(at);
+                    other->devices.push_back(moved);
+                    ++sent;
+                }
+                note.text_script(engine, "txt_status.lua", sent ? 131 : 149);
+                if (sent && sent < marked.size())
+                    note.textset(engine, "STWINFONT29", "font000", std::to_string(sent) + " of " + count(marked.size()) + " sent.");
+            } else if (!may_leave(engine)) {
                 note.text_script(engine, "txt_status.lua", 147);
             } else if (other && target < int(sizes.size()) && sizes[std::size_t(target)] < 36 && other->devices.size() < 36 &&
                        device >= 0 && device < int(p.devices.size())) {
@@ -1083,6 +1119,8 @@ struct CtrlFolder : Window {
                 auto& menu = add_child<DeviceMenu>(engine);
                 menu.mode = selection;
                 menu.device = selection;
+                menu.marks = list->marks;
+                list->marks.lines.clear();
                 menu.list = shared_child(list);
                 mark();
                 set_step(2);

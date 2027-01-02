@@ -1386,6 +1386,11 @@ int SubWindowManager::techniques_player(int view_slot) const {
     if (!program.running || !program.window) return -1;
     return program.window->techniques_player();
 }
+int SubWindowManager::technique_line(int view_slot) const {
+    const Program& program = own_window_open(view_slot) ? own_[std::size_t(view_slot)] : main_;
+    if (!program.running || !program.window) return -1;
+    return program.window->technique_line();
+}
 
 bool SubWindowManager::window_open() const {
     if (main_.running) return true;
@@ -1521,6 +1526,7 @@ bool SubWindowManager::command(Engine& engine, Ram&, std::string_view command, P
                 own = Program{};
                 own.program = program;
                 own.player = player;
+                own.gate = packet.integer(1, 0) == 1;
                 own.running = true;
                 // (Not OFCTRL: a player off control takes no hit.)
                 engine.hold_own_input(player, true, true);
@@ -1543,6 +1549,7 @@ bool SubWindowManager::command(Engine& engine, Ram&, std::string_view command, P
         }
         main_.program = program;
         main_.player = player;
+        main_.gate = program == hole::kProgram && packet.integer(1, 0) == 1;
         main_.running = true;
         main_.state = 0;
         // 8034FBF0..8034FC40: models and generators freeze, the messenger
@@ -1711,7 +1718,7 @@ void SubWindowManager::update(Engine& engine) {
                 messenger.send(engine, "LAYERCTL", std::nullopt, -1, "SWITCH", p);
             }
             if (main_.program == 0) main_.window = std::make_unique<subwnd::StatusCtrl00>();
-            else main_.window = subwnd::make_hole_window(main_.program == hole::kLobbyProgram);
+            else main_.window = subwnd::make_hole_window(main_.program == hole::kLobbyProgram, main_.gate);
             main_.window->manager = this;
             main_.window->player = main_.player;
         } else if (main_.program == travel::kProgram) {
@@ -1806,6 +1813,7 @@ void SubWindowManager::update(Engine& engine) {
         main_.program = 0;
         if (lobby && choice >= 0) hole::change_form(engine, main_.player, choice);
         else if (!lobby && choice == hole::kSaveChoice) hole::heal_and_save(engine, main_.player);
+        else if (!lobby && choice == hole::kGateChoice) hole::use_gate_disk(engine, main_.player);
         return;
     }
     if (main_.program == shop_keeper::kProgram) {
@@ -1895,7 +1903,7 @@ void SubWindowManager::update_own(Engine& engine, int slot) {
             p.strings = {layer, "DISPOFF"};
             messenger.send(engine, "LAYERCTL", std::nullopt, -1, "SWITCH", p);
         }
-        if (own.program == hole::kProgram) own.window = subwnd::make_hole_window(false);
+        if (own.program == hole::kProgram) own.window = subwnd::make_hole_window(false, own.gate);
         else own.window = std::make_unique<subwnd::StatusCtrl00>();
         own.window->manager = this;
         own.window->player = slot;

@@ -55,7 +55,10 @@ const std::array<KeyInfo, kPadKeyCount> kKeys{{
     {"C-stick right", "cstick_right", PadGroup::c_stick, Channel::c_stick, pad_direction::positive_x, {SDL_SCANCODE_KP_6}},
     {"Cast buffs", "cast_buffs", PadGroup::buttons, Channel::button, pad_button::buffs, {}},
     {"Rapid attack (hold)", "rapid_attack", PadGroup::buttons, Channel::button, kRapidHeld, {}},
-    {"Turn in place (hold)", "turn_in_place", PadGroup::buttons, Channel::button, kTurnHeld, {SDL_SCANCODE_LCTRL}},
+    {"Special skill", "special_skill", PadGroup::buttons, Channel::button, pad_button::skill, {SDL_SCANCODE_U}},
+    {"HP Disk", "hp_disk", PadGroup::buttons, Channel::button, kHpDisk, {}},
+    {"MP Disk", "mp_disk", PadGroup::buttons, Channel::button, kMpDisk, {}},
+    {"Reset camera", "camera_reset", PadGroup::buttons, Channel::button, kCameraReset, {}},
 }};
 
 // Before the separate D-pad and C-stick inputs, [keyboard] / [gamepad] "up",
@@ -168,8 +171,37 @@ const std::array<std::array<PadInput, Settings::kKeysPerButton>, kPadKeyCount> k
     {{{B::button, SDL_GAMEPAD_BUTTON_DPAD_LEFT}}},
     {{{B::button, SDL_GAMEPAD_BUTTON_DPAD_RIGHT}}},
     {}, {}, {}, {},
-    {}, {}, {}, // Cast buffs, rapid attack and turn in place (the right stick does it) have no default binding.
+    {}, {}, // Cast buffs and rapid attack have no default binding.
+    {{{B::button, SDL_GAMEPAD_BUTTON_RIGHT_STICK}}},
+    {}, {}, {}, // The HP and MP disks and the camera belong to the new controls.
 }};
+
+namespace {
+// The new controls: the same table but for the shoulders, the triggers and
+// the sticks' buttons (control_scheme.hpp says what each does).
+std::array<std::array<PadInput, Settings::kKeysPerButton>, kPadKeyCount> new_pad_defaults() {
+    auto pad = kPadDefaults;
+    pad[std::size_t(PadKey::l)] = {{{B::axis, SDL_GAMEPAD_AXIS_LEFT_TRIGGER}}};
+    pad[std::size_t(PadKey::r)] = {};
+    pad[std::size_t(PadKey::z)] = {{{B::button, SDL_GAMEPAD_BUTTON_LEFT_STICK}}};
+    pad[std::size_t(PadKey::camera_reset)] = {{{B::button, SDL_GAMEPAD_BUTTON_RIGHT_STICK}}};
+    pad[std::size_t(PadKey::special_skill)] = {{{B::axis, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER}}};
+    pad[std::size_t(PadKey::hp_disk)] = {{{B::button, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER}}};
+    pad[std::size_t(PadKey::mp_disk)] = {{{B::button, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER}}};
+    return pad;
+}
+// (The keyboard: E and R take the disks, keypad 5 and Home the camera, the technique list has no key.)
+std::array<std::array<SDL_Scancode, Settings::kKeysPerButton>, kPadKeyCount> default_keys(bool modern) {
+    std::array<std::array<SDL_Scancode, Settings::kKeysPerButton>, kPadKeyCount> keys{};
+    for (std::size_t i = 0; i < kPadKeyCount; ++i) keys[i] = kKeys[i].keys;
+    if (!modern) return keys;
+    keys[std::size_t(PadKey::r)] = {};
+    keys[std::size_t(PadKey::hp_disk)] = {SDL_SCANCODE_E};
+    keys[std::size_t(PadKey::mp_disk)] = {SDL_SCANCODE_R};
+    keys[std::size_t(PadKey::camera_reset)] = {SDL_SCANCODE_KP_5, SDL_SCANCODE_HOME};
+    return keys;
+}
+} // namespace
 
 const char* pad_key_name(PadKey key) { return kKeys[std::size_t(key)].name; }
 const char* pad_key_ini_name(PadKey key) { return kKeys[std::size_t(key)].ini; }
@@ -265,11 +297,16 @@ Settings::Settings() {
     reset_pad();
 }
 
-void Settings::reset_pad() { pad = kPadDefaults; }
+void Settings::reset_pad() { pad = new_controls ? new_pad_defaults() : kPadDefaults; }
 
-void Settings::reset_keys() {
-    for (std::size_t i = 0; i < kPadKeyCount; ++i) keys[i] = kKeys[i].keys;
+void Settings::set_controls(bool modern) {
+    if (modern == new_controls) return;
+    new_controls = modern;
+    reset_pad();
+    reset_keys();
 }
+
+void Settings::reset_keys() { keys = default_keys(new_controls); }
 
 Settings Settings::load() {
     IniFile ini;
@@ -341,10 +378,19 @@ Settings Settings::parse(IniFile document) {
     // inputs: their keys go to the main stick, except the arrow keys, which
     // stay the D-pad's (the new default) unless a direction had only arrow
     // keys - then they keep walking and the D-pad keys stay unbound.
+    // [gamepad] controls: a file from before the new controls has every
+    // binding of the original's; those it never changed take the new ones.
+    const auto scheme = ini.get("gamepad", "controls");
+    settings.new_controls = !scheme || *scheme != "classic";
+    settings.reset_keys();
+    settings.reset_pad();
+    const bool older = !scheme;
     std::array<bool, kPadKeyCount> keys_from_file{};
     for (std::size_t i = 0; i < kPadKeyCount; ++i)
         if (const auto value = ini.get("keyboard", kKeys[i].ini)) {
-            settings.keys[i] = parse_list<SDL_Scancode>(*value, key_code);
+            const auto read = parse_list<SDL_Scancode>(*value, key_code);
+            if (older && read == kKeys[i].keys) continue;
+            settings.keys[i] = read;
             keys_from_file[i] = true;
         }
     for (int d = 0; d < 4; ++d) {
@@ -365,7 +411,13 @@ Settings Settings::parse(IniFile document) {
     std::array<bool, kPadKeyCount> pad_from_file{};
     for (std::size_t i = 0; i < kPadKeyCount; ++i)
         if (const auto value = ini.get("gamepad", kKeys[i].ini)) {
-            settings.pad[i] = parse_list<PadInput>(*value, [](const std::string& name) { return pad_input_from_name(name); });
+            const auto read = parse_list<PadInput>(*value, [](const std::string& name) { return pad_input_from_name(name); });
+            if (older && read == kPadDefaults[i]) continue;
+            // (Before "Reset camera" the right stick's button was the new controls' Z.)
+            if (settings.new_controls && PadKey(i) == PadKey::z && !ini.get("gamepad", "camera_reset") &&
+                read[0] == PadInput{B::button, SDL_GAMEPAD_BUTTON_RIGHT_STICK} && read[1] == PadInput{})
+                continue;
+            settings.pad[i] = read;
             pad_from_file[i] = true;
         }
     for (int d = 0; d < 4; ++d) {
@@ -451,6 +503,16 @@ Settings Settings::parse(IniFile document) {
             if (*word == row.words[0]) settings.play.*row.on = false;
             else if (*word == row.words[1]) settings.play.*row.on = true;
         }
+    const std::string favourites = ini.get_or("gameplay", "favourite_techniques", "");
+    for (std::string_view list = favourites; !list.empty();) {
+        const auto comma = std::min(list.find(','), list.size());
+        std::string_view entry = list.substr(0, comma);
+        list.remove_prefix(std::min(comma + 1, list.size()));
+        while (!entry.empty() && entry.front() == ' ') entry.remove_prefix(1);
+        int family = -1;
+        std::from_chars(entry.data(), entry.data() + entry.size(), family);
+        if (family >= 0 && family < 20) settings.favourite_techniques |= 1u << family;
+    }
     settings.texture_pack = ini.get_or("mods", "textures", "");
     settings.dump_textures = ini.get_bool("mods", "dump_textures", settings.dump_textures);
     {
@@ -591,6 +653,14 @@ void Settings::store() {
     ini_.set("gameplay", "loading", fast_loading ? "fast" : "original");
     for (const auto& row : kPlayRows) ini_.set("gameplay", row.key, row.words[play.*row.on ? 1 : 0]);
     if (hole_hints > 0) ini_.set_int("gameplay", "hole_hints", hole_hints);
+    {
+        std::string list;
+        for (int family = 0; family < 20; ++family)
+            if (favourite_techniques >> family & 1u) list += (list.empty() ? "" : ", ") + std::to_string(family);
+        if (list.empty()) ini_.remove("gameplay", "favourite_techniques");
+        else ini_.set("gameplay", "favourite_techniques", list);
+    }
+    ini_.set("gamepad", "controls", new_controls ? "new" : "classic");
     // The old combined direction inputs are migrated (parse) and dropped.
     for (const char* legacy : kLegacyDirections) {
         ini_.remove("keyboard", legacy);

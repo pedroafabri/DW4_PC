@@ -55,10 +55,10 @@ void fill_gesture_ui(GestureUi& ui, const Settings& settings, int species, bool 
     ui.all.resize(count);
 }
 
-std::vector<std::string> gesture_how_to(GesturePad pad, const std::string& key) {
+std::vector<std::string> gesture_how_to(GesturePad pad, const std::string& key, bool new_controls) {
     std::vector<std::string> lines;
     if (pad != GesturePad::off)
-        lines.push_back(std::string("Wheel button (") + menu::kGesturePadNames[std::size_t(pad)] +
+        lines.push_back(std::string("Wheel button (") + (new_controls ? menu::kGesturePadNewNames : menu::kGesturePadNames)[std::size_t(pad)] +
                         "): hold it, tilt the right stick and let go. Or tap it and choose.");
     if (!key.empty()) lines.push_back("Wheel key (" + key + "): hold it, move the mouse and let go. Or press it, then a number from 1 to 8.");
     return lines;

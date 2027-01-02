@@ -97,6 +97,14 @@ public:
     // frame: samplers, the game's own mipmaps, the pack level, the memory
     // budget, sharpening and the shadow map size.
     void set_graphics(const GraphicsOptions& options);
+    // The free camera: scenery between the eye and these places (the players'
+    // feet) is drawn open round them, `strength` 0 (off) to 1.
+    struct SeeThrough {
+        float strength = 0;
+        int count = 0;
+        std::array<engine::Vec3f, 4> feet{};
+    };
+    void set_see_through(const SeeThrough& see_through) { see_through_ = see_through; }
     const GraphicsOptions& graphics() const { return graphics_; }
     // Clears the GL error flags; an error raised since the last check is
     // logged ("renderer: GL error 0x... <where> (frame N)", the first 20)
@@ -458,6 +466,7 @@ private:
     std::unique_ptr<TextureStreamer> streamer_;
     std::unique_ptr<Upload> upload_;
     GraphicsOptions graphics_;
+    SeeThrough see_through_;
     Caps caps_;
     GlStrings gl_strings_;
     bool cpu_decode_{};               // DW4_TEXTURE_CPU_DECODE: block formats decoded on the CPU (test of that path)

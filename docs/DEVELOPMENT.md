@@ -424,7 +424,8 @@ player's quick panel flag).
 - `DW4_GOD` keeps players alive, `DW4_ONE_HIT` makes player hits defeat their
   target, `DW4_INFINITE_MP` keeps MP full.
 - `DW4_WEAPON=n` (a record of the weapon table) replaces the first weapon a
-  new player starts with.
+  new player starts with; `DW4_PARTNER=model` (`p_vmon`) is the first player's
+  Digimon.
 - `DW4_DEVICES=type:record:rank:value,...`, `DW4_DISKS=record:count,...` and
   `DW4_BITS=n`, `DW4_XDATA=n`, `DW4_LEVEL=n` and `DW4_FORMS=species,...` fill a
   new player's folders, level and forms; `DW4_BOXES=n` sets how many loot
@@ -774,11 +775,20 @@ old updaters accept no new file in the zip. A build without `DW4_PC_REPOSITORY`
 looks for nothing; configure with `-DDW4_PC_REPOSITORY=owner/name` to try it in
 dist. ctest `windows_update`.
 
-Turning in place: `ModelCtrlManager::update_player` and `fight::steer` read the
-C-stick (`fight::turn_stick`, never online). The rate `fight::kTurnInPlace`
-itself marks a turn under way. The button "Turn in place" is the host's alone:
-`turn_in_place` (`pad_helper.hpp`) moves the walking stick into the C-stick
-before the pads are sent or recorded.
+The new controls (`src/game/control_scheme.hpp`, ctest `control_scheme`) turn a
+device's pad into the simulation's before it is sent or recorded, one step at a
+time. What no original button says travels in `PadSample::command` (`pad_command`:
+cast a pcTech row, an HP, MP or Raise Disk, the Gate Disk's question, the spin) and in the free camera's angles;
+`Engine::step` keeps both for the step (`slot_controls`). The rest is in the
+simulation: `PanelManager::quick_use`, `ModelCtrlManager::quick_command` and
+`quick_spin`, `hole::press` and `CameraManager::free_view`. The free camera keeps
+the box camera's distance; `CameraManager::see_through` says whether something
+stands before the player, and `GlRenderer::set_see_through` then leaves out the
+scenery in front of the players. Online takes none of them. Test runs play
+the classic controls; `DW4_CONTROLS=new` translates their script too (`HPDISK`,
+`MPDISK` and `CAMRESET` are its own buttons), and a menu script's pad plays the new ones.
+`DW4_STRONG_DISKS=1` and `DW4_FAVOURITES_ONLY=1` set the two options. A save state
+file with such a step is version 5.
 
 The party's menus: offline and on LAN, START with two or more players opens an
 own window (the online ones, SEAMLESS.md 5.3) under the original program's
@@ -817,8 +827,30 @@ I<77>` and `STAGECTL NEXTSTAGE dng102b3`; `SEEK n explore:matz02` then fights
 through it. ctest `platinum_vault_*`.
 
 Agumon's quests are `kQuests` in `platinum_vault.cpp`: title, level, stage,
-player point and two texts each. He lists them by level (the talk window has
-room for three and "Not now."), and the lowest member's level opens one.
+player point and two texts each. He lists them by level, three a page (the talk
+window has room for three and a last line, "More..." or "Not now."), and the
+lowest member's level opens one.
+
+The further dungeons are the table of `expeditions.cpp` (`VaultState::quest` 2 on,
+player points 79 on): level, stage, texts, waves by generator, boss, lights and
+donor families each, and the foes' own columns (`kFoes`, virtual rows 1100 +
+4 * foe + difficulty). `foe_looks.cpp` paints the disc's families by hue and
+builds Pagumon and SkullMammothmon's bones from code: mesh, picture and movement;
+Pagumon's behaviour and body boxes are Goburimon's. ctest `expeditions_*`. To play
+one: `PLAYERPOINT SETGENERATEPOS I<79>` and `STAGECTL NEXTSTAGE dng101b2`, then
+`SEEK n explore:matz02`. What maps of our own would need is
+[research/NEW_MAPS.md](research/NEW_MAPS.md).
+
+Special skills (`special_skills.hpp`) are simulation: gauge and casts are
+`Engine::special()`, in the snapshot since version 53 and in the tick state. The
+key is `pad_button::skill` (LAN 1059), `SKILL` in an `--input` script. A new
+skill needs a `Skill`, its kind and its branch in `press`, `update` and
+`damage`. ctest `special_skills`.
+
+A wave that a floor field starts stops when a player steps on the next field
+(`STOPREVERS`). With a camera for each player that emptied a room somebody else was
+still fighting in, so `GeneRam::attended` keeps such a wave while the party is
+apart and a living player is near it. ctest `lan_cameras`.
 
 The Ember Crypt (`ember_crypt.hpp`, `VaultState::quest` 1, since snapshot 52
 and LAN 1058) is the east wing of `dng204b2`, player point 78. It shares the

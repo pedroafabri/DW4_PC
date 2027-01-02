@@ -118,7 +118,7 @@ void draw_gesture_page(HostView& view, GestureUi& ui, bool paused) {
 
     // ---- The settings
     ImGui::SeparatorText("Settings");
-    if (int pad = int(settings.gesture_pad); ImGui::Combo("Wheel button", &pad, menu::kGesturePadNames, int(std::size(menu::kGesturePadNames))))
+    if (int pad = int(settings.gesture_pad); ImGui::Combo("Wheel button", &pad, settings.new_controls ? menu::kGesturePadNewNames : menu::kGesturePadNames, int(std::size(menu::kGesturePadNames))))
         ops::set_gesture_pad(host_ops(view), GesturePad(pad));
     if (const char* clash = gesture_button_clash(view)) ImGui::TextDisabled("%s", gesture_clash_text(clash, false).c_str());
     else if (settings.gesture_pad == GesturePad::back) ImGui::TextDisabled("%s", gesture_back_note(back_button_toggles_menu(view)));

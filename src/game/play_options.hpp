@@ -35,6 +35,8 @@ struct PlayOptions {
     bool lobby_digivolve = true;
     bool easy_specials = false;
     bool heal_technique = false;
+    bool strong_disks = false;
+    bool favourites_only = false;
     bool operator==(const PlayOptions&) const = default;
 };
 
@@ -74,7 +76,11 @@ inline constexpr PlayRow kPlayRows[] = {
     {&PlayOptions::easy_specials, "easy_specials", {"off", "on"}, "general.easy_specials", "Easy special attacks", {"Off", "On"},
      "With new fight rules, hold guard and a direction, then tap attack for a shield dash.", 0},
     {&PlayOptions::heal_technique, "emergency_heal", {"disk", "technique"}, "general.emergency_heal", "Emergency heal", {"Disk first", "Technique first"},
-     "With new fight rules, Y can try a technique before a disk. A hit can interrupt the cast. Open the disk panel with L first to use a disk.", 0},
+     "The HP Disk button of the new controls, or Y of the classic ones with new fight rules, can try a technique before a disk. A hit can interrupt the cast. Open the disk panel with L first to use a disk.", 0},
+    {&PlayOptions::strong_disks, "disk_order", {"weakest", "strongest"}, "general.disk_order", "HP and MP Disk buttons", {"Weakest first", "Strongest first"},
+     "New controls: which disk the HP and MP Disk buttons take. When one kind runs out, the next one follows.", 0},
+    {&PlayOptions::favourites_only, "technique_selector", {"all", "favourites"}, "general.technique_selector", "Technique selector", {"All", "Favourites"},
+     "New controls: what the D-pad goes through. Mark favourites in START > Techniques > MP Tech. with Y.", 0},
 };
 inline constexpr const char* kPlaySection = "Play"; // both menus' heading
 
@@ -82,7 +88,9 @@ inline constexpr const char* kPlayOnlineLock = "Online everybody plays with the 
 inline constexpr const char* kPlayLanLock = "On LAN, the host chooses this setting.";
 
 // The same help beside the controls in both menus.
-inline constexpr const char* kWeaponBindHelp = "D-pad left or right changes weapons. Down opens lobby travel or services at an open Security Hole.";
+inline constexpr const char* kWeaponBindHelp = "D-pad left or right changes weapons (new controls: or techniques, up switches). Down opens lobby travel or services at an open Security Hole.";
+inline constexpr const char* kControlsNote = "New: techniques, disks and the special skill have a button each, the right stick turns the camera. Classic: as on the GameCube. A change "
+                                             "sets the bindings of that layout.";
 inline constexpr const char* kBuffBindHelp = "With new fight rules, press Cast buffs or tap D-pad right in the technique panel (R) to cast missing or expiring buffs.";
 inline constexpr const char* kRapidBindHelp = "With new fight rules, hold Rapid attack to repeat attacks. Bind it separately to keep charging with A.";
 
@@ -124,6 +132,7 @@ inline void set_play_preset(PlayOptions& options, bool modernized, bool online =
     if (modernized) options.area_at_once = at_once;
     options.easy_specials = false;
     options.heal_technique = false;
+    options.strong_disks = options.favourites_only = false;
 }
 // Whether the game plays as the console's with them. The aim help is not asked
 // for: without the new fights it does nothing, and online it is on at the start

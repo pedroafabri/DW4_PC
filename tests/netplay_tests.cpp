@@ -69,7 +69,7 @@ int port() {
 
 constexpr std::uint64_t kHash = 0x1234abcdull;
 // This build's LAN protocol (netplay.cpp kProtocol: the original's 54 with this fork's additions).
-constexpr std::uint32_t kLanProtocol = 1058;
+constexpr std::uint32_t kLanProtocol = 1060;
 constexpr std::uint8_t kHello = 1, kReject = 8, kGesture = 9;
 
 // A message as netplay.cpp frames it: type u8, payload size u32 LE, payload.
@@ -199,9 +199,9 @@ void old_guest(std::uint32_t protocol, const std::string& tag, const std::string
     const std::string expected = *online::lan_hello_problem(protocol, kLanProtocol, tag, kHash, kHash);
     check(text_of(payload) == expected, who + ": the guest reads \"" + text_of(payload) + "\"");
     const std::string versions = " (LAN version " + std::to_string(protocol) + ", ";
-    check(expected == "Your game is older than the host's: update it to play together" + versions + "the host's 1058).",
+    check(expected == "Your game is older than the host's: update it to play together" + versions + "the host's 1060).",
           who + ": an update text for the older guest");
-    check(status == "Waiting for players: 1 of 2. A player with an older game could not join: it needs an update" + versions + "yours 1058).",
+    check(status == "Waiting for players: 1 of 2. A player with an older game could not join: it needs an update" + versions + "yours 1060).",
           who + ": the host's status names it (\"" + status + "\")");
     check(!host.active() && error.empty(), who + ": nothing started, the host waits on");
     close_raw(guest);
@@ -233,7 +233,7 @@ void old_host() {
     std::vector<std::uint8_t> payload;
     check(receive_message(peer, type, payload) && type == kHello, "the guest says hello");
     check(payload.size() >= 4 && std::uint32_t(payload[0] | payload[1] << 8 | payload[2] << 16 | payload[3] << 24) == kLanProtocol,
-          "LAN protocol 1058");
+          "LAN protocol 1060");
     const std::string tag = text_of(std::vector<std::uint8_t>(payload.begin() + 4, payload.end()));
     check(tag == online::kLanGame && tag == "GDJEB2", "one tag on every platform: \"" + tag + "\"");
     Bytes reject;
@@ -289,7 +289,7 @@ void earlier_host(std::uint32_t host_protocol) {
         refused = !error.empty();
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    check(error == "Rejected: The host's game is older than yours: the host needs an update to play together (LAN version 1058, the host's " + who + ").",
+    check(error == "Rejected: The host's game is older than yours: the host needs an update to play together (LAN version 1060, the host's " + who + ").",
           "the guest's text for the " + who + " host: \"" + error + "\"");
     check(!guest.active(), "nothing started with the " + who + " host");
     close_raw(peer);
@@ -454,7 +454,7 @@ void guest_rejoins() {
     check(started[0] && started[1] && started[2] && started[3], "the session starts on all four");
     check(again.local_slot() == 1 && other.local_slot() == 2 && last.local_slot() == 3, "the new guest plays player 2, the others 3 and 4");
     // Steps 1-3 are the input delay's; from step 4 on each machine's own input.
-    const auto sample = [](std::uint32_t buttons) { return dw4::PadSample{true, {}, {}, buttons}; };
+    const auto sample = [](std::uint32_t buttons) { return dw4::PadSample{true, {}, {}, buttons, std::uint16_t(buttons + 1), true, std::int16_t(-int(buttons)), 4321}; };
     for (std::uint64_t step = 1; step <= 8; ++step) {
         if (step > 3)
             for (int m = 0; m < 4; ++m) machines[m]->submit_local(step, sample(0x100u * std::uint32_t(m + 1) + std::uint32_t(step)));
@@ -478,6 +478,9 @@ void guest_rejoins() {
             for (int slot = 0; slot < 4; ++slot)
                 check(pads[std::size_t(slot)].connected && pads[std::size_t(slot)].buttons == 0x100u * std::uint32_t(slot + 1) + step,
                       where + ": player " + std::to_string(slot + 1) + "'s input" + (slot == 1 ? " (the guest that joined again)" : ""));
+            for (const auto& pad : pads)
+                check(pad.command == pad.buttons + 1 && pad.free_camera && pad.camera_yaw == -int(pad.buttons) && pad.camera_pitch == 4321,
+                      where + ": the new controls' command and camera");
         }
     }
     for (auto* machine : machines) check(!machine->desync() && !machine->playing_after_leave(8), "no desync, everybody plays");

@@ -142,6 +142,10 @@ inline Result option(HostView& view, F1Actions& f, Key key, int delta) {
     case Key::music_volume: return volume(s.music_volume, ops::set_music_volume);
     case Key::effects_volume: return volume(s.effects_volume, ops::set_effects_volume);
     case Key::movie_volume: return volume(s.movie_volume, ops::set_movie_volume);
+    case Key::controls:
+        return choice(s.new_controls ? "New" : "Classic", [&] { ops::set_controls(host_ops(view), !s.new_controls); });
+    case Key::disk_order: return play(&PlayOptions::strong_disks, "Weakest", "Strongest");
+    case Key::technique_selector: return play(&PlayOptions::favourites_only, "All", "Favourites");
     case Key::count: break;
     }
     return {};

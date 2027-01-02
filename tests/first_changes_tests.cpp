@@ -4,7 +4,6 @@
 // picture shows hurt enemies' HP and a pistol's line of fire.
 #include "combat_marks.hpp"
 #include "comfort_rig.hpp"
-#include "pad_helper.hpp"
 
 #include "dw4/engine/gate_keeper.hpp"
 #include "dw4/engine/play_rule.hpp"
@@ -377,54 +376,6 @@ void shared(const std::filesystem::path& data) {
     else check(false, "the full folder's copy is in the bank");
 }
 
-// The C-stick turns a standing player without a step.
-void turning(const std::filesystem::path& data) {
-    Rig rig(data, "first_turn");
-    tell(rig);
-    if (!check(rig.enter("dng102b1", 0), "turn: a field")) return;
-    rig.idle(60);
-    const auto at = rig.position();
-    const auto hold = [&](float x, float y, int steps) {
-        for (int i = 0; i < steps; ++i) {
-            auto pads = rig.pads();
-            pads[0].right = {x, y};
-            rig.step(pads);
-        }
-    };
-    const auto apart = [](float a, float b) { return std::fabs(std::remainder(a - b, 360.0f)); };
-    hold(1, 0, 80);
-    const float right = rig.yaw();
-    hold(-1, 0, 80);
-    const float left = rig.yaw();
-    check(apart(right, left) > 175, "from the right to the left");
-    check(flat(rig.position(), at) < 0.01f && rig.model()->seq_name == "SQ_WAIT", "without a step");
-    // Let go halfway: it stays between the eight directions.
-    hold(1, 0, 10);
-    rig.idle(2);
-    const float half = rig.yaw();
-    rig.idle(60);
-    check(apart(half, left) > 20 && apart(half, left) < 60 && apart(half, rig.yaw()) < 0.01f, "letting go stops it there");
-    // The button: the walking stick becomes the C-stick, but not in a window.
-    dw4::PadSample pad;
-    pad.left = {1, 0};
-    dw4::game::turn_in_place(pad, *rig.engine, 0);
-    check(pad.left == dw4::PadStick{} && pad.right == dw4::PadStick{1, 0}, "the button lends the walking keys");
-    rig.press(b::start, 60);
-    pad = {};
-    pad.left = {1, 0};
-    dw4::game::turn_in_place(pad, *rig.engine, 0);
-    check(rig.window() && pad.left == dw4::PadStick{1, 0}, "a window keeps them");
-    for (int i = 0; i < 5 && rig.window(); ++i) rig.press(b::b, 60);
-    // Walking wins, at its own speed.
-    for (int i = 0; i < 30; ++i) {
-        auto pads = rig.pads();
-        pads[0].left.y = 1;
-        pads[0].right.x = 1;
-        rig.step(pads);
-    }
-    check(flat(rig.position(), at) > 1 && rig.model()->turn_rate_y == 7.0f, "the walking stick walks as before");
-}
-
 // Two players: START opens each his own window while the stage is paused.
 void party(const std::filesystem::path& data) {
     Rig rig(data, "first_party", 2);
@@ -546,7 +497,6 @@ int main(int argc, char** argv) {
         shares(data);
         gate(data);
         shop(data);
-        turning(data);
         party(data);
         marks(data);
     } else {

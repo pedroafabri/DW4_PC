@@ -56,7 +56,7 @@ void fill_gesture_ui(GestureUi& ui, const Settings& settings, int species, bool 
 // ---- The texts both menus' pages share
 // How the wheel is opened, a line per device that has a button or key for it.
 // `key`: the wheel key's name (empty: none, or a machine without a keyboard).
-std::vector<std::string> gesture_how_to(GesturePad pad, const std::string& key);
+std::vector<std::string> gesture_how_to(GesturePad pad, const std::string& key, bool new_controls = false);
 // What gesture_pad_clash / gesture_key_clash found: "This button is also B.
 // The game control wins." (`key`: "This key ...").
 std::string gesture_clash_text(const char* control, bool key);

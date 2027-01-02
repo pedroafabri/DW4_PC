@@ -104,6 +104,9 @@ class WeaponWindowHud {
 public:
     // One port event of a step (any kind). `now`: seconds of a steady clock.
     void observe(const engine::PortEvent& event, const LocalSlots& slots, double now);
+    // The new controls' selector opens it without a switch (control_scheme.hpp), or closes it for the techniques.
+    void show(int slot, double now);
+    void close(int slot) { if (slot >= 0 && slot < 4) windows_[std::size_t(slot)].open = false; }
     // Once a pass, before collect: the time runs out, and it closes at once
     // with a quick panel, a window, a sign, a talk, a stage change or a defeat.
     void update(const engine::Engine& engine, const LocalSlots& slots, double now);

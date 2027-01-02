@@ -112,7 +112,7 @@ GamepadState pressed(std::initializer_list<SDL_GamepadButton> buttons) {
 }
 
 void binding_spaces() {
-    const Settings defaults;
+    const Settings defaults = Settings::classic();
     const auto game = [&](PadFamily family, NintendoLayout layout, const GamepadState& state) {
         return gamepad_input(defaults, binding_state(state, family, layout)).buttons;
     };
@@ -171,7 +171,7 @@ void binding_spaces() {
     const auto in = gamecube_input(sticks);
     check(in.stick.x > 0.99f && in.c_stick.y > 0.99f, "GC main stick and C-stick");
     // Which pads the bindings speak for (the gesture wheel's button asks).
-    Settings layout;
+    Settings layout = Settings::classic();
     for (const PadFamily family : {PadFamily::generic, PadFamily::ps5, PadFamily::switch_pro, PadFamily::thor, PadFamily::keyboard})
         check(uses_bindings(layout, family), "every other device plays through the bindings");
     check(!uses_bindings(layout, PadFamily::gamecube), "a GameCube pad on the original layout does not");
@@ -185,7 +185,7 @@ void binding_spaces() {
 Face face(PadFamily family, PromptControl control, const Settings& settings) { return prompt_face(family, settings, control).face; }
 
 void pictures_follow_bindings() {
-    Settings s;
+    Settings s = Settings::classic();
     // Defaults.
     check(face(PadFamily::ps5, PromptControl::a, s) == Face::cross, "PS A is cross");
     check(face(PadFamily::ps4, PromptControl::b, s) == Face::circle, "PS B is circle");
@@ -211,13 +211,13 @@ void pictures_follow_bindings() {
         check(face(family, PromptControl::dpad_down, s) == Face::dpad_down, "D-pad down");
     check(std::string_view(prompt_control_token(PromptControl::dpad_down)) == "DDOWN", "its token in texts");
     check(prompt_face(PadFamily::keyboard, s, PromptControl::dpad_down).key == "Down", "keyboard D-pad down: the arrow key");
-    Settings elsewhere;
+    Settings elsewhere = Settings::classic();
     elsewhere.pad[std::size_t(PadKey::dpad_down)] = {{{PadInput::Kind::button, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER}}};
     elsewhere.keys[std::size_t(PadKey::dpad_down)] = {SDL_SCANCODE_J};
     check(face(PadFamily::xbox_one, PromptControl::dpad_down, elsewhere) == Face::rb && prompt_face(PadFamily::keyboard, elsewhere, PromptControl::dpad_down).key == "J",
           "D-pad down bound to something else: its picture");
     // A rebinding changes the picture: A on EAST (the user's own a=b).
-    Settings rebound;
+    Settings rebound = Settings::classic();
     rebound.pad[std::size_t(PadKey::a)] = {{{PadInput::Kind::button, SDL_GAMEPAD_BUTTON_EAST}}};
     check(face(PadFamily::ps5, PromptControl::a, rebound) == Face::circle, "rebound A on PS: circle");
     check(face(PadFamily::xbox_one, PromptControl::a, rebound) == Face::letter_b, "rebound A on Xbox: B");
@@ -248,7 +248,7 @@ void pictures_follow_bindings() {
     check(prompt_face(PadFamily::keyboard, s, PromptControl::start).key == "Escape", "keyboard Start: Escape");
     check(prompt_face(PadFamily::keyboard, s, PromptControl::stick).keys[0] == "W", "keyboard stick: W");
     check(prompt_face(PadFamily::keyboard, s, PromptControl::back).key == "Escape", "keyboard menus: Esc goes back");
-    Settings keys;
+    Settings keys = Settings::classic();
     keys.keys[std::size_t(PadKey::a)] = {SDL_SCANCODE_SPACE};
     check(prompt_face(PadFamily::keyboard, keys, PromptControl::a).key == "Space", "rebound key");
     check(key_cap_label("Return") == "ENTER" && key_cap_label("Keypad 8") == "8" && key_cap_label("Up") == "^" &&
@@ -318,7 +318,7 @@ void migration() {
     check(Settings::parse(IniFile::parse("[gamepad]\na=a\nb=b\nx=x\ny=y\n")).nintendo_layout == NintendoLayout::by_label, "default faces: by label");
     // A file whose faces a player bound his own way (this owner's a=b, b=a,
     // x=y, y=x) keeps them by position: every binding stays what it was.
-    const auto custom = Settings::parse(IniFile::parse("[gamepad]\na=b\nb=a\nx=y\ny=x\nstart=start\nl=lefttrigger, leftshoulder\n"));
+    const auto custom = Settings::parse(IniFile::parse("[gamepad]\ncontrols=classic\na=b\nb=a\nx=y\ny=x\nstart=start\nl=lefttrigger, leftshoulder\n"));
     check(custom.nintendo_layout == NintendoLayout::by_position, "custom faces: by position");
     check(custom.pad[std::size_t(PadKey::a)][0] == PadInput{PadInput::Kind::button, SDL_GAMEPAD_BUTTON_EAST}, "custom A kept");
     check(custom.pad[std::size_t(PadKey::l)][1] == PadInput{PadInput::Kind::button, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER}, "L's second binding kept");
@@ -430,7 +430,7 @@ void thor() {
     check(thor_style_from_property("0") == ThorStyle::standard && thor_style_from_property("1\n") == ThorStyle::xbox &&
               !thor_style_from_property("") && !thor_style_from_property("2"),
           "persist.sys.gamepad.type");
-    const Settings defaults;
+    const Settings defaults = Settings::classic();
     const auto game = [&](NintendoLayout layout, const GamepadState& state) {
         return gamepad_input(defaults, binding_state(state, PadFamily::thor, layout)).buttons;
     };
@@ -459,7 +459,7 @@ void thor() {
           "the Switch Pro keeps its swap");
     set_thor_codes(ThorStyle::standard);
     // The pictures: Nintendo letters, L1 / R1, L2 / R2, Start / Select.
-    Settings s;
+    Settings s = Settings::classic();
     check(face(PadFamily::thor, PromptControl::a, s) == Face::letter_a && face(PadFamily::thor, PromptControl::b, s) == Face::letter_b,
           "Thor A / B pictures");
     check(face(PadFamily::thor, PromptControl::confirm, s) == Face::letter_a && face(PadFamily::thor, PromptControl::back, s) == Face::letter_b,
@@ -493,7 +493,7 @@ void thor() {
 
 void pictures() {
     const char* dir = std::getenv("DW4_PADS_ART_DIR");
-    const Settings settings;
+    const Settings settings = Settings::classic();
     for (std::size_t f = 0; f < kPadFamilyCount; ++f) {
         const auto family = PadFamily(f);
         const auto atlas = build_prompt_atlas(family, settings);
@@ -515,7 +515,7 @@ void pictures() {
         if (dir) write_bmp(std::string(dir) + "/atlas_" + family_id(family) + ".bmp", atlas.image);
     }
     // A rebinding redraws: A on EAST is a circle on PlayStation.
-    Settings rebound;
+    Settings rebound = Settings::classic();
     rebound.pad[std::size_t(PadKey::a)] = {{{PadInput::Kind::button, SDL_GAMEPAD_BUTTON_EAST}}};
     check(build_prompt_atlas(PadFamily::ps4, rebound).image.rgba != build_prompt_atlas(PadFamily::ps4, settings).image.rgba, "rebinding redraws");
 
@@ -570,7 +570,7 @@ void pictures() {
                   std::string("keyboard ") + prompt_control_token(control) + ": one cap over the whole picture");
             check(dark_share(kb.image, kb.icon(control)) > 0.05f, std::string("keyboard ") + prompt_control_token(control) + ": large labels");
         }
-        Settings keys;
+        Settings keys = Settings::classic();
         keys.keys[std::size_t(PadKey::b)] = {SDL_SCANCODE_BACKSPACE};
         keys.keys[std::size_t(PadKey::x)] = {SDL_SCANCODE_LEFT};
         const auto signs = build_prompt_atlas(PadFamily::keyboard, keys);
@@ -580,7 +580,7 @@ void pictures() {
     // Only the families on screen are drawn, once per binding change.
     {
         PromptAtlasCache cache;
-        Settings live;
+        Settings live = Settings::classic();
         cache.set_settings(live);
         cache.atlas(PadFamily::ps5);
         cache.atlas(PadFamily::ps5);

@@ -239,6 +239,7 @@ steps of ten. After 100 the next step returns to zero.
 | Page | Settings |
 | --- | --- |
 | Combat | Fight rules, aim help, shield dash, healing, charge bar and weapon window |
+| Controls | New or Classic controls, weakest or strongest disk first, all or favourite techniques in the selector |
 | Gameplay | Menu speed, area changes, digivolution, Security Hole services, banking, fast travel and gear per form |
 | Screen | Widescreen, smooth motion, stat and item details, effect timers and boss results |
 | Players | Name tags, HP and MP numbers and arrows to team members |
@@ -569,17 +570,75 @@ stage change is over in about a third of a second of real time.
 
 ## Controls
 
+*Controls* (F1 > Controls, or START > Options > Controls) has two layouts: **New**, the default of this fork,
+and **Classic**, the GameCube's. Choosing one sets its bindings; every binding
+can be changed after that. A settings file from before the new controls moves to
+them and keeps what you had changed.
+
+### New controls
+
+| In play | Gamepad | Keyboard |
+| --- | --- | --- |
+| Walk | Left stick | W / A / S / D |
+| Turn the camera | Right stick | Keypad 8 / 4 / 2 / 6, or hold the right mouse button and move |
+| Attack, talk | South | Enter, Space, K |
+| Jump | West | J |
+| Guard; twice quickly: the Spiral Attack | East | Backspace, L |
+| Cast the chosen technique | North | I |
+| Next or previous weapon or technique | D-pad Left / Right | Left / Right Arrow |
+| Open the selector; again: weapons or techniques | D-pad Up | Up Arrow |
+| A Security Hole's or the lobby's window, else gestures | D-pad Down | Down Arrow |
+| MP Disk / HP Disk | Left / right shoulder | R / E |
+| List of all disks | Left trigger | Q |
+| Special skill (with a full bar) | Right trigger | U |
+| Status panel (the original's Z) | Left stick pressed in | Z |
+| Reset the camera | Right stick pressed in | Keypad 5, Home |
+| START | Start | Esc, Tab |
+
+- **Selector.** A strip over your panel shows your weapons or, in the same
+  place, your techniques: name, MP and the two beside it. It closes after a
+  moment. Left and Right also work while it is closed and change what it showed
+  last. The chosen technique stays chosen when its rank rises.
+- **Favourites.** *Technique selector* (F1 > Settings > Play, or *Techniques* in START >
+  Options > Controls) shows all
+  techniques or only your favourites. START > Techniques > MP Tech. marks one
+  with **Y** (a yellow square). Without a mark it shows all.
+- **Disk buttons.** *HP and MP Disk buttons* (F1 > Settings > Play, or *Disk buttons*
+  in START > Options > Controls) takes the
+  weakest disk first or the strongest; when one kind runs out, the next one
+  follows. *Emergency heal: Technique first* makes the HP button try a healing
+  technique before a disk. The cost and the wait are those of the panels. With
+  full HP or MP nothing is used.
+- **D-pad Down in the lobby.** A tap opens fast travel, holding it the gesture
+  wheel. With fast travel off it is the wheel at once.
+- **Camera.** It goes all the way round your Digimon and from nearly level to
+  nearly straight down, always at the area's own distance. A wall that would
+  hide your Digimon is drawn open around it. *Reset camera* brings the area's
+  own view back, and the next area starts with its own. With several players on one PC,
+  player 1 turns the shared camera; on LAN everybody turns their own.
+- **Disks of a place.** On an open Security Hole the screen says *to use Gate
+  Disk*, beside a fallen partner *to use Raise Disk*: there South (the attack
+  button) uses the disk instead of attacking. The Gate Disk asks first and then
+  takes everybody to the lobby; the Raise Disk raises at once. Without the disk
+  it says *No Gate Disk* or *No Raise Disk*, and South attacks.
+- **Spiral Attack.** Turning the stick once round and attacking still works, as
+  does guard and a direction twice (Slam Attack).
+- **In menus** the buttons are the original's: the left shoulder and trigger are
+  L, the right shoulder is Z, the right trigger is R.
+
+### Classic controls
+
 | Original | Keyboard (default, rebindable) | Gamepad (default, rebindable) |
 | --- | --- | --- |
 | Main stick (walk, menus) | W / A / S / D | Left stick |
 | D-pad (menus, quick panel cursor, switch weapons; Down in the lobby: fast travel) | Arrow keys | D-pad |
-| C-stick (turn in place, quick panel cursor) | Keypad 8 / 4 / 2 / 6 | Right stick |
-| Turn in place (hold, with the walking keys) | Left Ctrl | (the right stick does it) |
+| C-stick (quick panel cursor) | Keypad 8 / 4 / 2 / 6 | Right stick |
 | A (talk, confirm, use the panel's line) | Enter, Space, K | South (Nintendo pads: the A button) |
 | B (cancel) | Backspace, L | East (Nintendo pads: the B button) |
 | X (jump) | J | West (Nintendo pads: the X button) |
 | Y | I | North (Nintendo pads: the Y button) |
 | START | Esc, Tab | Start |
+| Special skill (this fork, with a full bar) | U | Right stick pressed in |
 | L / R (disk / technique panel) | Q / E | Left / right trigger (L also on the left shoulder) |
 | Z | Z | Right shoulder |
 
@@ -588,7 +647,8 @@ walks, the quick panels (R techniques, L disks) move their cursor with the
 D-pad or the C-stick only, so walking with a panel open never picks another
 line, and menus take the main stick and the D-pad. With the default keys the
 left hand walks with WASD and opens the panels with Q / E, the right hand
-picks the line with the arrow keys and Space or Enter uses it.
+picks the line with the arrow keys and Space or Enter uses it. An HP Disk and an
+MP Disk button have no default here, but you can bind them.
 
 **D-pad Up** (keyboard: **B**) opens the gesture wheel while your Digimon
 stands or walks and no panel or menu is open; see [Gestures](#gestures).
@@ -867,11 +927,11 @@ rookies with fists or a gun, for example): their Fight Pose is their guard.
 can put the last three on it while playing online. Kuzuhamon Maid Mode has
 no gestures.
 
-- **Controller:** hold **D-pad Up**, tilt the right stick to a gesture and let
-  the D-pad go, as quickly as you like. With one hand: tap D-pad Up without
+- **Controller:** hold **D-pad Down** (classic controls: **D-pad Up**), tilt the right stick to a gesture and let
+  the D-pad go, as quickly as you like. With one hand: tap it without
   touching the stick and the wheel stays; aim with the
   stick or step round it with D-pad Left / Right, then **A** plays, **B** or
-  D-pad Up closes it.
+  the same button closes it.
 - **Keyboard:** hold **B**, move the mouse and let go. Or press B and then a
   number from **1** to **8** (1 is the top, then clockwise). While this wheel
   is open the mouse only aims; then its pointer is back where it was.
@@ -911,7 +971,8 @@ does not stop them.
 **Your own wheel** (F1 > Gestures; `[gestures]` in settings.ini): *Place 1*
 to *Place 8* are the wheel's places, clockwise from the top; a gesture that
 another place has swaps the two. *Reset the wheel* puts the first eight back.
-*Wheel button* is D-pad up, the left or the right stick pressed, View / Back
+*Wheel button* is D-pad down (classic controls: up), the left or the right stick pressed (the new controls have
+both in use, the classic ones the right one, unless you change that), View / Back
 (it no longer opens the F1 menu then, it only closes it; F1 opens it, on
 Android the Back key. On the AYN Thor this button is SELECT, which never opens
 or closes the menu; the Back key does both as before) or off. *Wheel key* (on the PC) is B, another free key or off, and under *Direct
@@ -2598,11 +2659,6 @@ DW4_PC.exe --join 192.168.1.20           rem or --join host:port
   with the same stock and prices; closing one leads back to the list. A shop
   the story keeps shut is grey there too. Quests and Prince Mamemon's trades
   stay where they were. Offline and on LAN.
-- **Turning in place**: the right stick turns a standing player without a
-  step, also while guarding or holding a charged shot. Letting go stops the
-  turn where it is, so a short tap aims between the eight directions. On the
-  keyboard hold *Turn in place* (Left Ctrl; F1 > Controls) and use the walking
-  keys. Offline and on LAN.
 - **Everybody's own menu**: with two or more players on one PC, START opens
   that player's menu in a part of the screen (two halves, or quarters with
   three or four) and the others open theirs with their own START. The game
@@ -2617,8 +2673,8 @@ DW4_PC.exe --join 192.168.1.20           rem or --join host:port
   stays on the ground. What a defeated player drops stays their own. Each
   player's copy of a weapon, Core or Board has its own +N and Mods, drawn at
   the original's odds. Offline and on LAN.
-- **The Platinum Vault**: a dungeon of this fork. Agumon stands beside the
-  Shop Keeper in the Terminal Area and opens it when the whole party is there
+- **The Platinum Vault**: a dungeon of this fork. Agumon stands behind the
+  Save and Shop Keepers in the Terminal Area and opens it when the whole party is there
   and everybody is at least level 10. Numemon, Ogremon, Sukamon, Mecha Rogue and
   the silver PlatinumSukamon hold the rooms; the two buttons in the west open
   the way to KingSukamon, who calls his guard twice. When he falls, each player
@@ -2642,6 +2698,32 @@ DW4_PC.exe --join 192.168.1.20           rem or --join host:port
   folder `models` beside the program holds `ToyAgumon` and `SkullGreymon`, each
   with an `.obj` and a `.png`; otherwise they look like the game's Goburimon and
   SkullGreymon.
+- **Four further dungeons** on Agumon's list, which now has pages (*More...*).
+  Each asks its level of everybody, gives each player a special weapon, Core or
+  Board, and keeps the story's progress of the floor it uses apart:
+  - *Pagumon Burrow* (level 5, Humid Cave B2): Pagumon, a Digimon the disc does not
+    have, with Shamamon and their chief. Bring ice against the Shamamon.
+  - *Crimson Roost* (15, Geko Path B2): Geremon and Shamamon, then Akatorimon. He
+    shrugs fire off; ice hurts him.
+  - *Twin Horn Hold* (25, Vine Tunnel B3): SnowGoburimon, Hyogamon and Fugamon,
+    then a Hyogamon and a Fugamon together. Fire for the blue one, thunder for the
+    red one.
+  - *Bone Glacier* (30, Mecha Nest B3): SnowGoburimon and Hyogamon, then
+    SkullMammothmon. Bring fire.
+- **Special skills**: Agumon and V-mon have one each; the others follow later. The
+  thin bar beside your HP fills by 5% with every hit you land on an enemy. When it is
+  full, press **U** (or the **right trigger**; classic controls: the **right stick** in) to use the skill, which empties it.
+  Agumon's *Baby Flame* burns every enemy in a line ahead of him once, for three
+  times his weapon's hit, more on enemies weak to fire and less on those who resist
+  it. V-mon's *Veemon Punch* hits everyone around him up to three times, for one and a
+  half times his weapon's hit each. A skill never misses, and nothing can hurt
+  or stun you while you use it. Not in the lobby, and not
+  on online servers.
+- **Several items at once**: in the shop's *Sell* list, **L** marks an item with a
+  "+". With marks set, A sells them all after one question, which names their number
+  and price. In the pause menu's Device Folder L marks too, and *Give* and *Break*
+  then act on all of them. Equipped weapons and favorites cannot be marked.
+  This belongs to *Game menus: Fast*, the default.
 - **Heal & Save**: the fourth row of a Security Hole's window. For one Gate
   Disk of the player who asks, everybody gets full HP and MP, defeated players
   stand up, and the save room opens. *Return to the field* leads back to the

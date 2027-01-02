@@ -938,7 +938,7 @@ void machine_start_failures() {
 struct Host {
     std::vector<SDL_Gamepad*> pads;
     PromptTracker tracker;
-    Settings settings;
+    Settings settings = Settings::classic();
     void pump() {
         SDL_UpdateJoysticks();
         SDL_Event event;
@@ -1041,7 +1041,7 @@ void reader_end_to_end() {
         h.*field = true;
         check(held_input(h).buttons == game, std::string("by position, face bindings swapped: ") + name + " is the game's " + name);
     }
-    host.settings = Settings{};
+    host.settings = Settings::classic();
     // Reports stall (and do not come back after a restart): the pad goes
     // to rest rather than keep the held button; they come back: it plays.
     h = {}, h.a = true;

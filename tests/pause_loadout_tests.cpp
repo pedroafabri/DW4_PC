@@ -862,8 +862,8 @@ void full(const std::filesystem::path& data) {
 // board, 7 an accessory, 8 the unidentified weapon, 9 the board worn (main
 // slot) with 10 a blue chip in its pocket, 11 a red chip in socket 1's
 // pocket, 12 a second usable weapon Z (page 2).
-const char* const kHint = "STWINFONT29/font100: <2252> Favorite (F)   <2312> Equip   <2235> Auto";
-const char* const kHintDe = "text shown STWINFONT29/font100: <2252> Favorit (F)   <2312> Ausr<00fc>sten   <2235> Auto";
+const char* const kHint = "STWINFONT29/font100: <2252> Favorite (F)   <2312> Equip   <2235> Auto   L Mark";
+const char* const kHintDe = "text shown STWINFONT29/font100: <2252> Favorit (F)   <2312> Ausr<00fc>sten   <2235> Auto   L Marke";
 
 std::shared_ptr<const dw4::i18n::GameTextCatalog> german() {
 #ifdef DW4_SOURCE_DIR

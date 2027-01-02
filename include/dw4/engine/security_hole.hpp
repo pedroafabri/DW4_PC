@@ -31,7 +31,8 @@ bool on_pad(const Engine& engine, int slot);
 // The pad (model_ctrl.cpp, beside the fast travel): slot pressed kButton alone
 // while standing or walking with its own control, with bit 4 on. Opens the
 // window; true when it took the press.
-bool press(Engine& engine, int slot);
+// `gate`: only the Gate Disk's question (the new controls' A).
+bool press(Engine& engine, int slot, bool gate = false);
 
 // Whether press() would open the window now, for the picture's hint (reads
 // only, sends nothing).
@@ -42,11 +43,15 @@ bool offered(Engine& engine, int slot);
 // back to this pad instead of the lobby (what the way over the lobby and its
 // gate does, without the walk).
 inline constexpr int kSaveChoice = 901; // the window's result
-inline constexpr int kGateDisk = 8;     // conItem
+inline constexpr int kGateChoice = 902; // likewise: back to the lobby with a Gate Disk
+inline constexpr int kRaiseDisk = 7, kGateDisk = 8; // conItem
 inline constexpr int kSavePoint = 190;  // the arrival number while in the save room, no place of the fast travel
 // The pad's own way back, as its script gave it, none before it ran.
 bool can_save(const Engine& engine, int slot);
 void heal_and_save(Engine& engine, int slot);
+// A Gate Disk, as the disk panel uses it: everybody to the lobby. gate_trip: the trip alone.
+void use_gate_disk(Engine& engine, int slot);
+void gate_trip(Engine& engine, int slot);
 // The save room was entered this way.
 bool saving(const Engine& engine);
 // Its start (the fallen stand up too) and its end: the stage and point.

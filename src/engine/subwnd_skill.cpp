@@ -17,6 +17,7 @@ struct CtrlSkill : Window {
     int techniques_player() const override {
         return running && state == 1 && sub == 3 && kind == 2 && step > 0 ? player : -1;
     }
+    int technique_line() const override { return techniques_player() >= 0 ? selection : -1; }
     struct Form {
         int row{}, level{};
         std::string name;

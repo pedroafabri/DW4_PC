@@ -473,6 +473,19 @@ struct VaultState {
     std::int32_t wins{};                        // of this visit: the reward comes once
 };
 
+// The special skills (special_skills.hpp).
+struct SpecialState {
+    std::array<std::int32_t, 4> gauge{}; // 0..special::kFull; kept from stage to stage (snapshot 53)
+    struct Cast {
+        std::int32_t skill{}; // special::Skill, 0 none runs
+        std::int32_t age{};   // steps since the key
+        Vec3f from{};         // where it began, and the way it goes
+        Vec3f ahead{};
+        std::map<std::int32_t, std::int32_t> struck; // place in MODELCTRL's list -> age of the last strike
+    };
+    std::array<Cast, 4> casts; // (end with the stage)
+};
+
 struct StageSnapshot {
     bool extra_forms_enabled{};
     std::string stage;
@@ -513,6 +526,7 @@ struct StageSnapshot {
     // bought there; a stage load clears it. Snapshot 48, behind classic_keeper.
     bool classic_xdata{};
     VaultState vault; // snapshot 51
+    std::array<std::int32_t, 4> skill_gauge{}; // snapshot 53 (special_skills.hpp)
 };
 
 // Save state files: a snapshot as bytes and back (throws on damaged or
@@ -1128,6 +1142,14 @@ public:
     // point, no drop lies behind a barrier that only stops players.
     bool repairs() const { return repairs_; }
     bool travel_allowed() const { return travel_allowed_; }
+    // The new controls of a slot in this step (pad.hpp): its command and its
+    // free camera. Properties of the step like travel_allowed.
+    struct SlotControls {
+        std::uint16_t command{};
+        bool free_camera{};
+        std::int16_t yaw{}, pitch{};
+    };
+    const SlotControls& slot_controls(int slot) const { return controls_[std::size_t(slot & 3)]; }
     // The player of `slot` has the aim help on in this step (pad_button::aim in
     // its sample; an absent or leaving slot has not) and the stage runs with the
     // new fight rules.
@@ -1381,6 +1403,8 @@ public:
     // Global game state used by the script bindings.
     std::map<std::int32_t, std::uint8_t>& flags() { return flags_; }
     // This fork's own dungeon (platinum_vault.hpp): what the visit keeps.
+    SpecialState& special() { return special_; }
+    const SpecialState& special() const { return special_; }
     VaultState& vault() { return vault_; }
     const VaultState& vault() const { return vault_; }
     // FLGisOn without making the entry.
@@ -1679,6 +1703,7 @@ private:
     std::vector<std::string> port_boss_scripts_;
     std::map<std::int32_t, std::uint8_t> flags_;
     VaultState vault_;
+    SpecialState special_;
     std::map<std::int32_t, std::int32_t> counters_;
     std::vector<DiagnosticCounter> notes_;
     std::vector<ModelScriptContext> model_contexts_;
@@ -1714,6 +1739,7 @@ private:
     bool travel_allowed_{};  // the same
     bool repairs_ = true;    // the same
     std::array<bool, 4> aim_help_{}; // the same (aim_help)
+    std::array<SlotControls, 4> controls_{}; // the same (slot_controls)
     travel::PlayersLink* travel_players_{}; // the host's
     int view_slot_ = 0;
     int trigger_slot_ = -1;

@@ -1,4 +1,5 @@
 #include "dw4/engine/managers.hpp"
+#include "dw4/engine/security_hole.hpp"
 #include "dw4/engine/fight_rules.hpp"
 
 #include <algorithm>
@@ -82,6 +83,7 @@ bool PanelManager::command(Engine& engine, Ram& base, std::string_view command, 
         if (command == names[i]) id = i;
     const bool modern = (engine.play_rules() & play_rule::kFightRules) != 0;
     if (modern && command == "CASTBUFFS") id = 11;
+    if (command == "QUICKUSE") return quick_use(engine, ram, packet.integer(0, 0), packet);
     if (id < 0) return false;
     // Opening waits while the status window (SUBWND) runs: 8034AF60 asks
     // SUBWND RAM 0 (0x8034B284..0x8034B28C: no name, index 0); a stage
@@ -306,14 +308,12 @@ void PanelManager::model(Engine& engine, PanelRam& ram, const char* name, const 
 
 // 80348FD0 (techniques), 80349684 (disks), 80349D80 (status): the list
 // rows, their colours and the four visible lines.
-void PanelManager::display(Engine& engine, PanelRam& ram, List& list) {
+void PanelManager::read_list(Engine& engine, PanelRam& ram, List& list, std::vector<std::string>& names, std::vector<std::string>& counts) {
     auto* sys = engine.get<GameSystem>();
     auto* db = engine.get<DatabaseManager>();
     if (!sys || !db) return;
     const auto& player = sys->players[std::size_t(ram.index)];
-    std::vector<int> rows;
-    std::vector<std::string> names, counts;
-    std::vector<int> colors;
+    std::vector<int> rows, colors;
     if (list.kind == 0) {
         for (const int row : player.wazalist) {
             rows.push_back(row);
@@ -357,8 +357,17 @@ void PanelManager::display(Engine& engine, PanelRam& ram, List& list) {
         list.cursor = list.scroll = 0;
         list.count = int(rows.size());
     }
-    list.rows = rows;
-    list.colors = colors;
+    list.rows = std::move(rows);
+    list.colors = std::move(colors);
+}
+
+void PanelManager::display(Engine& engine, PanelRam& ram, List& list) {
+    auto* db = engine.get<DatabaseManager>();
+    if (!engine.get<GameSystem>() || !db) return;
+    std::vector<std::string> names, counts;
+    read_list(engine, ram, list, names, counts);
+    const auto& rows = list.rows;
+    const auto& colors = list.colors;
     for (int i = 0; i < 4; ++i) {
         const int line = i + 4 * ram.index;
         const int at = i + list.scroll - list.line_mode;
@@ -379,6 +388,85 @@ void PanelManager::display(Engine& engine, PanelRam& ram, List& list) {
     }
 }
 
+// One press of the new controls (pad_command): a technique, an HP disk (or a
+// healing technique first) or an MP disk, without a panel. It costs and waits
+// as the panel's own line does. Packet: I<command> in; out a bool when it took
+// place, a second one (a disk), and the technique's label.
+bool PanelManager::quick_use(Engine& engine, PanelRam& ram, int command, Packet& packet) {
+    auto* sys = engine.get<GameSystem>();
+    auto* db = engine.get<DatabaseManager>();
+    if (!sys || !db) return true;
+    const auto& player = sys->players[std::size_t(ram.index)];
+    const bool heal = (command & 0xFF00) == pad_command::heal, mana = (command & 0xFF00) == pad_command::mana;
+    const auto refuse = [&] {
+        if (timer_out(ram.emgheal_timer, engine.time())) {
+            play_sound(engine, "CURSOR_NG");
+            timer_restart(ram.emgheal_timer, engine.time(), kFireNg);
+        }
+        return true;
+    };
+    // (Still the wait of the last use: the press is dropped, as in the panel.)
+    if (ram.decided || !timer_out(ram.fire_timer, engine.time())) return true;
+    if ((heal && player.hp >= player.max_hp) || (mana && player.mp >= player.max_mp)) return refuse(); // (nothing to fill)
+    List list;
+    std::vector<std::string> names, counts;
+    int at = -1;
+    const auto technique = [&](auto&& wanted) {
+        list = {};
+        names.clear();
+        counts.clear();
+        read_list(engine, ram, list, names, counts);
+        for (int i = list.count - 1; i >= 0 && at < 0; --i) {
+            const int row = list.rows[std::size_t(i)];
+            if (wanted(row) && list.colors[std::size_t(i)] == 0) at = i;
+        }
+    };
+    const auto read_disks = [&] {
+        list = {};
+        list.kind = 1;
+        names.clear();
+        counts.clear();
+        read_list(engine, ram, list, names, counts);
+    };
+    if (command == pad_command::raise) {
+        if (!fight::fallen_partner(engine, ram.index)) return true;
+        read_disks();
+        for (int i = 0; i < list.count; ++i)
+            if (list.rows[std::size_t(i)] == hole::kRaiseDisk && list.colors[std::size_t(i)] == 0) at = i;
+    } else if (!heal && !mana) {
+        technique([&](int row) { return row == command - pad_command::cast; });
+    } else {
+        if (heal && (command & pad_command::technique)) technique([](int row) { return row >= 40 && row <= 49; });
+        if (at < 0) {
+            read_disks();
+            // conItem 0..2 HP, 3..5 MP, weakest first; 9 fills both and is kept
+            // for the last, whatever the order.
+            const int first = heal ? 0 : 3;
+            const auto place = [&](int row) { return row == 9 ? 3 : row < first || row > first + 2 ? -1 : (command & pad_command::strong) ? first + 2 - row : row - first; };
+            int best = 4;
+            for (int i = 0; i < list.count; ++i)
+                if (const int p = place(list.rows[std::size_t(i)]); p >= 0 && p < best && list.colors[std::size_t(i)] == 0) best = p, at = i;
+        }
+        // No disk left: the technique all the same.
+        if (at < 0 && heal) technique([](int row) { return row >= 40 && row <= 49; });
+    }
+    if (at < 0) return refuse();
+    list.cursor = at;
+    const bool disk = list.kind == 1;
+    const std::int64_t delay = select(engine, ram, list);
+    if (delay <= 0) return true;
+    timer_restart(ram.fire_timer, engine.time(), delay);
+    if (ram.running) {
+        // An open list waits like after its own use.
+        ram.fire = 1;
+        ram.counter = 0;
+        for (auto& entry : ram.lists) entry.fire_request = false;
+    }
+    packet.bools = {1, std::uint8_t(disk ? 1 : 0)};
+    if (!disk) packet.strings = {ram.label};
+    return true;
+}
+
 // 80349474 / 80349B0C: use the selected technique or disk. Returns the
 // cooldown: > 0 used, 0 refused (CURSOR_NG), < 0 used and the panel closes.
 std::optional<int> PanelManager::disk_under_cursor(int slot) const {
@@ -389,6 +477,12 @@ std::optional<int> PanelManager::disk_under_cursor(int slot) const {
         if (at >= 0 && at < list.count && std::size_t(at) < list.rows.size()) return list.rows[std::size_t(at)];
     }
     return std::nullopt;
+}
+
+bool PanelManager::disk_refused(int slot, int record) const {
+    for (const auto& ram : rams_)
+        if (ram->index == slot) return (record == 8 && ram->no_gate_disk) || (record == 7 && ram->no_cureling);
+    return false;
 }
 
 std::int64_t PanelManager::select(Engine& engine, PanelRam& ram, List& list) {
@@ -454,12 +548,7 @@ std::int64_t PanelManager::select(Engine& engine, PanelRam& ram, List& list) {
     // 803B1328: the raise disk, P2PKOUKAMAGIC kind -50.
     if (row == 7) fight::support_magic(engine, ram.index, ram.index, -50);
     if (row == 8) {
-        // 803B1390: 802EBCFC("Player", index) sets GAMERAM GETCOMMON
-        // GATESTAGENAME / GATESTAGENO before gatedisc.lua; 1 closes the panel.
-        sys->gate_stage_name = "Player";
-        sys->gate_stage_no = ram.index;
-        const Engine::TriggerScope trigger(engine, ram.index);
-        engine.run_script("gatedisc.lua");
+        hole::gate_trip(engine, ram.index); // 1 closes the panel.
         close = true;
     }
     --count;

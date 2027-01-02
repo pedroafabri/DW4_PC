@@ -5,6 +5,11 @@
 #include "dw4/engine/managers.hpp"
 #include "dw4/engine/play_rule.hpp"
 
+#include <algorithm>
+#include <functional>
+#include <utility>
+#include <vector>
+
 namespace dw4::engine::quick_menus {
 
 inline bool enabled(const Engine& engine) { return (engine.play_rules() & play_rule::kQuickMenus) != 0; }
@@ -24,6 +29,28 @@ struct Sale {
 };
 Sale quote(Engine& engine, int player, int index);
 bool sell(Engine& engine, int player, int index);
+
+// The folder lines the L button marks, to sell, break or give in one go. A
+// mark holds for that very copy on that very line: a folder that changed
+// behind the window (a partner's gift, a sale) drops the ones it moved.
+struct Marks {
+    std::vector<std::pair<int, std::uint32_t>> lines;
+    bool has(int index) const {
+        return std::any_of(lines.begin(), lines.end(), [&](const auto& line) { return line.first == index; });
+    }
+    void toggle(int index, const ItemDevice& device) {
+        if (has(index)) std::erase_if(lines, [&](const auto& line) { return line.first == index; });
+        else lines.emplace_back(index, device.pack());
+    }
+    // The marked lines, the last first, so taking one away moves no other.
+    std::vector<int> down(const std::vector<ItemDevice>& devices) const {
+        std::vector<int> out;
+        for (const auto& [index, copy] : lines)
+            if (index >= 0 && index < int(devices.size()) && devices[std::size_t(index)].pack() == copy) out.push_back(index);
+        std::sort(out.begin(), out.end(), std::greater<>());
+        return out;
+    }
+};
 
 // Folder and bank have different capacities but share the game's sort order.
 void sort_folder(GameSystem::PlayerSlot& player, bool favorites_first);

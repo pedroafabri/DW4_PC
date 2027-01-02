@@ -5,6 +5,7 @@
 #include "dw4/engine/gekko_math.hpp"
 #include "dw4/engine/lobby_travel.hpp"
 #include "dw4/engine/ember_crypt.hpp"
+#include "dw4/engine/expeditions.hpp"
 #include "dw4/engine/platinum_vault.hpp"
 #include "dw4/engine/shop_keeper.hpp"
 #include "dw4/engine/save_menu.hpp"
@@ -381,6 +382,7 @@ void CameraManager::clear_stage(Engine&) {
     player_box_ = {};
     player_frame_ = {};
     viewer_events_ = demo_event_ = 0;
+    hidden_ = {};
 }
 
 bool CameraManager::named_demo_running(const Engine& engine) const {
@@ -816,7 +818,9 @@ void CameraManager::begin_frame(Engine& engine) {
         }
     }
     FrameCamera camera;
-    compute_camera(engine, camera);
+    Orbit orbit;
+    compute_camera(engine, camera, nullptr, 0, &orbit);
+    free_view(engine, camera, orbit, 0); // (couch co-op: the one camera is player 1's to turn)
     frame_ = camera;
     // Per-slot cameras: every slot's own camera of this frame.
     player_frame_ = {};
@@ -834,11 +838,12 @@ void CameraManager::begin_frame(Engine& engine) {
         for (int slot = 0; slot < 4; ++slot) {
             if (!(mask & (1u << slot))) continue;
             FrameCamera own;
-            compute_camera(engine, own, &player_box_[std::size_t(slot)], slot);
+            compute_camera(engine, own, &player_box_[std::size_t(slot)], slot, &orbit);
+            free_view(engine, own, orbit, slot);
             player_frame_[std::size_t(slot)] = own;
             // DW4_CAM_CHECK: with player 1 alone, slot 0's camera must be
             // the shared one bit for bit (the original's one-player case).
-            if (check && slot == 0 && players == 1 && player0) {
+            if (check && slot == 0 && players == 1 && player0 && !engine.slot_controls(0).free_camera) {
                 ++check_frames_;
                 if (std::memcmp(own.view.m.data(), camera.view.m.data(), sizeof(float) * 16) != 0 ||
                     std::memcmp(own.projection.m.data(), camera.projection.m.data(), sizeof(float) * 16) != 0)
@@ -959,7 +964,54 @@ const Vec3f* CameraManager::player_box_centre(int slot) const {
     return &player_box_[std::size_t(slot)].centre;
 }
 
-void CameraManager::compute_camera(Engine& engine, FrameCamera& camera, const PlayerBox* own, int slot) {
+void CameraManager::free_view(Engine& engine, FrameCamera& camera, const Orbit& orbit, int slot) {
+    auto& hidden = hidden_[std::size_t(slot)];
+    const auto& controls = engine.slot_controls(slot);
+    if (!controls.free_camera || orbit.distance <= 0) {
+        hidden = 0;
+        return;
+    }
+    constexpr float kTurn = 2 * std::numbers::pi_v<float> / 65536.0f;
+    constexpr float kHead = 8.0f, kSide = 10.0f, kHighest = 250.0f, kFade = 0.1f;
+    const float yaw = float(controls.yaw) * kTurn, pitch = float(controls.pitch) * kTurn;
+    const float flat = sim::cos(pitch), rise = sim::sin(pitch);
+    const Vec3f way{sim::sin(yaw) * flat, rise, sim::cos(yaw) * flat};
+    camera.view = look_at(orbit.pivot + way * orbit.distance, orbit.pivot, {0, 1, 0});
+    // The distance stays the area's own. What stands between the player and
+    // the eye, a floor above or a wall, is drawn open instead (see_through).
+    // The pictures of the walls are higher than their hit boxes: one counts
+    // up to kHighest.
+    bool blocked = false;
+    Vec3f at = orbit.pivot;
+    if (const auto* models = engine.get<ModelCtrlManager>())
+        if (const auto* player = models->player(slot); player && player->node) at = {player->node->matrix(3, 0), player->node->matrix(3, 1), player->node->matrix(3, 2)};
+    if (auto* land = engine.get<HitLandManager>()) {
+        std::vector<HitCandidate> hits;
+        const auto look_along = [&](const Vec3f& from, const Vec3f& to, std::uint32_t kind) {
+            if (blocked) return;
+            const HitSegment segment = HitSegment::between(from, to);
+            const Vec3f low{std::min(from.x, to.x), std::min(from.y, to.y), std::min(from.z, to.z)};
+            const Vec3f high{std::max(from.x, to.x), std::max(from.y, to.y), std::max(from.z, to.z)};
+            hits.clear();
+            land->world().query({&segment, 1}, low, high, kind, hits);
+            blocked = !hits.empty();
+        };
+        const float along = std::min(orbit.distance, kHighest / std::max(rise, 0.05f)) * flat;
+        for (const float side : {0.0f, -kSide, kSide}) {
+            const Vec3f head{at.x + sim::cos(yaw) * side, at.y + kHead, at.z - sim::sin(yaw) * side};
+            look_along(head, head + way * orbit.distance, 1);
+            look_along(head, head + Vec3f{sim::sin(yaw), 0, sim::cos(yaw)} * along, 2);
+        }
+    }
+    hidden = blocked ? std::min(1.0f, hidden + kFade) : std::max(0.0f, hidden - kFade);
+}
+
+float CameraManager::see_through(const Engine& engine, int slot) const {
+    return hidden_[std::size_t(slot >= 0 && slot < 4 && (engine.player_cameras() & (1u << slot)) ? slot : 0)];
+}
+
+void CameraManager::compute_camera(Engine& engine, FrameCamera& camera, const PlayerBox* own, int slot, Orbit* orbit) {
+    if (orbit) *orbit = {};
     camera.projection = camera_projection(54.4322f, 10.0f, 2000.0f);
     camera.view = look_at({0, 50, 300}, {0, 0, 0}, {0, 1, 0});
     // Per-slot cameras (`own`): the slot sees its own box camera when its box
@@ -1034,6 +1086,11 @@ void CameraManager::compute_camera(Engine& engine, FrameCamera& camera, const Pl
                     world(3, 2) = pm(3, 2) + pivot_local.z + offset.z;
                 }
             }
+        }
+        if (orbit && ram->box) {
+            orbit->pivot = translation_of(pivot);
+            const Vec3f away = translation_of(world) - orbit->pivot;
+            orbit->distance = std::sqrt(dot(away, away));
         }
         // 802F43DC..802F4418: the camera matrix makes a round trip through
         // Euler angles (8012947C, then 80129134 with the translation put
@@ -3319,6 +3376,7 @@ std::optional<Mat4> PlayerPointManager::point_matrix(int group, int player) cons
         if (auto m = travel::point_matrix(stage_, group, player)) return m;
     if (group == ember_crypt::kEntry) return ember_crypt::entry_matrix(player);
     if (group == platinum_vault::kEntry) group = platinum_vault::kEntryPoint;
+    if (expeditions::is_entry(group)) group = 0;
     for (const auto& info : infos_) {
         const auto groups = info.list(8);
         if (groups.empty()) continue;
@@ -3342,7 +3400,7 @@ bool PlayerPointManager::command(Engine&, Ram&, std::string_view command, Packet
         return true;
     }
     if (command == "GETGENERATEPOS") {
-        packet.ints.push_back(point_no_ == ember_crypt::kEntry ? 0 : point_no_ == platinum_vault::kEntry ? platinum_vault::kEntryPoint : travel::script_point(stage_, point_no_));
+        packet.ints.push_back(point_no_ == ember_crypt::kEntry || expeditions::is_entry(point_no_) ? 0 : point_no_ == platinum_vault::kEntry ? platinum_vault::kEntryPoint : travel::script_point(stage_, point_no_));
         return true;
     }
     if (command == "GETMATRIX") {

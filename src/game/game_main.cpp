@@ -312,6 +312,10 @@ struct ScriptedInput {
                 else if (part == "Z") press.bit |= b::z;
                 else if (part == "L") press.bit |= b::l;
                 else if (part == "R") press.bit |= b::r;
+                else if (part == "SKILL") press.bit |= b::skill;
+                else if (part == "HPDISK") press.bit |= dw4::game::kHpDisk; // (with DW4_CONTROLS=new: translated as a player's)
+                else if (part == "MPDISK") press.bit |= dw4::game::kMpDisk;
+                else if (part == "CAMRESET") press.bit |= dw4::game::kCameraReset;
             }
             presses.push_back(press);
         }
@@ -1331,9 +1335,25 @@ struct SaveState {
 // v3 only for what 0.3.1 could not replay (travel_host.hpp).
 // v4 appends any in-stage bond changes after the frame number.
 constexpr std::uint32_t kStateFileRunChanges = 4;
+// A step of the new controls in the log (flag 16: the pads' commands and
+// cameras follow the flags byte); a run's changes only behind a mark.
+constexpr std::uint32_t kStateFileControls = 5;
+constexpr std::uint8_t kStepControls = 16;
 using dw4::game::kStateFileTravel;
 using dw4::game::kStepRepairs;
 using dw4::game::kStepTravel;
+
+bool has_controls(const LoggedStep& step) {
+    return std::any_of(step.pads.begin(), step.pads.end(), [](const auto& pad) { return pad.command != 0 || pad.free_camera; });
+}
+void controls_io(dw4::engine::StateArchive& a, LoggedStep& step) {
+    for (auto& pad : step.pads) {
+        a.io(pad.command);
+        a.io(pad.free_camera);
+        a.io(pad.camera_yaw);
+        a.io(pad.camera_pitch);
+    }
+}
 
 bool write_state_file(const std::filesystem::path& path, const SaveState& state) {
     std::vector<std::uint8_t> out;
@@ -1343,6 +1363,7 @@ bool write_state_file(const std::filesystem::path& path, const SaveState& state)
     std::uint32_t version = dw4::game::state_file_version(
         std::any_of(state.inputs.begin(), state.inputs.end(), [](const LoggedStep& step) { return step.travel; }), state.snapshot.point_no);
     if (!state.randomizer.changes.empty()) version = kStateFileRunChanges;
+    if (std::any_of(state.inputs.begin(), state.inputs.end(), has_controls)) version = kStateFileControls;
     a.io(version);
     auto snapshot = dw4::engine::encode_snapshot(state.snapshot);
     a.io(snapshot);
@@ -1360,14 +1381,17 @@ bool write_state_file(const std::filesystem::path& path, const SaveState& state)
             a.io(pad.buttons);
         }
         std::uint8_t flags = (step.drawn ? 1 : 0) | (step.legacy_controls ? 2 : 0) | (step.travel ? kStepTravel : 0) |
-                             (step.repairs ? kStepRepairs : 0);
+                             (step.repairs ? kStepRepairs : 0) | (has_controls(step) ? kStepControls : 0);
         a.io(flags);
+        if (flags & kStepControls) controls_io(a, step);
     }
     std::uint64_t fingerprint = state.fingerprint;
     a.io(fingerprint);
     std::int32_t frame = state.frame;
     a.io(frame);
-    if (version == kStateFileRunChanges) {
+    bool changes = !state.randomizer.changes.empty();
+    if (version == kStateFileControls) a.io(changes);
+    if (changes) {
         auto log = state.randomizer;
         log.io(a, state.inputs.size());
     }
@@ -1389,7 +1413,7 @@ std::optional<SaveState> read_state_file(const std::filesystem::path& path, std:
         a.io(magic);
         std::uint32_t version = 0;
         a.io(version);
-        if (std::string(magic.data(), 8) != "DW4STATE" || version < 1 || version > kStateFileRunChanges) return std::nullopt;
+        if (std::string(magic.data(), 8) != "DW4STATE" || version < 1 || version > kStateFileControls) return std::nullopt;
         SaveState state;
         std::vector<std::uint8_t> snapshot;
         a.io(snapshot);
@@ -1414,12 +1438,15 @@ std::optional<SaveState> read_state_file(const std::filesystem::path& path, std:
             step.legacy_controls = version == 1 || (flags & 2) != 0;
             step.travel = version >= kStateFileTravel && (flags & kStepTravel) != 0;
             step.repairs = (flags & kStepRepairs) != 0;
+            if (version >= kStateFileControls && (flags & kStepControls)) controls_io(a, step);
         }
         a.io(state.fingerprint);
         std::int32_t frame = 0;
         a.io(frame);
         state.frame = frame;
-        if (version == kStateFileRunChanges) {
+        bool changes = version == kStateFileRunChanges;
+        if (version == kStateFileControls) a.io(changes);
+        if (changes) {
             if (state.snapshot.online.enabled) return std::nullopt;
             state.randomizer.io(a, state.inputs.size());
             if (!a.at_end()) return std::nullopt;
@@ -1573,7 +1600,7 @@ std::string gesture_hint(const dw4::game::HostView& view) {
         return std::string("Hold ") + SDL_GetScancodeName(settings.gesture_key) + " for gestures.";
     }
     if (settings.gesture_pad == dw4::game::GesturePad::off || dw4::game::gesture_button_clash(view)) return {};
-    if (settings.gesture_pad == dw4::game::GesturePad::dpad_up) return "Hold {DPAD} up for gestures.";
+    if (settings.gesture_pad == dw4::game::GesturePad::dpad_up) return settings.new_controls ? "Hold {DPAD} down for gestures." : "Hold {DPAD} up for gestures.";
     return "Hold " + dw4::game::pad_input_label(family, settings, dw4::game::gesture_pad_input(settings.gesture_pad)) + " for gestures.";
 }
 
@@ -1832,6 +1859,9 @@ int run(const Options& options, dw4::game::Settings& settings) {
     if (const char* count = std::getenv("DW4_PLAYERS"))
         if (auto* sys = engine.get<dw4::engine::GameSystem>())
             for (int i = 0; i < std::clamp(std::atoi(count), 0, 4); ++i) sys->players[std::size_t(i)].joined = true;
+    // DW4_PARTNER=model: the first player's Digimon of a test run (p_vmon).
+    if (const char* partner = std::getenv("DW4_PARTNER"))
+        if (auto* sys = engine.get<dw4::engine::GameSystem>()) sys->players[0].digimon = partner;
     // Seamless co-op test switches (development and test runs only; they
     // change the simulation, so an online session refuses them,
     // docs/SEAMLESS.md 6.12), applied to every new engine before its first
@@ -2752,6 +2782,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
         // sealed pad. (After `ghosts`, which reads and keeps the forms'
         // packages: they go before it.)
         dw4::game::GestureWheel gesture_wheel;
+        bool camera_drag = false; // the right mouse button turns the camera (the new controls)
         dw4::game::GestureUi gesture_ui;
         dw4::game::Gestures gestures(ghosts);
         running_gestures = &gestures;
@@ -2762,6 +2793,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
         std::uint64_t gesture_steps = 0; // the live steps so far (the wheel's step clock: it never goes back)
         bool gesture_menu = false;       // the F1 menu was open at the wheel's last look
         GestureTest gesture_test(options.smoke_frames ? std::getenv("DW4_GESTURE") : nullptr);
+        std::string spot_logged; // (a test run's log: the disk line on screen)
         bool gesture_wheel_logged = false; // (a menu script's run: the wheel opens and closes in its log)
         // The slot a pad of this machine plays (-1: none).
         auto gesture_slot = [&](int pad) { return !online && !net.active() ? pad : pad == 0 ? std::clamp(own_slot(), 0, 3) : -1; };
@@ -2769,6 +2801,12 @@ int run(const Options& options, dw4::game::Settings& settings) {
         auto gestures_over = [&] {
             gestures.clear();
             gesture_wheel.close();
+        };
+        // The new controls are on: the player's choice; scripted test runs play
+        // the original's unless DW4_CONTROLS=new asks (or a menu script plays).
+        auto scheme_on = [&] {
+            if (const char* text = std::getenv("DW4_CONTROLS"); options.smoke_frames && text) return std::string_view(text) == "new";
+            return settings.new_controls && (!options.smoke_frames || !options.menu_script.empty());
         };
         auto gesture_say = [&](const std::string& text) {
             state_message = text;
@@ -3268,7 +3306,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
                 tell(switch_notices.observe(dw4::game::switch_step(engine, stage_key(), ready, [&](int slot) { return view.slots(slot); })));
             }
             // The weapon window (hud_weapon_window.hpp): an own player's switch.
-            if (!engine.replay() && view.comfort(&dw4::game::ComfortOptions::weapon_window))
+            if (!engine.replay() && (scheme_on() || view.comfort(&dw4::game::ComfortOptions::weapon_window)))
                 for (const auto& e : events)
                     if (e.kind == dw4::engine::PortEvent::Kind::weapon_switched) view.weapon_window.observe(e, view.slots, view.hud_clock(engine));
             // X-Data under an event's rate (event_notice.hpp): the own
@@ -3512,6 +3550,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
             fed_press.clear();
             exit_answer.clear();
             combat_pads = {};
+            view.controls.reset();
             state_loaded_stage = stage_key();
             labels.reset();
             // The replay loaded with the state's load timing and play rules;
@@ -3575,6 +3614,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
             fed_press.clear();
             exit_answer.clear();
             combat_pads = {};
+            view.controls.reset();
             labels.reset();
             input_log.clear();
             run_log.changes.clear();
@@ -3632,6 +3672,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
             fed_press.clear();
             exit_answer.clear();
             combat_pads = {};
+            view.controls.reset();
             labels.reset();
             input_log.clear();
             run_log.changes.clear();
@@ -3652,6 +3693,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
             fed_press.clear();
             exit_answer.clear();
             combat_pads = {};
+            view.controls.reset();
             gestures_over();
             labels.reset();
             input_log.clear();
@@ -4431,10 +4473,23 @@ int run(const Options& options, dw4::game::Settings& settings) {
                     free_camera = !free_camera;
                     if (!free_camera) engine.debug_camera.reset();
                 }
+                // The new controls: the right mouse button held turns the camera.
+                if (camera_drag && event.type == SDL_EVENT_MOUSE_MOTION)
+                    view.controls.turn(event.motion.xrel * -0.006f, event.motion.yrel * 0.005f);
                 if (free_camera && event.type == SDL_EVENT_MOUSE_MOTION && (event.motion.state & SDL_BUTTON_RMASK)) {
                     free_yaw -= event.motion.xrel * 0.005f;
                     free_pitch = std::clamp(free_pitch - event.motion.yrel * 0.005f, -1.5f, 1.5f);
                 }
+            }
+            // (While it is held the pointer stays where it is, so that the way
+            // round does not end at the screen's edge.)
+            if (view.window && !options.smoke_frames) {
+                const bool drag = scheme_on() && !free_camera && !view.show_menu && !gesture_wheel.open() && !chat_overlay.typing() &&
+                                  (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_RMASK) != 0 &&
+                                  (camera_drag || (SDL_GetMouseFocus() == view.window && !ImGui::GetIO().WantCaptureMouse)) &&
+                                  (SDL_GetWindowFlags(view.window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+                if (drag != camera_drag) SDL_SetWindowRelativeMouseMode(view.window, drag);
+                camera_drag = drag;
             }
             // (F1 opened or the session ended: the line closes. A line that
             // closed latches the pads until every key is up: the Enter that
@@ -4593,6 +4648,15 @@ int run(const Options& options, dw4::game::Settings& settings) {
                     wheel_input.allowed[std::size_t(pad)] = dw4::game::gesture_wheel_allowed(standing);
                     if (pad == 0) own_stands = wheel_input.allowed[0] && standing.sequence == "SQ_WAIT";
                 }
+                if (scheme_on())
+                    for (int pad = 0; devices && pad < 4; ++pad) {
+                        const int slot = gesture_slot(pad);
+                        if (slot < 0) continue;
+                        const bool open = gesture_wheel.open() && gesture_wheel.player() == pad;
+                        const bool wheel = view.controls.wheel_button(pad, (live[std::size_t(pad)].buttons & dw4::pad_button::down) != 0, gesture_now,
+                                                                      dw4::game::look_for_scheme(engine, slot, false, travel_on()), open);
+                        if (settings.gesture_pad != dw4::game::GesturePad::off) wheel_input.pads[std::size_t(pad)].button |= wheel;
+                    }
                 gesture_wheel.update(wheel_input); // (every pass: it closes when nobody may have it open)
                 gesture_wheel.filter(live);
                 dw4::game::hold_gesture_mouse(view, gesture_wheel.mouse());
@@ -4893,7 +4957,9 @@ int run(const Options& options, dw4::game::Settings& settings) {
                 // (a live analog stick or movement keys, else a bot's
                 // steering); the bots steer only while it is centred.
                 const std::uint32_t script_buttons = scripted.held(frame);
-                std::uint32_t input = live[0].buttons | script_buttons | fed_press.take();
+                std::uint32_t input = live[0].buttons | script_buttons;
+                const std::uint32_t fed = fed_press.take();
+                input |= fed;
                 float stick_x = live[0].stick.x, stick_y = live[0].stick.y;
                 if (stick_x == 0 && stick_y == 0) {
                     const auto keys = live[0].stick_directions;
@@ -5289,6 +5355,38 @@ int run(const Options& options, dw4::game::Settings& settings) {
                     if (const auto stick = scripted.stick(frame, int(i))) pads[i].left = *stick;
                     if (const auto stick = scripted.stick(frame, int(i), true)) pads[i].right = *stick;
                 }
+                // The new controls (control_scheme.hpp): from here on the pads
+                // are the simulation's. A press of this program's own is none.
+                if (!driven) {
+                    const double scheme_now = view.hud_clock(engine);
+                    dw4::game::SchemeOptions scheme;
+                    scheme.classic = !scheme_on();
+                    scheme.strong_disks = own_play_choice(&dw4::game::PlayOptions::strong_disks, "DW4_STRONG_DISKS");
+                    scheme.heal_technique = own_play_choice(&dw4::game::PlayOptions::heal_technique, "DW4_HEAL_TECHNIQUE");
+                    scheme.favourites_only = own_play_choice(&dw4::game::PlayOptions::favourites_only, "DW4_FAVOURITES_ONLY");
+                    scheme.favourites = settings.favourite_techniques;
+                    for (int pad = 0; pad < 4; ++pad) {
+                        const int slot = gesture_slot(pad);
+                        auto& sample = pads[std::size_t(pad)];
+                        if (slot < 0 || !sample.connected) continue;
+                        const auto look = dw4::game::look_for_scheme(engine, slot, !online && pad == 0, travel_on());
+                        const std::uint32_t own_press = pad == 0 ? fed & ~live[0].buttons & ~script_buttons : 0u;
+                        sample.buttons &= ~own_press;
+                        view.controls.step(pad, sample, look, scheme, scheme_now);
+                        sample.buttons |= own_press;
+                        if (scheme.classic) continue;
+                        auto& selector = view.controls.selector(pad);
+                        if (std::exchange(selector.weapons_asked, false)) view.weapon_window.show(slot, scheme_now);
+                        if (selector.techniques) view.weapon_window.close(slot);
+                        view.technique_selector.show(slot, selector, view.controls.technique(pad, look, scheme),
+                                                     dw4::game::selector_techniques(look.techniques, scheme), scheme);
+                    }
+                    if (const int family = view.controls.take_favourite(); family >= 0) {
+                        settings.favourite_techniques ^= 1u << family;
+                        settings_changed = true;
+                    }
+                }
+                for (auto& sample : pads) sample.buttons &= ~(dw4::game::kHpDisk | dw4::game::kMpDisk | dw4::game::kCameraReset);
                 // (The AFK mark in a test run: its scripts are the player, and
                 // what they press or push is that player's controller.)
                 if (options.smoke_frames && online && !driven &&
@@ -5312,8 +5410,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
                 for (std::size_t i = 0; i < (one_pad ? 1u : 4u); ++i) {
                     auto& sample = pads[i];
                     const bool rapid = (sample.buttons & dw4::game::kRapidHeld) != 0;
-                    if (sample.buttons & dw4::game::kTurnHeld) dw4::game::turn_in_place(sample, engine, one_pad ? own_slot() : int(i));
-                    sample.buttons &= ~(dw4::game::kRapidHeld | dw4::game::kTurnHeld);
+                    sample.buttons &= ~dw4::game::kRapidHeld;
                     if (!modern) {
                         sample.buttons &= ~(dw4::pad_button::buffs | dw4::pad_button::heal_technique);
                         combat_pads[i] = {};
@@ -5372,7 +5469,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
                 // (card_written), the weapon window or the full-folder notice
                 // (folder_notice.hpp), or the game options window want them.
                 if (const bool collect = achievements_on() || trace_events || gear_enabled() || net.active() || (!net.active() && randomizer_settings().active()) ||
-                                             online || window || !options.smoke_frames || view.comfort(&dw4::game::ComfortOptions::weapon_window);
+                                             online || window || !options.smoke_frames || view.comfort(&dw4::game::ComfortOptions::weapon_window) || scheme_on();
                     engine.port_events_enabled() != collect)
                     engine.set_port_events(collect);
                 // Seamless co-op, a defeated local member (SEAMLESS.md 4.1,
@@ -5718,6 +5815,7 @@ int run(const Options& options, dw4::game::Settings& settings) {
                     fed_press.clear();
                     exit_answer.clear();
                     combat_pads = {};
+            view.controls.reset();
                     gesture_wheel.close(); // (the gestures went with the engine: hooks.fresh_engine)
                     labels.reset();
                     input_log.clear();
@@ -7703,6 +7801,34 @@ int run(const Options& options, dw4::game::Settings& settings) {
                         report_window(dw4::game::HudZone::online_lines);
                         ImGui::End();
                     }
+                }
+                // The new controls: the disk A uses on a Security Hole or beside
+                // a fallen partner, or that the player has none.
+                if (scheme_on() && !engine.replay() && engine.presenting() && engine.stage_active() && !engine.loading() && !show_menu) {
+                    std::vector<std::string> lines;
+                    for (int pad = 0; pad < 4; ++pad) {
+                        const auto spot = view.controls.spot(pad);
+                        const int slot = gesture_slot(pad);
+                        if (spot == dw4::game::SpotDisk::none || slot < 0) continue;
+                        const char* disk = spot == dw4::game::SpotDisk::gate ? "Gate Disk" : "Raise Disk";
+                        // (The pictures in a line are player 1's pad; the others read the button's name.)
+                        const std::string button = pad == 0 ? std::string("{A}") : std::string("[") + dw4::game::face_name(dw4::game::prompt_face(view.prompt_family(pad), settings, dw4::game::PromptControl::a).face) + "]";
+                        lines.push_back((pad == 0 ? std::string() : "Player " + std::to_string(slot + 1) + ": ") +
+                                        (view.controls.spot_held(pad) ? button + " to use " + disk : std::string("No ") + disk));
+                    }
+                    if (!lines.empty()) {
+                        if (options.smoke_frames && lines.front() != spot_logged) std::printf("[%d] spot: %s\n", frame, lines.front().c_str());
+                        const ImVec2 display = ImGui::GetIO().DisplaySize;
+                        ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.74f), ImGuiCond_Always, ImVec2(0.5f, 1));
+                        ImGui::SetNextWindowBgAlpha(0.6f);
+                        ImGui::Begin("##spot_disk", nullptr,
+                                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
+                                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+                        ImGui::SetWindowFontScale(1.6f);
+                        for (const auto& line : lines) dw4::game::prompt_text(line);
+                        ImGui::End();
+                    }
+                    spot_logged = lines.empty() ? std::string() : lines.front();
                 }
                 // Seamless co-op notices, bottom centre (presentation only):
                 // the defeated member's hint, the exit prompt's names.

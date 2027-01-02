@@ -492,6 +492,14 @@ void Engine::tick_engine(TickArchive& a, std::optional<std::uint8_t> authorized_
     a.io(vault_.calls);
     a.io(vault_.wins);
     a.io(vault_.quest);
+    a.io(special_.gauge);
+    for (auto& cast : special_.casts) {
+        a.io(cast.skill);
+        a.io(cast.age);
+        a.io(cast.from);
+        a.io(cast.ahead);
+        a.io(cast.struck);
+    }
     a.io(counters_);
     a.io(common_queue_);
     a.nodes(attached_roots_);

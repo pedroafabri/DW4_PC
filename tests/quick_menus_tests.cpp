@@ -239,6 +239,62 @@ void seller(Rig& rig) {
     close(rig);
 }
 
+// L marks lines of every page, A sells them in one go.
+void marked_sale(Rig& rig) {
+    auto& p = rig.player();
+    auto& e = *rig.engine;
+    const auto kept = p.devices;
+    const int first = int(kept.size());
+    while (p.devices.size() < 15) p.devices.push_back({1, 1, false, int(p.devices.size() % 4), 100});
+    p.devices.back().favorite = true;
+    const auto mark = [&] { rig.press(b::l, 20); };
+    p.bits = 0;
+    const int one = quick::quote(e, 0, first).price, two = quick::quote(e, 0, first + 2).price, three = quick::quote(e, 0, 13).price;
+    open(rig, "WPU");
+    rig.press(b::down);
+    rig.press(b::a, 60);
+    rig.press(b::a, 90);
+    mark(); // (an equipped line, or the last weapon: refused)
+    for (int i = 0; i < first; ++i) rig.press(b::down, 20);
+    mark();
+    rig.press(b::down, 20);
+    mark();
+    mark(); // (and off again)
+    rig.press(b::down, 20);
+    mark();
+    rig.press(b::right, 60); // the second page: lines 12, 13 and the favorite
+    for (int i = 0; i < 4 && cursor(rig, "i_stcursor01") != 1; ++i) rig.press(b::down, 20);
+    mark();
+    rig.press(b::down, 20);
+    mark();
+    rig.press(b::up, 20);
+    check(p.devices.size() == 15 && p.bits == 0, "marks alone sell nothing");
+    rig.press(b::a, 60);
+    check(cursor(rig, "i_stmesscr", 2) == 0, "one confirmation for all");
+    rig.press(b::b, 90);
+    check(p.devices.size() == 15 && p.bits == 0, "no keeps them all");
+    rig.press(b::a, 60);
+    rig.press(b::a, 100);
+    check(p.devices.size() == 12 && p.bits == one + two + three, "three marked copies sold at once for " + std::to_string(p.bits) + " Bits");
+    check(p.devices.back().favorite && std::equal(kept.begin(), kept.end(), p.devices.begin(), [](const auto& a, const auto& b) { return a.pack() == b.pack(); }),
+          "the favorite and everything unmarked stay");
+    close(rig);
+    p.devices = kept;
+}
+
+// Marks of the pause menu's folder: what L marked is given in one go.
+void marked_rules() {
+    quick::Marks marks;
+    std::vector<ItemDevice> devices{{0, 5}, {1, 3}, {1, 4}, {3, 9}};
+    marks.toggle(1, devices[1]);
+    marks.toggle(3, devices[3]);
+    marks.toggle(0, devices[0]);
+    marks.toggle(0, devices[0]);
+    check(marks.down(devices) == std::vector<int>{3, 1} && marks.has(1) && !marks.has(0), "marks: from the last line up, a second L takes one off");
+    devices.erase(devices.begin());
+    check(marks.down(devices).empty(), "marks: none holds for another copy that moved to its line");
+}
+
 void lab(Rig& rig) {
     auto& e = *rig.engine;
     const int before = rig.player().stats.species;
@@ -407,6 +463,7 @@ Timing walk(const std::filesystem::path& data, bool fast) {
     bits(rig, fast);
     if (fast) {
         seller(rig);
+        if (quick::enabled(*rig.engine)) marked_sale(rig);
         lab(rig);
     }
     return timing;
@@ -416,6 +473,7 @@ Timing walk(const std::filesystem::path& data, bool fast) {
 int main(int argc, char** argv) {
     try {
         lists();
+        marked_rules();
         clocks();
         const auto data = test_data(argc, argv);
         if (!data.empty()) {

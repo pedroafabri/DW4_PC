@@ -97,21 +97,24 @@ void run(const std::filesystem::path& data, int difficulty, int players) {
     flags[139] = flags[140] = flags[292] = 1;
     rig.sys().difficulty = difficulty;
     if (!check(rig.enter("stagml11", travel::kFirstPoint + vault::kPlace), who + "the lobby")) return;
-    // The list: the second line is the Ember Crypt's, the last one goes away.
+    // The list goes by level, three quests a page: 5, 10, 15 and "More...",
+    // then the crypt, 25, 30 and "Not now.".
     const auto ask = [&](int line) {
         rig.press(b::a, 80);
         const bool talks = rig.engine->demo().running();
         rig.press(b::a, 80); // (his question, then the list)
+        for (int k = 0; k < 3; ++k) rig.press(b::down, 12);
+        rig.press(b::a, 90);
         for (int k = 0; k < line; ++k) rig.press(b::down, 12);
         for (int i = 0; i < 2400 && rig.engine->demo().running() && lower(rig.engine->stage_name()) == "stagml11"; ++i) rig.step(i % 50 < 3 ? b::a : 0u);
         return talks;
     };
     for (int slot = 0; slot < players; ++slot) set_level(rig, slot, crypt::kLevel);
-    check(ask(2) && rig.settle() && lower(rig.engine->stage_name()) == "stagml11" && !rig.engine->vault().active, who + "\"Not now.\" stays in the lobby");
+    check(ask(3) && rig.settle() && lower(rig.engine->stage_name()) == "stagml11" && !rig.engine->vault().active, who + "\"Not now.\" stays in the lobby");
     set_level(rig, players - 1, crypt::kLevel - 1);
-    check(ask(1) && rig.settle() && lower(rig.engine->stage_name()) == "stagml11", who + "one member at level 19 keeps the door shut");
+    check(ask(0) && rig.settle() && lower(rig.engine->stage_name()) == "stagml11", who + "one member a level too low keeps the door shut");
     for (int slot = 0; slot < players; ++slot) set_level(rig, slot, difficulty == 0 ? crypt::kLevel : difficulty == 1 ? 60 : 110);
-    check(ask(1), who + "he asks again");
+    check(ask(0), who + "he asks again");
     for (int i = 0; i < 1200 && (rig.engine->loading() || lower(rig.engine->stage_name()) != crypt::kStage); ++i) rig.step();
     if (!check(lower(rig.engine->stage_name()) == crypt::kStage, who + "the crypt opens")) return;
     if (!check(rig.settle(), who + "everybody stands")) return;

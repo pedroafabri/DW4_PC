@@ -1,4 +1,5 @@
 #include "hud_weapon_window.hpp"
+#include "control_scheme.hpp"
 
 #include "hud_next_level.hpp" // the capitals' box in the font's cells
 #include "hud_zones.hpp"      // sign_box_stands
@@ -228,6 +229,15 @@ void WeaponWindowHud::observe(const engine::PortEvent& event, const LocalSlots& 
     window.refused = event.extra == 0;
     window.until = now + (window.refused ? kWeaponRefusedSeconds : kWeaponWindowSeconds);
     window.stale = true;
+}
+
+void WeaponWindowHud::show(int slot, double now) {
+    if (slot < 0 || slot > 3) return;
+    auto& window = windows_[std::size_t(slot)];
+    if (!window.open || now >= window.until || now < window.opened) window.opened = now;
+    window.open = window.stale = true;
+    window.refused = false;
+    window.until = now + ControlScheme::kSelectorSeconds;
 }
 
 void WeaponWindowHud::update(const engine::Engine& engine, const LocalSlots& slots, double now) {

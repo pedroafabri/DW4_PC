@@ -33,12 +33,12 @@ enum class PadKey {
     stick_up, stick_down, stick_left, stick_right,
     dpad_up, dpad_down, dpad_left, dpad_right,
     cstick_up, cstick_down, cstick_left, cstick_right,
-    cast_buffs, rapid_attack, turn_in_place,
+    cast_buffs, rapid_attack, special_skill, hp_disk, mp_disk, camera_reset,
     count
 };
 // This local input is consumed before any pad is transmitted or recorded.
 inline constexpr std::uint32_t kRapidHeld = 1u << 16;
-inline constexpr std::uint32_t kTurnHeld = 1u << 17; // (likewise)
+inline constexpr std::uint32_t kHpDisk = 1u << 17, kMpDisk = 1u << 18, kCameraReset = 1u << 19; // (likewise, control_scheme.hpp)
 constexpr std::size_t kPadKeyCount = std::size_t(PadKey::count);
 enum class PadGroup { buttons, stick, dpad, c_stick };
 const char* pad_key_name(PadKey key);      // "A", "Start", "Stick up", "D-pad up", "C-stick up", ...
@@ -333,6 +333,12 @@ struct Settings {
 
     Settings();
     void reset_keys();
+    // The controls' scheme (control_scheme.hpp): this fork's new controls or
+    // the original's. A change lays the scheme's own bindings.
+    bool new_controls = true;
+    void set_controls(bool modern);
+    static Settings classic() { Settings s; s.set_controls(false); return s; } // (1:1 in the GameCube binding space)
+    std::uint32_t favourite_techniques = 0; // a bit per technique, whatever its rank
     void reset_pad();
     // local/settings.ini or settings.ini in the working directory, else
     // settings.ini next to the program.

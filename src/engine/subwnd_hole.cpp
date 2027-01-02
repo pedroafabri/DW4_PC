@@ -15,11 +15,12 @@ constexpr const char* kPages = "STWINFONT23";
 constexpr const char* kMessage = "STWINFONT29";
 
 struct HoleWindow final : DeviceList {
-    enum class Page { root, items, bits, sell, deposit, withdraw, deposit_bits, withdraw_bits, forms, sale, change, save };
+    enum class Page { root, items, bits, sell, deposit, withdraw, deposit_bits, withdraw_bits, forms, sale, change, save, gate };
     Page view = Page::root;
     bool lobby{}, dimmed{};
     // The Shop Keeper's two banks: this page alone, B closes it.
     std::optional<Page> only;
+    bool gate{}; // the Gate Disk's question alone
     int release{}, amount{}, unit = 1;
     int target = -1, chosen = -1;
     std::uint32_t copy{};
@@ -60,7 +61,7 @@ struct HoleWindow final : DeviceList {
             if ((pad(e).buttons.held & hole::kButton) && ++release < 60) return;
             next_state(1);
             set_sub(1);
-            show(lobby ? Page::forms : only.value_or(Page::root));
+            show(lobby ? Page::forms : gate ? Page::gate : only.value_or(Page::root));
         }
     }
     void show(Page next, int at = 0) {
@@ -199,6 +200,12 @@ struct HoleWindow final : DeviceList {
             row("No");
             say(e, "Heals everybody, then you can save.", "You come back to this place.",
                 "Uses 1 of " + std::to_string(p.disk_count(hole::kGateDisk)) + " Gate Disks.");
+        } else if (view == Page::gate) {
+            title("Use a Gate Disk?");
+            row("Yes", p.disk_count(hole::kGateDisk) > 0 && e.party_together(player));
+            row("No");
+            say(e, "Everybody goes back to the lobby.", e.party_together(player) ? "The lobby's gate leads back here." : "Get everybody together first.",
+                "Uses 1 of " + std::to_string(p.disk_count(hole::kGateDisk)) + " Gate Disks.");
         } else {
             const bool sale = view == Page::sale;
             title(sale ? "Sell?" : "Digivolve?");
@@ -280,6 +287,9 @@ struct HoleWindow final : DeviceList {
                 chosen = hole::kSaveChoice;
                 next_state(2);
             } else show(Page::root, 3);
+        } else if (view == Page::gate) {
+            if (selection == 0) chosen = hole::kGateChoice;
+            next_state(2);
         } else if (view == Page::sale) {
             if (selection == 0 && same(e, target, copy)) quick_menus::sell(e, player, target);
             show(Page::sell, target);
@@ -371,9 +381,10 @@ struct HoleWindow final : DeviceList {
 };
 } // namespace
 
-std::unique_ptr<Window> make_hole_window(bool lobby) {
+std::unique_ptr<Window> make_hole_window(bool lobby, bool gate) {
     auto window = std::make_unique<HoleWindow>();
     window->lobby = lobby;
+    window->gate = gate;
     return window;
 }
 std::unique_ptr<Window> make_bank_window(bool bits) {

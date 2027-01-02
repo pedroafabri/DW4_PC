@@ -3,7 +3,7 @@ project(DW4_PC VERSION 0.58.0 LANGUAGES C CXX)
 # The release number (docs/RELEASE.md): the tag v<release>, the packages and the notes docs/changelog/<release>.txt.
 # The game's own version above is what the online server and LAN compare; the updater compares this one with the newest
 # tag on GitHub. scripts/release.ps1 reads both lines.
-set(DW4_PC_RELEASE "1.3.1")
+set(DW4_PC_RELEASE "1.3.2")
 if(NOT DW4_PC_RELEASE MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
   message(FATAL_ERROR "DW4_PC_RELEASE must be x.y.z: ${DW4_PC_RELEASE}")
 endif()
@@ -58,7 +58,7 @@ add_library(dw4_engine src/engine/math.cpp src/engine/gekko_math.cpp src/engine/
   src/engine/engine.cpp src/engine/lua_host.cpp src/engine/managers_core.cpp src/engine/model_ctrl.cpp
   src/engine/actor.cpp src/engine/collision.cpp src/engine/ui.cpp src/engine/text_l10n.cpp src/engine/title.cpp src/engine/load_intf.cpp
   src/engine/mat_ctrl.cpp src/engine/generater.cpp src/engine/enemy_watch.cpp src/engine/randomizer.cpp src/engine/randomizer_loot.cpp src/engine/combat.cpp src/engine/status.cpp src/engine/save_game.cpp src/engine/save_util.cpp src/engine/save_menu.cpp src/engine/menu_text.cpp src/engine/shadow.cpp src/engine/particles.cpp src/engine/water.cpp src/engine/change_pos.cpp
-  src/engine/hud.cpp src/engine/platinum_vault.cpp src/engine/ember_crypt.cpp src/engine/items.cpp src/engine/panel.cpp src/engine/weapon_fusion.cpp src/engine/loot_box.cpp
+  src/engine/hud.cpp src/engine/platinum_vault.cpp src/engine/ember_crypt.cpp src/engine/expeditions.cpp src/engine/special_skills.cpp src/engine/items.cpp src/engine/panel.cpp src/engine/weapon_fusion.cpp src/engine/loot_box.cpp
   src/engine/subwnd.cpp src/engine/subwnd_folder.cpp src/engine/subwnd_skill.cpp
   src/engine/subwnd_shop.cpp src/engine/save_state.cpp src/engine/port_events.cpp src/engine/online.cpp
   src/engine/online_cameras.cpp src/engine/online_exits.cpp src/engine/online_scenes.cpp src/engine/online_story.cpp src/engine/sound_origins.cpp
@@ -748,7 +748,7 @@ if(DW4_BUILD_APP)
     src/game/online_achievements.cpp src/game/host_view.cpp src/game/online_prompt_ui.cpp src/game/lan_page.cpp
     src/game/game_font.cpp src/game/hud_next_level.cpp src/game/weapon_preview.cpp src/game/turning_figure.cpp src/game/chat_overlay.cpp src/game/idle_tracker.cpp
     src/game/map_markers.cpp src/game/map_floor.cpp src/game/global_map.cpp src/game/game_updates.cpp)
-  target_sources(dw4_game PRIVATE src/game/extra_form_view.cpp src/game/form_portrait.cpp src/game/form_file.cpp src/game/crown_icons.cpp src/game/vault_looks.cpp src/game/monster_models.cpp)
+  target_sources(dw4_game PRIVATE src/game/foe_looks.cpp src/game/flame_puffs.cpp src/game/skill_flames.cpp src/game/hud_skill_bar.cpp src/game/extra_form_view.cpp src/game/form_portrait.cpp src/game/form_file.cpp src/game/crown_icons.cpp src/game/vault_looks.cpp src/game/monster_models.cpp)
   include(cmake/kuzuhamon.cmake)
   target_compile_definitions(dw4_game PRIVATE DW4_RELEASE_VERSION="${DW4_PC_RELEASE}")
   if(WIN32)
@@ -836,7 +836,7 @@ if(DW4_BUILD_APP)
   # The comfort update (0.3.2): the HUD's own parts, the pictures in the
   # game's lines, the arrows to team mates, the travel window's players.
   target_sources(dw4_game PRIVATE src/game/hud_zones.cpp src/game/stat_art.cpp src/game/hud_panel_items.cpp
-    src/game/hud_charge_bar.cpp src/game/hud_weapon_window.cpp src/game/stat_icons.cpp src/game/item_needs.cpp
+    src/game/hud_charge_bar.cpp src/game/hud_weapon_window.cpp src/game/hud_technique_selector.cpp src/game/control_scheme.cpp src/game/stat_icons.cpp src/game/item_needs.cpp
     src/game/team_arrows.cpp src/game/team_arrows_draw.cpp src/game/travel_players.cpp)
   # The comfort of 0.4.0: values in lists and at icons, the controllers' own
   # buttons in the game's windows.
@@ -936,6 +936,11 @@ if(DW4_BUILD_APP)
     target_include_directories(dw4_first_changes_tests PRIVATE src/game)
     target_link_libraries(dw4_first_changes_tests PRIVATE dw4_engine SDL3::SDL3)
     add_test(NAME first_changes COMMAND dw4_first_changes_tests "${DW4_TEST_DATA}")
+    add_executable(dw4_control_scheme_tests tests/control_scheme_tests.cpp src/game/control_scheme.cpp src/game/settings.cpp
+      src/game/graphics_options.cpp src/game/controls.cpp)
+    target_include_directories(dw4_control_scheme_tests PRIVATE src/game)
+    target_link_libraries(dw4_control_scheme_tests PRIVATE dw4_engine SDL3::SDL3)
+    add_test(NAME control_scheme COMMAND dw4_control_scheme_tests "${DW4_TEST_DATA}")
     # This fork's 1.3.0: the Platinum Vault, the finds' attributes and the
     # dungeon maps (one test per section: they load many stages).
     add_executable(dw4_platinum_vault_tests tests/platinum_vault_tests.cpp)
@@ -945,12 +950,24 @@ if(DW4_BUILD_APP)
       add_test(NAME platinum_vault_${part} COMMAND dw4_platinum_vault_tests "${DW4_TEST_DATA}" ${part})
     endforeach()
     # The Ember Crypt and Agumon's list of quests (sections as above).
-    add_executable(dw4_ember_crypt_tests tests/ember_crypt_tests.cpp src/game/monster_models.cpp)
+    add_executable(dw4_ember_crypt_tests tests/ember_crypt_tests.cpp src/game/monster_models.cpp src/game/flame_puffs.cpp)
     target_include_directories(dw4_ember_crypt_tests PRIVATE src/game ${stb_src_SOURCE_DIR})
     target_link_libraries(dw4_ember_crypt_tests PRIVATE dw4_engine SDL3::SDL3)
     foreach(part mesh state lockstep breath normal hard veryhard)
       add_test(NAME ember_crypt_${part} COMMAND dw4_ember_crypt_tests "${DW4_TEST_DATA}" ${part})
     endforeach()
+    # The further dungeons and their enemies' looks (sections as above).
+    add_executable(dw4_expeditions_tests tests/expeditions_tests.cpp src/game/foe_looks.cpp)
+    target_include_directories(dw4_expeditions_tests PRIVATE src/game)
+    target_link_libraries(dw4_expeditions_tests PRIVATE dw4_engine)
+    foreach(part looks list normal5 hard5 veryhard5 state5 lockstep5 normal15 hard15 veryhard15 state15 lockstep15
+                 normal25 hard25 veryhard25 state25 lockstep25 normal30 hard30 veryhard30 state30 lockstep30)
+      add_test(NAME expeditions_${part} COMMAND dw4_expeditions_tests "${DW4_TEST_DATA}" ${part})
+    endforeach()
+    add_executable(dw4_special_skills_tests tests/special_skills_tests.cpp src/game/skill_flames.cpp src/game/flame_puffs.cpp)
+    target_include_directories(dw4_special_skills_tests PRIVATE src/game)
+    target_link_libraries(dw4_special_skills_tests PRIVATE dw4_engine)
+    add_test(NAME special_skills COMMAND dw4_special_skills_tests "${DW4_TEST_DATA}")
     # This fork's LAN games (1.2.0): a camera for every player, areas left together, a lobby trip for one.
     add_executable(dw4_lan_cameras_tests tests/lan_cameras_tests.cpp)
     target_include_directories(dw4_lan_cameras_tests PRIVATE src/game)

@@ -4,6 +4,7 @@
 #include "subwnd_windows.hpp"
 #include "dw4/engine/ember_crypt.hpp"
 #include "dw4/engine/engine.hpp"
+#include "dw4/engine/expeditions.hpp"
 #include "dw4/engine/lobby_travel.hpp"
 #include "dw4/sim_math.hpp"
 
@@ -27,7 +28,7 @@ bool lobby(const Engine& e) { return !e.online().enabled && travel::part_of(e.st
 
 // The story flags the floor's scripts read and write: the dungeon's own block,
 // what its boss's defeat sets, and nothing else.
-bool floor_flag(std::int32_t flag) { return (flag >= 100 && flag < 300) || flag == ember_crypt::kSeenFlag || flag == 508 || flag == 599; }
+bool floor_flag(std::int32_t flag) { return (flag >= 100 && flag < 300) || flag == expeditions::kSceneFlag || flag == expeditions::kGuardFlag || flag == ember_crypt::kSeenFlag || flag == 508 || flag == 599; }
 
 // The table's columns with a value of their own, by difficulty; the rest is
 // the strongest Sukamon's of that difficulty.
@@ -191,10 +192,16 @@ constexpr Quest kQuests[] = {
      "Put his fire out, and each of you\ngets a rare item of your own."},
 };
 
-bool guide(Engine& e, int player) {
+// The window has room for four lines: three quests and the way on. A further
+// page is a talk of its own in the window the first one opened, begun by a
+// script record (the tick state keeps nothing but plain records).
+constexpr std::size_t kPage = 3;
+constexpr std::string_view kNextPage = "n_agumon_02_page";
+
+bool guide(Engine& e, int player, std::size_t page) {
     if (!stands(e)) return false;
     keeper::Talk t{kModel, kIndex, std::clamp(player, 0, 3), "Agumon"};
-    t.open(living(e, "i_bgclear", 0));
+    if (page == 0) t.open(living(e, "i_bgclear", 0));
     const auto end = [&] {
         t.close();
         e.demo().start(std::move(t.work));
@@ -214,11 +221,20 @@ bool guide(Engine& e, int player) {
     const int lowest = low ? sys->players[std::size_t(low - 1)].stats.level : 0;
     std::vector<const Quest*> quests;
     for (const auto& quest : kQuests) quests.push_back(&quest);
+    std::vector<Quest> further;
+    for (std::size_t i = 0; i < expeditions::all().size(); ++i) {
+        const auto& own = expeditions::all()[i];
+        further.push_back({own.title, own.level, own.stage, expeditions::kFirstEntry + int(i), own.story, own.goal});
+    }
+    for (const auto& quest : further) quests.push_back(&quest);
     std::stable_sort(quests.begin(), quests.end(), [](const Quest* a, const Quest* b) { return a->level < b->level; });
+    const bool more = quests.size() > (page + 1) * kPage;
+    quests.erase(quests.begin(), quests.begin() + std::ptrdiff_t(std::min(page * kPage, quests.size())));
+    if (quests.size() > kPage) quests.resize(kPage);
     std::vector<std::string> lines;
     for (const auto* quest : quests) lines.push_back("Lv " + std::to_string(quest->level) + "  " + quest->title);
-    lines.emplace_back("Not now.");
-    t.say("I know of a few dangerous places.\nWhich quest will you take?");
+    lines.emplace_back(more ? "More..." : "Not now.");
+    if (page == 0) t.say("I know of a few dangerous places.\nWhich quest will you take?");
     t.choose(lines);
     for (std::size_t i = 0; i < quests.size(); ++i) {
         const auto& quest = *quests[i];
@@ -235,8 +251,15 @@ bool guide(Engine& e, int player) {
         t.to_stage(quest.stage, quest.entry);
     }
     t.when(int(quests.size()));
-    t.say("Come back when you are ready!");
-    t.close();
+    if (more) {
+        DemoRecord next;
+        next.type = 7;
+        next.argument = std::string(kNextPage) + std::to_string(page + 1) + ".lua";
+        t.work->records.push_back(std::move(next));
+    } else {
+        t.say("Come back when you are ready!");
+        t.close();
+    }
     t.end_choice();
     e.demo().start(std::move(t.work));
     return true;
@@ -246,6 +269,7 @@ bool guide(Engine& e, int player) {
 
 std::optional<Cell> enemy_cell(int row, std::string_view column) {
     if (const auto other = ember_crypt::enemy_cell(row, column)) return other;
+    if (const auto other = expeditions::enemy_cell(row, column)) return other;
     if (!is_platinum(row) && !is_king(row)) return std::nullopt;
     const auto at = std::size_t(is_king(row) ? row - kKing : row - kPlatinum);
     for (const auto& cell : kRows)
@@ -255,8 +279,14 @@ std::optional<Cell> enemy_cell(int row, std::string_view column) {
 
 bool active(const Engine& e) { return e.vault().active && e.vault().quest == 0; }
 
-const char* title(const Engine& e) { return ember_crypt::active(e) ? ember_crypt::kTitle : kTitle; }
-int level(const Engine& e) { return ember_crypt::active(e) ? ember_crypt::kLevel : kLevel; }
+const char* title(const Engine& e) {
+    if (const auto* own = expeditions::current(e)) return own->title;
+    return ember_crypt::active(e) ? ember_crypt::kTitle : kTitle;
+}
+int level(const Engine& e) {
+    if (const auto* own = expeditions::current(e)) return own->level;
+    return ember_crypt::active(e) ? ember_crypt::kLevel : kLevel;
+}
 
 void stage_changes(Engine& e, std::string_view next) {
     auto& state = e.vault();
@@ -265,7 +295,8 @@ void stage_changes(Engine& e, std::string_view next) {
     };
     const auto* points = e.get<PlayerPointManager>();
     const bool crypt = !e.online().enabled && same(next, ember_crypt::kStage) && points && points->point_no() == ember_crypt::kEntry;
-    const bool enters = crypt || (!e.online().enabled && same(next, kStage) && points && points->point_no() == kEntry);
+    const int further = points ? expeditions::quest_at(e, next, points->point_no()) : 0;
+    const bool enters = crypt || further != 0 || (!e.online().enabled && same(next, kStage) && points && points->point_no() == kEntry);
     if (!enters && !state.active) return;
     // Out first: the story's own values come back (also before a second try).
     if (state.active) {
@@ -283,7 +314,11 @@ void stage_changes(Engine& e, std::string_view next) {
         state.quest = ember_crypt::kQuest;
         e.flags()[ember_crypt::kSeenFlag] = 1; // (no scene of the floor's own guard)
     }
-    e.log(crypt ? "crypt: entered" : "vault: entered");
+    if (further != 0) {
+        state.quest = further;
+        e.flags()[expeditions::kSceneFlag] = e.flags()[expeditions::kGuardFlag] = 1;
+    }
+    e.log(further ? std::string("expedition: entered ") + title(e) : crypt ? "crypt: entered" : "vault: entered");
 }
 
 bool stands(const Engine& e) { return lobby(e) && living(e, kModel, kIndex); }
@@ -307,7 +342,8 @@ void place(Engine& e) {
 }
 
 bool script(Engine& e, std::string_view name, int player) {
-    if (name == "n_agumon_02.lua") return guide(e, player);
+    if (name == "n_agumon_02.lua") return guide(e, player, 0);
+    if (name.starts_with(kNextPage) && name.size() > kNextPage.size()) return guide(e, player, std::size_t(name[kNextPage.size()] - '0'));
     if (!active(e)) return false;
     if (name == "matg11.lua") {
         if (!own_dungeon::everybody_on(e)) return true;
@@ -341,7 +377,9 @@ bool takes_sequence(Engine& e, std::string_view model, int index, std::string_vi
     return sequence == "SQ_SDMG" || sequence == "SQ_MDMG" || sequence == "SQ_LDMG";
 }
 
-float scale(const ModelCtrlManager::ModelRam& ram) { return is_king(ram.record) && ram.info_name == kSukamon ? kKingScale : 1.0f; }
+float scale(const ModelCtrlManager::ModelRam& ram) {
+    return is_king(ram.record) && ram.info_name == kSukamon ? kKingScale : expeditions::scale(ram);
+}
 
 void update(Engine& e) {
     if (!active(e)) return;
@@ -373,6 +411,7 @@ void update(Engine& e) {
 
 std::optional<Wave> wave(const Engine& e, std::string_view generator, int players) {
     if (ember_crypt::active(e)) return ember_crypt::wave(e, generator, players);
+    if (expeditions::current(e)) return expeditions::wave(e, generator, players);
     if (!active(e)) return std::nullopt;
     const int grade = difficulty(e), extra = std::clamp(players, 1, 4) - 1;
     if (generator == "GENE-12") return Wave{kKing + grade, 1, 1};

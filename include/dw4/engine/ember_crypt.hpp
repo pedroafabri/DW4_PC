@@ -29,7 +29,7 @@ namespace ember_crypt {
 inline constexpr const char* kStage = "dng204b2";
 inline constexpr const char* kTitle = "Ember Crypt";
 inline constexpr int kQuest = 1;  // VaultState::quest
-inline constexpr int kLevel = 20; // every member's
+inline constexpr int kLevel = 20;    // every member's
 inline constexpr int kEntry = 78; // the player point that means the crypt
 
 inline constexpr int kSeenFlag = 301; // the story's: the floor's opening scene was seen

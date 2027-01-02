@@ -111,6 +111,7 @@ void set_wii_driver(Target t, WiiDriver driver);
 void set_gc_adapter(Target t, bool on);
 void clear_pad_binding(Target t, PadKey key, std::size_t slot);
 void reset_pad_bindings(Target t);
+void set_controls(Target t, bool modern);
 // ---- Second screen
 void set_screen2_mode(Target t, Screen2Mode mode);
 void set_screen2_overlay(Target t, bool on);

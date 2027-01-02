@@ -4,7 +4,7 @@
 
 namespace dw4::engine::subwnd {
 
-std::unique_ptr<Window> make_hole_window(bool lobby);
+std::unique_ptr<Window> make_hole_window(bool lobby, bool gate = false);
 // The Shop Keeper's rows for the bank alone: its items or its Bits.
 std::unique_ptr<Window> make_bank_window(bool bits);
 

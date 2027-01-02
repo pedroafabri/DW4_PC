@@ -120,6 +120,8 @@ struct DeviceSell : Window {
 
     std::vector<int> prices;
     std::vector<std::uint32_t> shown_copies;
+    // Port: L marks lines of every page; with marks A sells them all at once.
+    quick_menus::Marks marks;
 
     // 803A1338
     int page_lines(Engine& engine) {
@@ -154,7 +156,7 @@ struct DeviceSell : Window {
                     std::string name = d.flag ? "\x81\xba" : "\x8a\x71";
                     name += db->text(device_table(d), d.record, "NAME");
                     textset(engine, "STWINFONT14", kLines[i], name);
-                    textset(engine, "STWINFONT17", kLines[i], d.favorite ? "F" : std::to_string(prices[std::size_t(i)]));
+                    textset(engine, "STWINFONT17", kLines[i], d.favorite ? "F" : (marks.has(at) ? "+" : "") + std::to_string(prices[std::size_t(i)]));
                     const Vec3f rgb = device_color(d);
                     textctl(engine, "STWINFONT14", kLines[i], "COLOR", &rgb);
                     const bool ok = std::size_t(i) < sellable.size() && sellable[std::size_t(i)];
@@ -175,10 +177,17 @@ struct DeviceSell : Window {
                 if ((d.type == 0 && d.record != 276) || (d.type == 1 && d.record != 31)) txt += char('0' + d.rank);
                 if (const int who = form_change::worn_by(*p, at); who >= 0)
                     txt += "\nWorn by " + form_name(*db, who);
+                if (const auto marked = marks.down(p->devices); !marked.empty())
+                    txt += "   " + std::to_string(marked.size()) + " marked: " + std::to_string(total(engine, marked)) + " Bits";
                 textset(engine, "STWINFONT29", "font000", txt);
             }
             switch_line(engine, "STWINFONT29", "font000", shown);
         }
+    }
+    int total(Engine& engine, const std::vector<int>& marked) const {
+        int bits = 0;
+        for (const int at : marked) bits += quick_menus::quote(engine, player, at).price;
+        return bits;
     }
     void update(Engine& engine) override {
         if (state == 2) {
@@ -247,10 +256,20 @@ struct DeviceSell : Window {
                         const int at = 12 * page + selection;
                         if ((pad.buttons.trigger & pad_button::x) && at >= 0 && at < int(p->devices.size())) {
                             auto& d = p->devices[std::size_t(at)];
+                            if (marks.has(at)) marks.toggle(at, d);
                             d.favorite = !d.favorite;
                             page_lines(engine);
                             select->refresh_enabled(engine, sellable);
                             fill(engine, true, false);
+                            return;
+                        }
+                        if ((pad.buttons.trigger & pad_button::l) && at >= 0 && at < int(p->devices.size())) {
+                            const bool may = std::size_t(selection) < sellable.size() && sellable[std::size_t(selection)];
+                            if (may) {
+                                marks.toggle(at, p->devices[std::size_t(at)]);
+                                fill(engine, true, true);
+                            }
+                            sound(engine, may ? "CURSOR_MOVE" : "CURSOR_NG");
                             return;
                         }
                     }
@@ -286,12 +305,29 @@ struct DeviceSell : Window {
         if (step < 2) {
             if (step == 1 && !child_done()) return;
             add_child<ShopSelect01>(engine).mode = 1562;
+            if (const auto marked = marks.down(p->devices); !marked.empty()) {
+                const std::string items = std::to_string(marked.size()) + (marked.size() == 1 ? " marked item" : " marked items");
+                text(engine, "STWINFONT29", "font100", "Sell " + items + " for " + std::to_string(total(engine, marked)) + " Bits?", "LEFT");
+            }
             mark();
             set_step(2);
             return;
         }
         if (!child_done()) return;
-        if (selection == 0) {
+        if (const auto marked = marks.down(p->devices); selection == 0 && !marked.empty()) {
+            // (Each one asks again: the last weapon a form can use stays.)
+            for (const int at : marked) quick_menus::sell(engine, player, at);
+            marks.lines.clear();
+            subwnd(engine, "UPDATE");
+            const int size = int(p->devices.size());
+            if (size < 1) next_state(2);
+            else if (line + 12 * page >= size) {
+                page = std::min(page, (size - 1) / 12);
+                line = std::clamp(line, 0, size - 1 - 12 * page);
+            }
+            if (!page) model(engine, "i_stcursorleft", 0, "SQ_HIDE");
+            if (size <= 12 * (page + 1)) model(engine, "i_stcursorright", 0, "SQ_HIDE");
+        } else if (selection == 0) {
             const int at = line + 12 * page;
             const auto* device = p->device(at);
             if (!device || std::size_t(line) >= shown_copies.size() || device->pack() != shown_copies[std::size_t(line)] ||

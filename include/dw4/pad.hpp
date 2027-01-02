@@ -11,6 +11,7 @@ namespace dw4 {
 namespace pad_button {
 inline constexpr std::uint32_t start = 0x0008;
 // Explicit panel commands in the same 16-bit stream as an ordinary press.
+inline constexpr std::uint32_t skill = 0x0001; // the special skill (engine/special_skills.hpp)
 inline constexpr std::uint32_t buffs = 0x0002;
 inline constexpr std::uint32_t heal_technique = 0x0004;
 inline constexpr std::uint32_t up = 0x0010;
@@ -31,6 +32,19 @@ inline constexpr std::uint32_t a = 0x4000;
 inline constexpr std::uint32_t b = 0x8000;
 } // namespace pad_button
 
+// One press of the new controls (this fork) beside the original's buttons, in
+// PadSample::command: 1 to 100 casts the technique of that pcTech row + 1.
+namespace pad_command {
+inline constexpr std::uint16_t cast = 1, cast_last = 100;
+inline constexpr std::uint16_t spin = 0x80;  // the Spiral Attack without the stick's circle
+inline constexpr std::uint16_t heal = 0x100; // an HP disk, with the two bits below
+inline constexpr std::uint16_t mana = 0x200; // an MP disk, with `strong`
+inline constexpr std::uint16_t raise = 0x400; // a Raise Disk beside a fallen partner
+inline constexpr std::uint16_t gate = 0x800;  // on a Security Hole: the Gate Disk's question
+inline constexpr std::uint16_t strong = 1;   // the strongest disk first, else the weakest
+inline constexpr std::uint16_t technique = 2; // a healing technique before a disk
+} // namespace pad_command
+
 namespace pad_direction {
 inline constexpr std::uint32_t positive_y = 1;
 inline constexpr std::uint32_t positive_x = 2;
@@ -49,6 +63,11 @@ struct PadSample {
     bool connected{};
     PadStick left{}, right{};
     std::uint32_t buttons{};
+    // The new controls (this fork): one step's pad_command, and the player's
+    // free camera as angles round the Digimon (65536 to a turn, pitch up).
+    std::uint16_t command{};
+    bool free_camera{};
+    std::int16_t camera_yaw{}, camera_pitch{};
 };
 
 struct PadMaskState {
